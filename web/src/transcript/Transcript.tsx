@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { AlarmClock, Brain, ChevronRight, CircleAlert, Hand } from 'lucide-react';
+import { Brain, ChevronRight, CircleAlert, Hand, Inbox } from 'lucide-react';
 import type { TurnData, TurnInput } from '../../../shared/types.ts';
 import { buildItems, type Item } from './build.ts';
 import { ToolCallView } from './ToolCall.tsx';
@@ -71,13 +71,13 @@ function Collapsible({ text, lines = 14 }: { text: string; lines?: number }) {
 
 function InputView({ input }: { input: TurnInput }) {
   const time = <time>{dateTime(input.at)}</time>;
-  if (input.source === 'wakeup') {
+  if (input.source === 'result') {
     return (
       <div className="input-event">
         <div className="event-label">
-          <AlarmClock size={14} /> 目覚まし {time}
+          <Inbox size={14} /> セッションの結果 {time}
         </div>
-        <Collapsible text={input.text} lines={6} />
+        <Collapsible text={input.text} lines={8} />
       </div>
     );
   }
@@ -85,7 +85,7 @@ function InputView({ input }: { input: TurnInput }) {
     return (
       <div className="input-event">
         <div className="event-label">
-          <Hand size={14} /> {input.source === 'session' ? '別の手から' : 'まとめて届いたメッセージ'} {time}
+          <Hand size={14} /> {input.source === 'session' ? 'メインから' : 'まとめて届いたメッセージ'} {time}
         </div>
         <Collapsible text={input.text} lines={8} />
       </div>

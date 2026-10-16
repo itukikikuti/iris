@@ -27,12 +27,6 @@ const SettingsSchema = z
     ollamaHost: z.string().trim().min(1).default('http://127.0.0.1:11434'),
     models: z.array(ModelSchema).min(1, 'モデルが1つも無い'),
     defaultModelId: z.string(),
-    memory: z.object({
-      /** 記憶の処理（覚える・整理する）に使う Ollama のモデル */
-      model: z.string().trim().min(1, '記憶に使うモデルが空'),
-      /** 意味で探すための埋め込みモデル（Ollama で手元で動く） */
-      embedModel: z.string().trim().min(1, '埋め込みモデルが空'),
-    }),
   })
   .refine((s) => s.models.some((m) => m.id === s.defaultModelId), { message: '既定のモデルが一覧に無い' })
   .refine((s) => new Set(s.models.map((m) => m.id)).size === s.models.length, { message: 'モデルのIDが重複している' });
@@ -47,15 +41,13 @@ export interface Config extends Settings {
   defaultCwd: string;
   timezone: string;
   authToken: string;
-  /** 目覚ましが1つも無いとき、この時間後に起こす */
-  fallbackPatrolHours: number;
 }
 
 function expandHome(p: string): string {
   return p === '~' || p.startsWith('~/') ? path.join(os.homedir(), p.slice(1)) : p;
 }
 
-/** 設定の置き場所。版のフォルダの外（記憶と同じ ~/.allama）に置く。新しい版に入れ替えても残るように */
+/** 設定の置き場所。版のフォルダの外（データと同じ ~/.allama）に置く。新しい版に入れ替えても残るように */
 export const defaultConfigFile = (): string => path.join(os.homedir(), '.allama', 'config.json');
 
 const configFile = (): string => process.env.ALLAMA_CONFIG ?? defaultConfigFile();
@@ -93,12 +85,10 @@ export function loadConfig(): Config {
   migrateConfigFile();
   const raw = readRaw();
   const models = (raw.models?.length ? raw.models : [{ id: 'claude', label: 'Claude', claude: '' }]).map(migrateModel);
-  const firstOllama = models.find((m: ModelConfig) => m.ollama)?.ollama ?? 'deepseek-v4.1-flash:cloud';
   const settings = SettingsSchema.parse({
     ollamaHost: raw.ollamaHost ?? process.env.OLLAMA_HOST,
     models,
     defaultModelId: raw.defaultModelId ?? models[0].id,
-    memory: { model: raw.memory?.model ?? firstOllama, embedModel: raw.memory?.embedModel ?? 'qwen3-embedding:0.6b' },
   });
   return {
     ...settings,
@@ -108,12 +98,11 @@ export function loadConfig(): Config {
     defaultCwd: path.resolve(APP_DIR, expandHome(raw.defaultCwd ?? '~')),
     timezone: raw.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone,
     authToken: raw.authToken ?? '',
-    fallbackPatrolHours: raw.fallbackPatrolHours ?? 6,
   };
 }
 
 export function getSettings(cfg: Config): Settings {
-  return { ollamaHost: cfg.ollamaHost, models: cfg.models, defaultModelId: cfg.defaultModelId, memory: cfg.memory };
+  return { ollamaHost: cfg.ollamaHost, models: cfg.models, defaultModelId: cfg.defaultModelId };
 }
 
 /** 設定画面からの変更を確かめて config.json に書き、動いている設定にもすぐ反映する */
@@ -121,7 +110,8 @@ export function saveSettings(cfg: Config, input: unknown): Settings {
   const r = SettingsSchema.safeParse(input);
   if (!r.success) throw new Error(r.error.issues.map((i) => i.message).join('、'));
   const raw = { ...readRaw(), ...r.data };
-  delete raw.ownerName;
+  // もう使わない項目（記憶の仕組み・目覚まし）は書き戻さない
+  for (const k of ['ownerName', 'memory', 'fallbackPatrolHours']) delete raw[k];
   const file = configFile();
   fs.writeFileSync(`${file}.tmp`, `${JSON.stringify(raw, null, 2)}\n`);
   fs.renameSync(`${file}.tmp`, file);

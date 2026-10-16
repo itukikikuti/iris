@@ -6,7 +6,7 @@ import { Settings as SettingsIcon } from 'lucide-react';
 import type { RateLimits, UsageWindow } from '../../shared/types.ts';
 import { UnauthorizedError, api, connectEvents, onServerEvent, setToken } from './api.ts';
 import { MemoryPage } from './pages/MemoryPage.tsx';
-import { SessionView } from './pages/SessionView.tsx';
+import { MainPage, SessionView } from './pages/SessionView.tsx';
 import { SessionsPage } from './pages/SessionsPage.tsx';
 import { SettingsPage } from './pages/SettingsPage.tsx';
 import { TasksPage } from './pages/TasksPage.tsx';
@@ -41,7 +41,10 @@ export function App() {
 function Shell() {
   const { data: state, error, online, refetch } = useAppState();
   const [location] = useLocation();
-  const openCount = state?.tasks.filter((t) => t.status === 'open').length ?? 0;
+  // 返事が要るもの：まだ片づけていない質問と、あなたのToDo
+  const openCount =
+    (state?.results.filter((r) => r.kind === 'question' && !r.seen).length ?? 0) +
+    (state?.todos.filter((t) => t.status === 'open').length ?? 0);
   const runningCount = state?.sessions.filter((s) => s.status === 'running').length ?? 0;
 
   useEffect(() => {
@@ -49,7 +52,7 @@ function Shell() {
   }, [openCount]);
 
   useEffect(() => {
-    if (!location.startsWith('/sessions/')) window.scrollTo(0, 0);
+    if (!location.startsWith('/sessions/') && location !== '/') window.scrollTo(0, 0);
   }, [location]);
 
   if (error instanceof UnauthorizedError) return <TokenForm onDone={() => refetch()} />;
@@ -71,9 +74,10 @@ function Shell() {
             <span className={cx('conn', online ? 'on' : 'off')} title={online ? 'つながっている' : '切れている（自動で繋ぎ直す）'} />
           </Link>
           <nav className="tabs">
-            {tab('/', location === '/', <>タスク{openCount > 0 && <span className="badge">{openCount}</span>}</>)}
+            {tab('/', location === '/', <>メイン{state.main?.status === 'running' && <span className="badge live">…</span>}</>)}
+            {tab('/tasks', location === '/tasks', <>タスク{openCount > 0 && <span className="badge">{openCount}</span>}</>)}
             {tab('/sessions', location.startsWith('/sessions'), <>セッション{runningCount > 0 && <span className="badge live">{runningCount}</span>}</>)}
-            {tab('/memory', location.startsWith('/memory'), <>記憶{state.memory.busy && <span className="badge live">…</span>}</>)}
+            {tab('/memory', location.startsWith('/memory'), '記憶')}
           </nav>
           {state.rateLimits && <UsageMeter r={state.rateLimits} />}
           <Link href="/settings" className={cx('icon-btn', location === '/settings' && 'active')} title="設定">
@@ -93,8 +97,11 @@ function Shell() {
           <Route path="/settings">
             <SettingsPage />
           </Route>
-          <Route>
+          <Route path="/tasks">
             <TasksPage state={state} />
+          </Route>
+          <Route>
+            <MainPage state={state} />
           </Route>
         </Switch>
       </main>

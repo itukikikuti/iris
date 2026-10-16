@@ -10,11 +10,14 @@ import { EFFORT_LEVELS, type EffortLevel } from '../shared/types.ts';
 import type { App } from './app.ts';
 import { APP_DIR, getSettings, saveSettings } from './config.ts';
 import { checkModel, checkOllama } from './providers.ts';
+import fs from 'node:fs';
+import { listFolder, mainDir, resolveInside } from './folder.ts';
 import { readTurns } from './transcript.ts';
-import { answerTask } from './tools.ts';
-import { attachmentNames, checkFiles, saveUpload, withAttachments } from './uploads.ts';
-import { retention } from './memory/index.ts';
-import { embed, pull } from './memory/ollama.ts';
+import { answerResult, finishTodo } from './tools.ts';
+import { checkFiles, saveUpload, withAttachments } from './uploads.ts';
+
+/** 記憶画面で開けるファイルの大きさ */
+const VIEW_LIMIT = 2 * 1024 * 1024;
 
 const WEB_DIST = path.relative(process.cwd(), path.join(APP_DIR, 'web', 'dist')) || '.';
 
@@ -58,21 +61,38 @@ export function startHttp(app: App): void {
     return c.json(await saveUpload(app.config, file));
   });
 
-  api.post('/sessions', async (c) => {
+  // ---- メイン ----
+  // メインへのメッセージ。メインがまだ無ければ作る。作業中なら区切りがついたときに届く
+  api.post('/main/message', async (c) => {
     const b = await c.req.json();
     const files = checkFiles(app.config, b.files);
-    const text = String(b.message ?? '').trim();
-    if (!text && !files.length) throw new Error('頼みたいことを書いて');
-    return c.json(
-      app.runner.createSession({
-        message: withAttachments(text, files),
-        title: text ? undefined : `添付: ${attachmentNames(files)}`,
-        modelId: b.modelId,
-        cwd: b.cwd,
-        effort: asEffort(b.effort),
-        trigger: 'user',
-      }),
-    );
+    const text = String(b.text ?? '').trim();
+    if (!text && !files.length) throw new Error('メッセージを書いて');
+    const main = app.runner.ensureMain();
+    return c.json({ result: app.runner.send(main.id, { text: withAttachments(text, files), source: 'user', at: new Date().toISOString() }) });
+  });
+
+  api.post('/main/model', async (c) => {
+    const b = await c.req.json();
+    return c.json(app.runner.setMainModel(String(b.modelId ?? '')));
+  });
+
+  // メインに実際に送られた中身（中継が残したもの）
+  api.get('/relay/latest', (c) => c.json(app.relay.latestMain() ?? null));
+  api.get('/relay/recent', (c) => c.json(app.relay.recent()));
+  api.get('/relay/entry/:id', (c) => {
+    const e = app.relay.entry(c.req.param('id'));
+    return e ? c.json(e) : c.json({ error: '無い' }, 404);
+  });
+
+  // メインの専用フォルダ（見るだけ）
+  api.get('/main/files', (c) => c.json(listFolder(mainDir(app.config))));
+  api.get('/main/file', (c) => {
+    const file = resolveInside(mainDir(app.config), c.req.query('path') ?? '');
+    const st = fs.statSync(file);
+    if (st.isDirectory()) throw new Error('フォルダは開けない');
+    if (st.size > VIEW_LIMIT) throw new Error(`大きすぎて開けない（${st.size}バイト）`);
+    return c.json({ path: c.req.query('path'), size: st.size, mtime: st.mtime.toISOString(), text: fs.readFileSync(file, 'utf8') });
   });
 
   api.get('/sessions/:id/transcript', (c) => {
@@ -109,7 +129,13 @@ export function startHttp(app: App): void {
     return c.json(app.runner.setEffort(c.req.param('id'), effort));
   });
 
-  api.post('/tasks/:id/answer', async (c) => c.json(answerTask(app, c.req.param('id'), await c.req.json())));
+  // タスク画面：結果への返事・確認、ToDo を済ませる
+  api.post('/results/:sessionId/answer', async (c) => c.json(answerResult(app, c.req.param('sessionId'), await c.req.json())));
+  api.post('/results/:sessionId/seen', (c) => {
+    app.store.updateResult(c.req.param('sessionId'), { seen: true });
+    return c.json({ ok: true });
+  });
+  api.post('/todos/:id/done', async (c) => c.json(finishTodo(app, c.req.param('id'), await c.req.json())));
 
   // 設定
   api.get('/settings', (c) => c.json(getSettings(app.config)));
@@ -127,45 +153,7 @@ export function startHttp(app: App): void {
     return c.json(await checkModel(b.model ?? {}, String(b.host ?? app.config.ollamaHost)));
   });
 
-  api.post('/settings/check-embed', async (c) => {
-    const b = await c.req.json();
-    try {
-      const [v] = await embed(String(b.host ?? app.config.ollamaHost), String(b.model), ['テスト']);
-      return c.json({ ok: true, message: `使える（${v.length}次元）` });
-    } catch (e) {
-      const msg = (e as Error).message;
-      return c.json({ ok: false, message: /model .*not found/i.test(msg) ? 'まだ取ってきていない（「取得する」を押す）' : `使えない: ${msg}` });
-    }
-  });
-  api.post('/settings/pull', async (c) => {
-    const b = await c.req.json();
-    await pull(String(b.host ?? app.config.ollamaHost), String(b.model));
-    return c.json({ ok: true, message: '取ってきた' });
-  });
-
-  // 記憶（見るだけ。整理は今すぐ走らせられる）
-  api.get('/memory/status', (c) => c.json(app.memory.status()));
-  api.get('/memory/list', async (c) => {
-    const q = c.req.query('q')?.trim();
-    const kind = c.req.query('kind') || undefined;
-    const limit = Math.min(Number(c.req.query('limit')) || 50, 200);
-    if (q) return c.json(await app.memory.search(q, { limit, kind }));
-    const now = Date.now();
-    const items = app.memory.db.list({ kind, limit, offset: Number(c.req.query('offset')) || 0 });
-    return c.json(items.map((m) => ({ ...m, retention: retention(m, now) })));
-  });
-  api.get('/memory/logs', (c) => c.json(app.memory.db.logs(50)));
-  api.get('/memory/item/:id', (c) => {
-    const m = app.memory.db.get(c.req.param('id'));
-    if (!m) return c.json({ error: 'その記憶は無い' }, 404);
-    return c.json({ ...m, retention: retention(m), sourceItems: app.memory.db.getMany(m.sources ?? []) });
-  });
-  api.post('/memory/consolidate', (c) => {
-    void app.memory.consolidate();
-    return c.json({ ok: true });
-  });
-
-  // ~/.allama/files に置いた画像を返す。タスク画面の Markdown から、そのまま画像として読める
+  // ~/.allama/files に置いた画像を返す。画面の Markdown から、そのまま画像として読める
   api.get('/files/:name', async (c) => {
     const name = c.req.param('name');
     const ext = name.split('.').pop()?.toLowerCase() ?? '';

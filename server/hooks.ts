@@ -1,33 +1,33 @@
-// ターンを終える前に、一度だけ立ち止まって問いかける。
-// 「相手に届けるべきことを、道具でも届けたか」を確かめさせるため。
+// 作ったセッションに、1ターンに必ず1件だけ「結果」を出させる。
 //
-// ここでは判定をしない。文に「？」があるかや語尾のパターンで機械的に判定すると意味を取り違える
-// （修辞的な疑問を質問と誤認する／「?」の無い質問を落とす）。判定はセッション自身がやる。
-// この仕組みが保証するのは「必ず一度は立ち止まる」ことだけで、それによって
-// 「届け忘れたままターンを終える」という失敗モードを消す。
-//
-// 止めるのは1ターンに1回だけ。stop_hook_active が真なら、既に一度止めたあとの続きなので通す。
+// 中身で判定はしない。見るのは「このターンに submit_result を呼んだか」だけで、それはサーバーが知っている。
+//   - 呼んでいれば、そのまま終わらせる（何回呼んでも、残るのは最後の1件）
+//   - 呼ばずに終えようとしたら、一度だけ止めて呼ばせる
+//   - それでも呼ばなければ（stop_hook_active）通す。ターンの後で、仕組みが最後の返答から「途中」の結果を作る
+// こうして、出し忘れ（0件）も、質問と報告が別々に出る（2件以上）ことも、起きないようにする。
 
 import type { HookCallbackMatcher, HookEvent, StopHookInput } from '@anthropic-ai/claude-agent-sdk';
 
-/** ターンを終えようとしたセッションに一度だけ渡す問いかけ */
-export const STOP_NUDGE =
-  'このターンで相手に届けるべき質問・確認・提案・報告・頼みごとがあるなら、' +
-  'ask_user・propose・report・add_user_todo で届けたか確かめて。' +
-  'まだなら届けてから終えて。もう届けたか、届けることが無いなら、そのまま終えてよい。';
+export const RESULT_NUDGE =
+  'まだ submit_result で結果を出していない。このターンの結果を submit_result で1回だけ出してから終えて' +
+  '（済んだなら done、返事が無いと進めないなら question、途中なら progress）。';
 
-/** Stop hook。ターンの終わりに一度だけ止めて、届け忘れが無いか確かめさせる */
-export function stopNudge(sessionId: string): Partial<Record<HookEvent, HookCallbackMatcher[]>> {
+/** Stop hook。結果を出さずに終えようとしたら、一度だけ止める */
+export function requireResult(
+  sessionId: string,
+  hasResult: () => boolean,
+): Partial<Record<HookEvent, HookCallbackMatcher[]>> {
   return {
     Stop: [
       {
         hooks: [
           async (input) => {
             const i = input as StopHookInput;
+            if (hasResult()) return { continue: true };
             // 既に一度止めたあとの続き。ここでまた止めるとターンが終われなくなる
             if (i.stop_hook_active) return { continue: true };
-            console.log(`[allama] ターンの終わりに確認を挟んだ（session=${sessionId}）`);
-            return { decision: 'block', reason: STOP_NUDGE };
+            console.log(`[allama] 結果が出ていないので、ターンの終わりで止めた（session=${sessionId}）`);
+            return { decision: 'block', reason: RESULT_NUDGE };
           },
         ],
       },

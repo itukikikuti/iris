@@ -2,13 +2,15 @@ import type {
   AppState,
   CheckResult,
   EffortLevel,
-  MemoryItem,
-  MemoryLog,
+  FolderEntry,
   ModelSetting,
+  RelayEntry,
+  RelaySummary,
   ServerEvent,
   SessionMeta,
+  SessionResult,
   Settings,
-  Task,
+  Todo,
   TurnData,
   UploadedFile,
 } from '../../shared/types.ts';
@@ -51,26 +53,28 @@ export async function uploadFile(file: File): Promise<UploadedFile> {
 export const api = {
   state: () => req<AppState>('GET', '/api/state'),
   transcript: (id: string) => req<{ session: SessionMeta; turns: TurnData[] }>('GET', `/api/sessions/${id}/transcript`),
-  startSession: (b: { message: string; modelId?: string; cwd?: string; files?: string[]; effort?: EffortLevel }) =>
-    req<SessionMeta>('POST', '/api/sessions', b),
+  sendMain: (text: string, files?: string[]) =>
+    req<{ result: 'started' | 'queued' }>('POST', '/api/main/message', { text, files }),
+  setMainModel: (modelId: string) => req<SessionMeta>('POST', '/api/main/model', { modelId }),
   setEffort: (id: string, effort: EffortLevel | null) => req<SessionMeta>('POST', `/api/sessions/${id}/effort`, { effort }),
-  answer: (taskId: string, b: { action?: string; text?: string; files?: string[] }) =>
-    req<Task>('POST', `/api/tasks/${taskId}/answer`, b),
   stop: (id: string) => req<{ ok: boolean }>('POST', `/api/sessions/${id}/stop`),
   sendMessage: (id: string, text: string, files?: string[]) =>
     req<{ result: 'started' | 'queued' }>('POST', `/api/sessions/${id}/message`, { text, files }),
+  answerResult: (sessionId: string, text: string, files?: string[]) =>
+    req<SessionResult>('POST', `/api/results/${sessionId}/answer`, { text, files }),
+  seenResult: (sessionId: string) => req<{ ok: boolean }>('POST', `/api/results/${sessionId}/seen`),
+  finishTodo: (id: string, text: string, files?: string[]) => req<Todo>('POST', `/api/todos/${id}/done`, { text, files }),
   upload: uploadFile,
-  memoryList: (q: string, kind: string) =>
-    req<MemoryItem[]>('GET', `/api/memory/list?limit=100&q=${encodeURIComponent(q)}&kind=${encodeURIComponent(kind)}`),
-  memoryItem: (id: string) => req<MemoryItem & { sourceItems: MemoryItem[] }>('GET', `/api/memory/item/${id}`),
-  memoryLogs: () => req<MemoryLog[]>('GET', '/api/memory/logs'),
-  consolidate: () => req<{ ok: boolean }>('POST', '/api/memory/consolidate'),
+  relayLatest: () => req<RelayEntry | null>('GET', '/api/relay/latest'),
+  relayRecent: () => req<RelaySummary[]>('GET', '/api/relay/recent'),
+  relayEntry: (id: string) => req<RelayEntry>('GET', `/api/relay/entry/${id}`),
+  mainFiles: () => req<FolderEntry[]>('GET', '/api/main/files'),
+  mainFile: (path: string) =>
+    req<{ path: string; size: number; mtime: string; text: string }>('GET', `/api/main/file?path=${encodeURIComponent(path)}`),
   settings: () => req<Settings>('GET', '/api/settings'),
   saveSettings: (s: Settings) => req<Settings>('PUT', '/api/settings', s),
   checkOllama: (host: string) => req<CheckResult>('POST', '/api/settings/check-ollama', { host }),
   checkModel: (model: ModelSetting, host: string) => req<CheckResult>('POST', '/api/settings/check-model', { model, host }),
-  checkEmbed: (model: string, host: string) => req<CheckResult>('POST', '/api/settings/check-embed', { model, host }),
-  pull: (model: string, host: string) => req<CheckResult>('POST', '/api/settings/pull', { model, host }),
 };
 
 type Listener = (ev: ServerEvent) => void;

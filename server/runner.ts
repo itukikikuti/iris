@@ -1,17 +1,20 @@
 // セッション（Claude Code）を動かす。1ターンごとに Agent SDK の query() を1回呼ぶ。
-// ターンの前に記憶から思い出したことを添え、ターンが終わったらその体験を記憶に渡す。
+//   メイン … 記憶役。1つだけで、同じセッションをずっと再開し続ける。標準の道具も利用者の設定も渡さず、
+//            送信は中継（relay.ts）を通して、送った中身を記憶画面で見られるようにする
+//   作ったセッション … メインが作る。制限はかけない。1ターンの終わりに必ず1件の結果を出し、それがメインに届く
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { query, type Query } from '@anthropic-ai/claude-agent-sdk';
-import type { EffortLevel, InputSource, SessionMeta, SessionStatus, Trigger, TurnInput } from '../shared/types.ts';
+import { query, type Options, type Query } from '@anthropic-ai/claude-agent-sdk';
+import type { EffortLevel, InputSource, ResultKind, SessionMeta, SessionResult, SessionStatus, TurnInput } from '../shared/types.ts';
 import type { App } from './app.ts';
 import { ollamaEnv } from './config.ts';
-import { buildSystemPrompt } from './head.ts';
-import { stopNudge } from './hooks.ts';
-import { createTools } from './tools.ts';
-import { readTurn, readTurns, sessionDir, turnFile, turnsToText } from './transcript.ts';
-import { firstLine, newId, nowIso } from './util.ts';
+import { mainDir } from './folder.ts';
+import { requireResult } from './hooks.ts';
+import { mainAppend, workAppend } from './prompts.ts';
+import { createMainTools, createWorkTools, resultMessage } from './tools.ts';
+import { readTurns, sessionDir, turnFile, turnsToText } from './transcript.ts';
+import { firstLine, newId, nowIso, truncate } from './util.ts';
 
 /** 画面の無い実行では使えない（またはこの仕組みの道具と役割が重なる）標準の道具 */
 const DISALLOWED_TOOLS = [
@@ -49,12 +52,12 @@ export function handEnv(base: NodeJS.ProcessEnv): Record<string, string> {
 
 export interface CreateSessionOptions {
   message: string;
-  trigger: Trigger;
+  /** 作ったセッション（メイン） */
+  parentId: string;
   source?: InputSource;
   modelId?: string;
   cwd?: string;
   title?: string;
-  parentId?: string;
   /** Claude のモデルのときだけ効く */
   effort?: EffortLevel;
 }
@@ -65,11 +68,21 @@ function mergeInputs(inputs: TurnInput[]): TurnInput {
   return { text: inputs.map((i) => i.text).join('\n\n---\n\n'), source: same ? inputs[0].source : 'system', at: nowIso() };
 }
 
+/** 結果が出なかったターンで、仕組みが代わりに作る結果の中身 */
+function fallbackBody(result: any, error: string | undefined): string {
+  const said = typeof result?.result === 'string' ? result.result.trim() : '';
+  if (error) return `エラーで止まった: ${error}${said ? `\n\n最後の返答:\n${said}` : ''}`;
+  if (result?.is_error) return `エラーで止まった: ${String(result.result ?? result.subtype ?? '')}`;
+  return said || '（結果も返答も無いまま、ターンが終わった）';
+}
+
 export class Runner {
   app: App;
   private active = new Map<string, AbortController>();
   /** 動いているターンの Claude Code。エフォートの切り替えなど、途中で指示を送るのに使う */
   private live = new Map<string, Query>();
+  /** このターンに submit_result で出された結果（最後の1件） */
+  private submitted = new Map<string, { kind: ResultKind; body: string }>();
   private restartReason: string | null = null;
 
   constructor(app: App) {
@@ -79,13 +92,13 @@ export class Runner {
   start(): void {
     const { store, config } = this.app;
     for (const s of store.sessions) {
-      // 読みやすい記録が無い古いセッションの分を作っておく
+      // 読みやすい記録が無い分を作っておく
       const file = path.join(sessionDir(config.dataDir, s.id), 'transcript.md');
       if (s.turns > 0 && !fs.existsSync(file)) this.writeTranscript(s);
       // サーバーが止まったときに動いていたターンは、そこで途切れている
       if (s.status === 'running') store.updateSession(s.id, { status: 'error', lastError: 'サーバーの再起動で中断された' });
     }
-    // 再起動を待つ間に届いたメッセージ（目覚ましなど）を、ここで渡す
+    // 再起動を待つ間に届いたメッセージを、ここで渡す
     for (const s of store.sessions) {
       const queued = s.queue;
       if (!queued.length) continue;
@@ -94,21 +107,59 @@ export class Runner {
     }
   }
 
+  private pickModel(modelId: string | undefined): string {
+    const { config } = this.app;
+    return config.models.some((m) => m.id === modelId) ? modelId! : config.defaultModelId;
+  }
+
+  private isClaude(modelId: string): boolean {
+    return this.app.config.models.find((m) => m.id === modelId)?.claude !== undefined;
+  }
+
+  /** メインセッション。無ければ作る（まだターンは始めない） */
+  ensureMain(): SessionMeta {
+    const { store, config } = this.app;
+    const existing = store.main();
+    if (existing) return existing;
+    const dir = mainDir(config);
+    fs.mkdirSync(dir, { recursive: true });
+    const now = nowIso();
+    return store.addSession({
+      id: newId(),
+      role: 'main',
+      title: 'メイン',
+      modelId: config.defaultModelId,
+      cwd: dir,
+      createdAt: now,
+      updatedAt: now,
+      status: 'idle',
+      turns: 0,
+      queue: [],
+    });
+  }
+
+  /** メインのモデルを変える。次のターンから効く */
+  setMainModel(modelId: string): SessionMeta {
+    const main = this.ensureMain();
+    if (!this.app.config.models.some((m) => m.id === modelId)) throw new Error(`知らないモデル: ${modelId}`);
+    return this.app.store.updateSession(main.id, { modelId, effort: this.isClaude(modelId) ? main.effort : undefined }, false);
+  }
+
+  /** メインが新しいセッションを作る */
   createSession(opts: CreateSessionOptions): SessionMeta {
     const { config, store } = this.app;
-    const modelId = config.models.some((m) => m.id === opts.modelId) ? opts.modelId! : config.defaultModelId;
+    const modelId = this.pickModel(opts.modelId);
     const cwd = opts.cwd?.trim() ? path.resolve(opts.cwd.trim()) : config.defaultCwd;
     if (!fs.existsSync(cwd)) throw new Error(`作業フォルダが存在しない: ${cwd}`);
-    // エフォートは Claude のモデルのときだけ持たせる
-    const isClaude = config.models.find((m) => m.id === modelId)?.claude !== undefined;
     const now = nowIso();
     const meta = store.addSession({
       id: newId(),
+      role: 'work',
       title: opts.title?.trim() || firstLine(opts.message, 40) || '（無題）',
       modelId,
       cwd,
-      effort: isClaude ? opts.effort : undefined,
-      trigger: opts.trigger,
+      // エフォートは Claude のモデルのときだけ持たせる
+      effort: this.isClaude(modelId) ? opts.effort : undefined,
       parentId: opts.parentId,
       createdAt: now,
       updatedAt: now,
@@ -116,8 +167,7 @@ export class Runner {
       turns: 0,
       queue: [],
     });
-    const source: InputSource = opts.source ?? (opts.trigger === 'wakeup' ? 'wakeup' : opts.trigger === 'session' ? 'session' : 'user');
-    this.startTurn(meta, { text: opts.message, source, at: now, fromSessionId: opts.parentId });
+    this.startTurn(meta, { text: opts.message, source: opts.source ?? 'session', at: now, fromSessionId: opts.parentId });
     return meta;
   }
 
@@ -126,7 +176,7 @@ export class Runner {
     const { store } = this.app;
     const s = store.session(sessionId);
     if (!s) throw new Error(`セッションが見つからない: ${sessionId}`);
-    if (s.status === 'running') {
+    if (s.status === 'running' || this.restartReason !== null) {
       store.updateSession(s.id, { queue: [...s.queue, input] });
       return 'queued';
     }
@@ -149,7 +199,12 @@ export class Runner {
     return updated;
   }
 
-  /** 動いているセッションが全部区切りに来たら再起動する（systemd が起こし直す） */
+  /** 作ったセッションが submit_result を呼んだ。このターンの結果として覚えておく（最後の1件が残る） */
+  submitResult(sessionId: string, kind: ResultKind, body: string): void {
+    this.submitted.set(sessionId, { kind, body: body.trim() });
+  }
+
+  /** 動いているセッションが全部区切りに来たら再起動する（systemd や窓が起こし直す） */
   restartWhenIdle(reason: string): void {
     this.restartReason = reason;
     this.maybeRestart();
@@ -173,51 +228,70 @@ export class Runner {
     fs.writeFileSync(turnFile(config.dataDir, meta.id, turn, 'in.json'), JSON.stringify(input, null, 2));
     const abort = new AbortController();
     this.active.set(meta.id, abort);
+    this.submitted.delete(meta.id);
     store.updateSession(meta.id, { turns: turn, status: 'running', lastError: undefined });
     this.app.emit({ type: 'turn-start', sessionId: meta.id, turn, input });
     void this.runTurn(meta, input, turn, abort);
   }
 
-  private async runTurn(meta: SessionMeta, input: TurnInput, turn: number, abort: AbortController): Promise<void> {
-    const { config, store, memory } = this.app;
-    const f = (kind: Parameters<typeof turnFile>[3]) => turnFile(config.dataDir, meta.id, turn, kind);
+  /** 役割ごとの Claude Code の起動のしかた */
+  private options(meta: SessionMeta, turn: number, abort: AbortController, errFile: string): Options {
+    const { config, store, relay } = this.app;
     const model = config.models.find((m) => m.id === meta.modelId) ?? config.models[0];
     // ターンの途中で変えられているかもしれないので、いまの値を引き直す
     const effort = store.session(meta.id)?.effort;
+    const common: Options = {
+      cwd: meta.cwd,
+      model: model.ollama ?? (model.claude || undefined),
+      // 考える量。Claude のモデルのときだけ渡す（Ollama には意味が無い）
+      ...(model.claude !== undefined && effort ? { effort } : {}),
+      ...(turn === 1 ? { sessionId: meta.id } : { resume: meta.id }),
+      permissionMode: 'bypassPermissions',
+      allowDangerouslySkipPermissions: true,
+      // Claude Code 自身の自動メモリ（Markdown のメモ）とその整理は使わない
+      settings: { autoMemoryEnabled: false, autoDreamEnabled: false },
+      forwardSubagentText: true,
+      abortController: abort,
+      stderr: (d) => fs.appendFileSync(errFile, d),
+    };
+    const modelEnv = model.ollama ? ollamaEnv(config.ollamaHost, model.ollama) : {};
+
+    if (meta.role === 'main') {
+      fs.mkdirSync(meta.cwd, { recursive: true });
+      return {
+        ...common,
+        systemPrompt: { type: 'preset', preset: 'claude_code', append: mainAppend(this.app) },
+        // 標準の道具は1つも渡さない。できるのは allama の道具（専用フォルダとセッション）だけ
+        tools: [],
+        mcpServers: { allama: createMainTools(this.app, meta.id) },
+        strictMcpConfig: true,
+        // 利用者の設定（CLAUDE.md・プラグイン・hook）は何も読ませない
+        settingSources: [],
+        // 送信は中継を通す。本来の送り先（Anthropic か Ollama）へは中継が届ける
+        env: { ...handEnv(process.env), ...modelEnv, ANTHROPIC_BASE_URL: relay.baseUrl() },
+      };
+    }
+    return {
+      ...common,
+      systemPrompt: { type: 'preset', preset: 'claude_code', append: workAppend(this.app) },
+      mcpServers: { allama: createWorkTools(this.app, meta.id) },
+      disallowedTools: DISALLOWED_TOOLS,
+      // 1ターンに必ず1件、結果を出させる
+      hooks: requireResult(meta.id, () => this.submitted.has(meta.id)),
+      settingSources: ['user', 'project', 'local'],
+      env: { ...handEnv(process.env), ...modelEnv },
+    };
+  }
+
+  private async runTurn(meta: SessionMeta, input: TurnInput, turn: number, abort: AbortController): Promise<void> {
+    const { config, store } = this.app;
+    const f = (kind: Parameters<typeof turnFile>[3]) => turnFile(config.dataDir, meta.id, turn, kind);
     let result: any;
     let lastRetry: any;
     let error: string | undefined;
     const out = fs.openSync(f('out.jsonl'), 'a');
     try {
-      // 思い出す：このメッセージを手がかりに、関係する記憶を添える
-      const recalled = await memory.recallFor(input.text);
-      const system = buildSystemPrompt(this.app, recalled);
-      fs.writeFileSync(f('sys.md'), system);
-
-      const q = query({
-        prompt: input.text,
-        options: {
-          cwd: meta.cwd,
-          model: model.ollama ?? (model.claude || undefined),
-          // 考える量。Claude のモデルのときだけ渡す（Ollama には意味が無い）
-          ...(model.claude !== undefined && effort ? { effort } : {}),
-          ...(turn === 1 ? { sessionId: meta.id } : { resume: meta.id }),
-          systemPrompt: { type: 'preset', preset: 'claude_code', append: system },
-          mcpServers: { allama: createTools(this.app, meta.id) },
-          permissionMode: 'bypassPermissions',
-          allowDangerouslySkipPermissions: true,
-          disallowedTools: DISALLOWED_TOOLS,
-          // ターンの終わりに一度だけ止めて、届け忘れが無いか確かめさせる
-          hooks: stopNudge(meta.id),
-          settingSources: ['user', 'project', 'local'],
-          // 記憶はこの仕組みが担う。Claude Code 自身の自動メモリ（Markdown のメモ）とその整理は使わない
-          settings: { autoMemoryEnabled: false, autoDreamEnabled: false },
-          forwardSubagentText: true,
-          abortController: abort,
-          env: { ...handEnv(process.env), ...(model.ollama ? ollamaEnv(config.ollamaHost, model.ollama) : {}) },
-          stderr: (d) => fs.appendFileSync(f('err.txt'), d),
-        },
-      });
+      const q = query({ prompt: input.text, options: this.options(meta, turn, abort, f('err.txt')) });
       this.live.set(meta.id, q);
       for await (const msg of q) {
         const ev = msg as any;
@@ -253,8 +327,7 @@ export class Runner {
 
     const s = store.session(meta.id)!;
     this.writeTranscript(s);
-    // 覚える：このターンの体験を記憶に渡す（裏で順番に処理される）
-    void memory.encodeTurn(meta.id, readTurn(config.dataDir, meta.id, turn));
+    if (s.role === 'work') this.deliverResult(s, turn, result, lastError);
 
     if (s.queue.length) {
       const queued = s.queue;
@@ -264,9 +337,25 @@ export class Runner {
     this.maybeRestart();
   }
 
+  /** このターンの結果を1件だけ残し、メインに届ける。出ていなければ、仕組みが「途中」として作る */
+  private deliverResult(s: SessionMeta, turn: number, result: any, error: string | undefined): void {
+    const { store } = this.app;
+    const sub = this.submitted.get(s.id);
+    this.submitted.delete(s.id);
+    const r: SessionResult = sub
+      ? { sessionId: s.id, turn, kind: sub.kind, body: sub.body, at: nowIso() }
+      : { sessionId: s.id, turn, kind: 'progress', body: truncate(fallbackBody(result, error), 4000), at: nowIso(), auto: true };
+    store.setResult(r);
+    const main = store.main();
+    if (main && s.parentId === main.id) {
+      this.send(main.id, { text: resultMessage(this.app, r), source: 'result', at: nowIso(), fromSessionId: s.id });
+    }
+  }
+
   /** Grep や Read で読み返せる、読みやすい形の記録 */
   private writeTranscript(s: SessionMeta): void {
     const { dataDir } = this.app.config;
     fs.writeFileSync(path.join(sessionDir(dataDir, s.id), 'transcript.md'), `# ${s.title}\n${turnsToText(readTurns(dataDir, s))}\n`);
   }
 }
+

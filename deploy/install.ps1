@@ -37,7 +37,7 @@ if (-not $SkipGit) {
   }
 }
 
-# --- Ollama（記憶の埋め込みを手元で動かす） ---
+# --- Ollama（Ollama のモデルを使うとき） ---
 if (-not $SkipOllama) {
   Say 'Ollama'
   $ollama = (Get-Command ollama -ErrorAction SilentlyContinue).Source
@@ -51,12 +51,9 @@ if (-not $SkipOllama) {
     if (Test-Path $candidate) { $ollama = $candidate }
   }
   if ($ollama) {
-    Write-Host "  埋め込みモデルを取ってくる（qwen3-embedding:0.6b）"
-    & $ollama pull qwen3-embedding:0.6b
     Write-Host '  クラウドのモデルを使うなら、一度だけ: ollama signin'
   } else {
     Write-Host '  Ollama を入れられなかった。手で入れて: https://ollama.com/download/windows'
-    Write-Host '  入れたあと、次を実行: ollama pull qwen3-embedding:0.6b'
   }
 }
 
@@ -114,7 +111,7 @@ try {
   Pop-Location
 }
 
-# --- 設定（無いときだけ見本から作る）。置き場所は記憶と同じ %USERPROFILE%\.allama ---
+# --- 設定（無いときだけ見本から作る）。置き場所はデータと同じ %USERPROFILE%\.allama ---
 # 本体のフォルダに古い config.json があれば、本体が起動時にそこへ移すので、ここでは作らない
 $config = Join-Path $env:USERPROFILE '.allama\config.json'
 $legacyConfig = Join-Path $appDir 'config.json'
@@ -146,7 +143,7 @@ if (-not $NoStart) {
 入れ終わった。
 - 窓はトレイに常駐する。閉じても裏で動き続ける（終了はトレイの「終了」から）
 - ログ:   %APPDATA%\allama\allama.log
-- 記憶:   $env:USERPROFILE\.allama
+- データ: $env:USERPROFILE\.allama
 - クラウドのモデルを使うなら: ollama signin（一度だけ）
 - Windows にサインインしたら自動で開くようにする: トレイの右クリックから
 "@ | Write-Host

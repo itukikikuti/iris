@@ -45,16 +45,12 @@ export function SettingsPage() {
   const [host, setHost] = useState('');
   const [rows, setRows] = useState<Row[]>([]);
   const [defaultId, setDefaultId] = useState('');
-  const [memModel, setMemModel] = useState('');
-  const [embedModel, setEmbedModel] = useState('');
   const [checks, setChecks] = useState<Record<string, Check>>({});
 
   const apply = (s: Settings) => {
     setHost(s.ollamaHost);
     setRows(s.models.map(toRow));
     setDefaultId(s.defaultModelId);
-    setMemModel(s.memory.model);
-    setEmbedModel(s.memory.embedModel);
   };
   useEffect(() => {
     if (settings.data) apply(settings.data);
@@ -62,7 +58,7 @@ export function SettingsPage() {
 
   const save = useMutation({
     mutationFn: () =>
-      api.saveSettings({ ollamaHost: host, models: rows.map(toModel), defaultModelId: defaultId, memory: { model: memModel, embedModel } }),
+      api.saveSettings({ ollamaHost: host, models: rows.map(toModel), defaultModelId: defaultId }),
     onSuccess: (s) => {
       qc.setQueryData(['settings'], s);
       setChecks({});
@@ -76,7 +72,6 @@ export function SettingsPage() {
   };
 
   const update = (key: number, patch: Partial<Row>) => setRows((rs) => rs.map((r) => (r.key === key ? { ...r, ...patch } : r)));
-  const ollamaModels = rows.filter((r) => r.kind === 'ollama' && r.model.trim()).map((r) => r.model.trim());
 
   if (!settings.data) return <div className="page">{settings.error ? <div className="error-box">{settings.error.message}</div> : <div className="loading-inline">読み込み中…</div>}</div>;
 
@@ -100,7 +95,7 @@ export function SettingsPage() {
         {rows.map((r) => (
           <div key={r.key} className="model-row">
             <div className="model-head">
-              <label className="radio" title="目覚ましなど、自動で始まるセッションが使う">
+              <label className="radio" title="メインを初めて始めるときと、メインがモデルを指定せずに作るセッションが使う">
                 <input type="radio" name="default" checked={defaultId === r.id} onChange={() => setDefaultId(r.id)} /> 既定
               </label>
               <input className="model-label" value={r.label} onChange={(e) => update(r.key, { label: e.target.value })} placeholder="表示名" />
@@ -133,39 +128,6 @@ export function SettingsPage() {
             <Plus size={14} /> Claude のモデル
           </button>
         </div>
-      </div>
-
-      <h2>記憶</h2>
-      <div className="card">
-        <label className="field">
-          <span>覚える・整理するのに使うモデル（Ollama）</span>
-          <div className="field-row">
-            <input value={memModel} onChange={(e) => setMemModel(e.target.value)} list="ollama-models" placeholder="deepseek-v4.1-flash:cloud" />
-            <button type="button" disabled={!memModel.trim()} onClick={() => check('mem', () => api.checkModel({ id: 'memory', label: 'memory', ollama: memModel.trim() }, host))}>
-              確かめる
-            </button>
-          </div>
-          <datalist id="ollama-models">
-            {ollamaModels.map((m) => (
-              <option key={m} value={m} />
-            ))}
-          </datalist>
-        </label>
-        <Result r={checks.mem} />
-        <label className="field">
-          <span>意味で探すための埋め込みモデル（Ollama のマシンで動く）</span>
-          <div className="field-row">
-            <input value={embedModel} onChange={(e) => setEmbedModel(e.target.value)} placeholder="qwen3-embedding:0.6b" />
-            <button type="button" disabled={!embedModel.trim()} onClick={() => check('embed', () => api.checkEmbed(embedModel.trim(), host))}>
-              確かめる
-            </button>
-            <button type="button" disabled={!embedModel.trim()} onClick={() => check('embed', () => api.pull(embedModel.trim(), host))}>
-              取得する
-            </button>
-          </div>
-        </label>
-        <Result r={checks.embed} />
-        <p className="muted small">埋め込みモデルを変えると、それまでの記憶は意味では探せなくなる（言葉では探せる）。</p>
       </div>
 
       <div className="save-bar">

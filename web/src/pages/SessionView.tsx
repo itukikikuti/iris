@@ -7,7 +7,7 @@ import { EffortPicker } from '../components/EffortPicker.tsx';
 import { Transcript } from '../transcript/Transcript.tsx';
 import { dateTime, shortPath } from '../util.ts';
 
-type LiveEvent = Exclude<ServerEvent, { type: 'state' }>;
+type LiveEvent = Extract<ServerEvent, { type: 'turn-start' | 'session-event' }>;
 
 function applyEvent(list: TurnData[], ev: LiveEvent): TurnData[] {
   if (ev.type === 'turn-start') {
@@ -24,8 +24,25 @@ function applyEvent(list: TurnData[], ev: LiveEvent): TurnData[] {
   return copy;
 }
 
-export function SessionView({ id, state }: { id: string; state: AppState }) {
-  const meta = state.sessions.find((s) => s.id === id);
+/** メイン画面。メインがまだ無ければ、最初のメッセージで作る */
+export function MainPage({ state }: { state: AppState }) {
+  if (state.main) return <SessionView key={state.main.id} id={state.main.id} state={state} main />;
+  return (
+    <div className="page session-page">
+      <div className="session-header">
+        <div className="sh-main">
+          <h1>メイン</h1>
+          <div className="sh-sub">まだ話していない</div>
+        </div>
+      </div>
+      <div className="empty">ここがメインセッションとのやり取り。最初のメッセージを送ると始まる。</div>
+      <ReplyBar sessionId={null} running={false} />
+    </div>
+  );
+}
+
+export function SessionView({ id, state, main = false }: { id: string; state: AppState; main?: boolean }) {
+  const meta = main ? state.main : state.sessions.find((s) => s.id === id);
   const [turns, setTurns] = useState<TurnData[] | null>(null);
   const [err, setErr] = useState('');
   const [thinking, setThinking] = useState<number | null>(null);
@@ -39,7 +56,7 @@ export function SessionView({ id, state }: { id: string; state: AppState }) {
     setErr('');
     firstPaint.current = true;
     const off = onServerEvent((ev) => {
-      if (ev.type === 'state' || ev.sessionId !== id) return;
+      if ((ev.type !== 'turn-start' && ev.type !== 'session-event') || ev.sessionId !== id) return;
       if (ev.type === 'session-event' && ev.event?.type === 'system' && ev.event.subtype === 'thinking_tokens') {
         setThinking(ev.event.estimated_tokens ?? null);
         return;
@@ -97,29 +114,46 @@ export function SessionView({ id, state }: { id: string; state: AppState }) {
   const modelInfo = state.models.find((m) => m.id === meta.modelId);
   const model = modelInfo?.label ?? meta.modelId;
   const isClaude = modelInfo?.claude ?? false;
-  const parent = meta.parentId ? state.sessions.find((s) => s.id === meta.parentId) : undefined;
-  const waitingTasks = state.tasks.filter(
-    (t) => t.sessionId === meta.id && t.status === 'open' && (t.kind === 'question' || t.kind === 'proposal'),
-  );
+  const fromMain = !main && meta.parentId !== undefined && meta.parentId === state.main?.id;
+  const latest = state.results.find((r) => r.sessionId === meta.id);
+  const waiting = latest && latest.kind === 'question' && !latest.seen && !running ? latest : undefined;
 
   const stop = async () => {
-    if (!confirm('この手を止める？')) return;
+    if (!confirm('このセッションを止める？')) return;
     await api.stop(meta.id).catch(() => {});
   };
 
   return (
     <div className="page session-page">
       <div className="session-header">
-        <a className="back" href="#/sessions" aria-label="一覧へ">
-          <ChevronLeft size={20} />
-        </a>
+        {!main && (
+          <a className="back" href="#/sessions" aria-label="一覧へ">
+            <ChevronLeft size={20} />
+          </a>
+        )}
         <div className="sh-main">
           <h1>{meta.title}</h1>
           <div className="sh-sub">
             <span className={`status-dot ${meta.status}`} />
             {running ? '動いている' : meta.status === 'error' ? 'エラー' : '待機中'}
             <span className="dot">·</span>
-            {model}
+            {main ? (
+              <select
+                className="inline-select"
+                value={meta.modelId}
+                onChange={(e) => void api.setMainModel(e.target.value)}
+                aria-label="メインのモデル（次のターンから）"
+                title="メインのモデル（次のターンから）"
+              >
+                {state.models.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.label}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              model
+            )}
             <span className="dot">·</span>
             <span title={meta.cwd}>{shortPath(meta.cwd, 2)}</span>
             <span className="dot">·</span>
@@ -136,17 +170,17 @@ export function SessionView({ id, state }: { id: string; state: AppState }) {
         </div>
       </div>
 
-      {parent && (
-        <a className="parent-link" href={`#/sessions/${parent.id}`}>
-          <Hand size={13} /> 「{parent.title}」から出た手
+      {fromMain && (
+        <a className="parent-link" href="#/">
+          <Hand size={13} /> メインが作ったセッション
         </a>
       )}
 
-      {waitingTasks.map((t) => (
-        <a key={t.id} className="waiting-banner" href="#/">
-          <MessageCircleQuestion size={15} /> 返事を待っている：{t.title}
+      {waiting && (
+        <a className="waiting-banner" href="#/tasks">
+          <MessageCircleQuestion size={15} /> 返事を待っている：{waiting.body.split('\n')[0]}
         </a>
-      ))}
+      )}
 
       {err && <div className="error-box">{err}</div>}
       {!turns && !err && <div className="loading-inline">読み込み中…</div>}
@@ -165,13 +199,13 @@ export function SessionView({ id, state }: { id: string; state: AppState }) {
       )}
       {meta.queue.length > 0 && <div className="note">このあと届くメッセージが{meta.queue.length}件ある</div>}
 
-      <ReplyBar sessionId={meta.id} running={running} />
+      <ReplyBar sessionId={main ? null : meta.id} running={running} />
     </div>
   );
 }
 
-/** セッションへの返信。作業中なら、区切りがついたときに届く */
-function ReplyBar({ sessionId, running }: { sessionId: string; running: boolean }) {
+/** セッションへの返信（sessionId が null ならメインへ）。作業中なら、区切りがついたときに届く */
+function ReplyBar({ sessionId, running }: { sessionId: string | null; running: boolean }) {
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
@@ -190,11 +224,8 @@ function ReplyBar({ sessionId, running }: { sessionId: string; running: boolean 
     setBusy(true);
     setErr('');
     try {
-      await api.sendMessage(
-        sessionId,
-        text,
-        up.files.map((f) => f.path),
-      );
+      const files = up.files.map((f) => f.path);
+      await (sessionId ? api.sendMessage(sessionId, text, files) : api.sendMain(text, files));
       setText('');
       up.clear();
     } catch (e) {
@@ -212,7 +243,7 @@ function ReplyBar({ sessionId, running }: { sessionId: string; running: boolean 
           ref={ref}
           value={text}
           rows={1}
-          placeholder={running ? '返信（作業の区切りで届く）' : 'このセッションに返信'}
+          placeholder={running ? '返信（作業の区切りで届く）' : sessionId ? 'このセッションに返信' : 'メインに話す'}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {

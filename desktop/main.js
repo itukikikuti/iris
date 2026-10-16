@@ -32,7 +32,7 @@ let server = null;
 let quitting = false;
 let url = 'http://127.0.0.1:3170/';
 
-/** 設定の置き場所。記憶と同じ ~/.allama に置く。新しい版に入れ替えても残るように（本体の server/config.ts と同じ決め方） */
+/** 設定の置き場所。データと同じ ~/.allama に置く。新しい版に入れ替えても残るように（本体の server/config.ts と同じ決め方） */
 const configFile = () => path.join(os.homedir(), '.allama', 'config.json');
 
 /**

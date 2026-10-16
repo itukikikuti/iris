@@ -31,16 +31,13 @@ if [ ! -x "$PREFIX/ollama/lib/ollama/llama-server" ]; then
 fi
 ollama --version 2>/dev/null | tail -1 || true
 
-say "埋め込みモデル（記憶を意味で探すため。この Ollama の中で動く）"
 systemctl --user start ollama.service 2>/dev/null || true
-sleep 2
-ollama pull qwen3-embedding:0.6b
 
 say "allama"
 cd "$APP_DIR"
 npm ci
 npm run build
-# 設定は記憶と同じ ~/.allama に置く（本体のフォルダに古い config.json があれば、本体がそこへ移す）
+# 設定はデータと同じ ~/.allama に置く（本体のフォルダに古い config.json があれば、本体がそこへ移す）
 mkdir -p "$HOME/.allama"
 if [ ! -f "$HOME/.allama/config.json" ] && [ ! -f config.json ]; then
   cp config.example.json "$HOME/.allama/config.json"

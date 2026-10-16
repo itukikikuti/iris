@@ -2,7 +2,7 @@
   "name": "allama",
   "version": "0.4.1",
   "private": true,
-  "description": "Claude Code という手を使いこなす頭（AI秘書）",
+  "description": "1つのメインセッションが記憶役になり、作業はメインが作ったセッションがする仕組み",
   "license": "MIT",
   "type": "module",
   "engines": {
