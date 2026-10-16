@@ -11,6 +11,6 @@ await app.relay.start();
 app.runner.start();
 startHttp(app);
 
-console.log(`[allama] 起きた: http://${config.host}:${config.port}`);
-console.log(`[allama] データ: ${config.dataDir}`);
-console.log(`[allama] モデル: ${config.models.map((m) => m.id).join(', ')}（既定 ${config.defaultModelId}）`);
+console.log(`[iris] 起きた: http://${config.host}:${config.port}`);
+console.log(`[iris] データ: ${config.dataDir}`);
+console.log(`[iris] モデル: ${config.models.map((m) => m.id).join(', ')}（既定 ${config.defaultModelId}）`);

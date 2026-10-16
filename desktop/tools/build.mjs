@@ -56,12 +56,12 @@ const MIN_ZIP = 20 * 1024 * 1024;
 const MIN_SETUP = 10 * 1024 * 1024;
 const problems = [];
 
-const zip = path.join(outDir, `allama-${version}-win-x64.zip`);
+const zip = path.join(outDir, `iris-${version}-win-x64.zip`);
 if (!fs.existsSync(zip)) problems.push(`zip が出来ていない: ${zip}`);
 else if (fs.statSync(zip).size < MIN_ZIP) problems.push(`zip が小さすぎる: ${zip}（${fs.statSync(zip).size} バイト）`);
 
 if (onWindows) {
-  const setup = path.join(outDir, `allama-${version}-win-x64-setup.exe`);
+  const setup = path.join(outDir, `iris-${version}-win-x64-setup.exe`);
   if (!fs.existsSync(setup)) problems.push(`setup.exe が出来ていない: ${setup}`);
   else if (fs.statSync(setup).size < MIN_SETUP) {
     problems.push(`setup.exe が小さすぎる（中身が入っていない疑い）: ${setup}（${fs.statSync(setup).size} バイト）`);

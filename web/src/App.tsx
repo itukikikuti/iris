@@ -48,7 +48,7 @@ function Shell() {
   const runningCount = state?.sessions.filter((s) => s.status === 'running').length ?? 0;
 
   useEffect(() => {
-    document.title = openCount ? `(${openCount}) allama` : 'allama';
+    document.title = openCount ? `(${openCount}) iris` : 'iris';
   }, [openCount]);
 
   useEffect(() => {
@@ -70,7 +70,7 @@ function Shell() {
         <div className="topbar-inner">
           <Link className="brand" href="/">
             <img src="/icon.svg" alt="" width={22} height={22} />
-            <span>allama</span>
+            <span>iris</span>
             <span className={cx('conn', online ? 'on' : 'off')} title={online ? 'つながっている' : '切れている（自動で繋ぎ直す）'} />
           </Link>
           <nav className="tabs">

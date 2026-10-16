@@ -25,7 +25,7 @@ const SECRET_HEADER = /auth|key|token|secret|cookie|session-token/i;
 const HOP_HEADERS = new Set(['host', 'connection', 'keep-alive', 'content-length', 'transfer-encoding', 'proxy-connection']);
 
 /** メインの道具の名前の頭。本会話の送信には、これが道具として載っている */
-export const MAIN_TOOL_PREFIX = 'mcp__allama__';
+export const MAIN_TOOL_PREFIX = 'mcp__iris__';
 
 function decodeBody(buf: Buffer, encoding: string | undefined): string {
   try {
@@ -64,7 +64,7 @@ export class Relay {
       server.listen(0, '127.0.0.1', () => {
         this.port = (server.address() as { port: number }).port;
         this.server = server;
-        console.log(`[allama] メインの中継: 127.0.0.1:${this.port}`);
+        console.log(`[iris] メインの中継: 127.0.0.1:${this.port}`);
         resolve();
       });
     });
@@ -113,7 +113,7 @@ export class Relay {
       up.on('error', (e) => {
         if (entry) this.finish(entry, 502, e.message);
         if (!res.headersSent) res.writeHead(502, { 'content-type': 'application/json' });
-        res.end(JSON.stringify({ type: 'error', error: { type: 'api_error', message: `allama の中継が送り先に届かなかった: ${e.message}` } }));
+        res.end(JSON.stringify({ type: 'error', error: { type: 'api_error', message: `iris の中継が送り先に届かなかった: ${e.message}` } }));
       });
       // 受け手（Claude Code）が切ったら、送り先との間も切る
       res.on('close', () => {
@@ -170,7 +170,7 @@ export class Relay {
       }
       this.prune();
     } catch (e) {
-      console.error('[allama] 中継の記録に失敗', e);
+      console.error('[iris] 中継の記録に失敗', e);
     }
   }
 

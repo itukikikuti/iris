@@ -46,7 +46,7 @@ export function createMainTools(app: App, sessionId: string) {
   const models = config.models.map((m) => `${m.id}（${m.label}）`).join('、');
 
   return createSdkMcpServer({
-    name: 'allama',
+    name: 'iris',
     version: '0.5.0',
     tools: [
       // ---- 専用フォルダ ----
@@ -172,7 +172,7 @@ export function createWorkTools(app: App, sessionId: string) {
   };
 
   return createSdkMcpServer({
-    name: 'allama',
+    name: 'iris',
     version: '0.5.0',
     tools: [
       tool(

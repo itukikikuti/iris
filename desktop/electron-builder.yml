@@ -1,13 +1,13 @@
 # Electron のアプリを Windows の .exe に組む設定。desktop/ で `npm run build` すると ../dist-desktop に出来る。
 #
 # 同梱するもの:
-#   resources/app  … allama の本体（server/ shared/ web/ package.json）。node_modules は初回の起動で窓が自分で入れる
+#   resources/app  … iris の本体（server/ shared/ web/ package.json）。node_modules は初回の起動で窓が自分で入れる
 #   resources/node … 本体を動かす Node 24（win-x64）。Electron 自身の node は使わない。npm も入っているので初回の npm ci もこれで回す
 #
 # 秘書が自分の体を書き換えて再起動できるよう、本体は asar の外（extraResources）に置く。
 
-appId: com.itukikikuti.allama
-productName: allama
+appId: com.itukikikuti.iris
+productName: iris
 copyright: itukikikuti
 
 directories:
@@ -52,7 +52,7 @@ extraResources:
   - from: ../vendor/node/node_modules
     to: node/node_modules
 
-# .exe の隣に置く（resources/ の中ではなく、allama.exe と同じ場所）
+# .exe の隣に置く（resources/ の中ではなく、iris.exe と同じ場所）
 # 同梱物に混ざる third-party の表示。desktop/tools/make-notices.mjs が作る
 extraFiles:
   - from: ../THIRD-PARTY-NOTICES.txt
@@ -72,8 +72,8 @@ nsis:
   allowToChangeInstallationDirectory: true
   createDesktopShortcut: true
   createStartMenuShortcut: true
-  shortcutName: allama
-  artifactName: allama-${version}-win-${arch}-setup.${ext}
+  shortcutName: iris
+  artifactName: iris-${version}-win-${arch}-setup.${ext}
 
 # zip 版（インストーラを使わず、好きな場所に置きたいとき）
-artifactName: allama-${version}-win-${arch}.${ext}
+artifactName: iris-${version}-win-${arch}.${ext}

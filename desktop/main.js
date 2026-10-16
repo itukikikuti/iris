@@ -1,11 +1,11 @@
-// allama の窓（Electron）。
+// iris の窓（Electron）。
 //
 //  - 同梱の node で本体（server/main.ts）を起こす
 //  - 本体が応答し始めたら、その画面を窓に出す
 //  - 落ちたら起こし直す（Linux の systemd がやっていたことの代わり）
 //  - トレイに常駐する。窓を閉じても裏で動き続ける（終了はトレイから）
 //
-// 開発中（npm start）は、このフォルダの親を本体として見る。ALLAMA_NODE で node を差せる。
+// 開発中（npm start）は、このフォルダの親を本体として見る。IRIS_NODE で node を差せる。
 
 import { app, BrowserWindow, Menu, Tray, dialog, nativeImage, shell } from 'electron';
 import fs from 'node:fs';
@@ -20,11 +20,11 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 /** 本体（server/ shared/ web/ node_modules/）の場所 */
 const appRoot = app.isPackaged ? path.join(process.resourcesPath, 'app') : path.resolve(here, '..');
 /** 本体を動かす node。同梱のものを使う（Electron 自身の node ではない） */
-const nodeExe = app.isPackaged ? path.join(process.resourcesPath, 'node', 'node.exe') : process.env.ALLAMA_NODE || 'node';
+const nodeExe = app.isPackaged ? path.join(process.resourcesPath, 'node', 'node.exe') : process.env.IRIS_NODE || process.env.ALLAMA_NODE || 'node';
 /** 同梱の npm。初回の依存入れ（npm ci）に使う */
 const npmCli = path.join(process.resourcesPath, 'node', 'node_modules', 'npm', 'bin', 'npm-cli.js');
-/** 窓のログ。本体の記録（~/.allama）とは別に置く */
-const logFile = path.join(app.getPath('userData'), 'allama.log');
+/** 窓のログ。本体の記録（~/.iris）とは別に置く */
+const logFile = path.join(app.getPath('userData'), 'iris.log');
 
 let win = null;
 let tray = null;
@@ -32,14 +32,36 @@ let server = null;
 let quitting = false;
 let url = 'http://127.0.0.1:3170/';
 
-/** 設定の置き場所。データと同じ ~/.allama に置く。新しい版に入れ替えても残るように（本体の server/config.ts と同じ決め方） */
-const configFile = () => path.join(os.homedir(), '.allama', 'config.json');
+/** データの置き場所。以前の名前（allama）の頃は ~/.allama だった */
+const HOME_DIR = path.join(os.homedir(), '.iris');
+const LEGACY_HOME_DIR = path.join(os.homedir(), '.allama');
+
+/**
+ * ~/.allama があって ~/.iris が無ければ、丸ごと移す（本体の server/migrate.ts と同じ）。
+ * 窓は本体より先に設定を作るので、ここで先に移しておかないと、空の ~/.iris ができてデータが置き去りになる
+ */
+function moveLegacyHome() {
+  if (fs.existsSync(HOME_DIR) || !fs.existsSync(LEGACY_HOME_DIR)) return;
+  try {
+    fs.renameSync(LEGACY_HOME_DIR, HOME_DIR);
+    log(`[iris] 以前のデータを移した: ${LEGACY_HOME_DIR} → ${HOME_DIR}\n`);
+  } catch (e) {
+    log(`[iris] 以前のデータを移せなかったので、今回は ${LEGACY_HOME_DIR} を使う: ${e.message}\n`);
+  }
+}
+
+/** 今使うデータの置き場所（移せなかったときだけ ~/.allama のまま） */
+const homeDir = () => (fs.existsSync(HOME_DIR) || !fs.existsSync(LEGACY_HOME_DIR) ? HOME_DIR : LEGACY_HOME_DIR);
+
+/** 設定の置き場所。データと同じ ~/.iris に置く。新しい版に入れ替えても残るように（本体の server/config.ts と同じ決め方） */
+const configFile = () => path.join(homeDir(), 'config.json');
 
 /**
  * 設定を読み、無ければ作る。窓は port だけ知ればよい。
  * 前の版のフォルダに config.json があれば、それを新しい場所へ移す（設定を失わないように）
  */
 function readConfig() {
+  moveLegacyHome();
   const file = configFile();
   const legacy = path.join(appRoot, 'config.json');
   const example = path.join(appRoot, 'config.example.json');
@@ -48,7 +70,7 @@ function readConfig() {
       fs.mkdirSync(path.dirname(file), { recursive: true });
       if (fs.existsSync(legacy)) {
         fs.copyFileSync(legacy, file);
-        log(`[allama] 設定を ${file} へ移した（${legacy} から）\n`);
+        log(`[iris] 設定を ${file} へ移した（${legacy} から）\n`);
         try {
           fs.unlinkSync(legacy); // 移した後は要らない
         } catch {
@@ -58,7 +80,7 @@ function readConfig() {
         fs.copyFileSync(example, file);
       }
     } catch (e) {
-      log(`[allama] 設定を用意できなかった: ${e.message}\n`);
+      log(`[iris] 設定を用意できなかった: ${e.message}\n`);
     }
   }
   try {
@@ -97,7 +119,7 @@ function createWindow() {
     minWidth: 720,
     minHeight: 520,
     show: false,
-    title: 'allama',
+    title: 'iris',
     backgroundColor: '#faf9f5',
     autoHideMenuBar: true,
     icon: path.join(here, 'build', 'icon.png'),
@@ -120,7 +142,7 @@ function createWindow() {
 function createTray() {
   const icon = nativeImage.createFromPath(path.join(here, 'build', 'icon.png')).resize({ width: 16, height: 16 });
   tray = new Tray(icon);
-  tray.setToolTip('allama');
+  tray.setToolTip('iris');
   tray.setContextMenu(
     Menu.buildFromTemplate([
       { label: '開く', click: show },
@@ -151,8 +173,8 @@ async function fail(message) {
   setStatus(message);
   const { response } = await dialog.showMessageBox({
     type: 'error',
-    title: 'allama を起こせない',
-    message: 'allama の本体を起こせませんでした',
+    title: 'iris を起こせない',
+    message: 'iris の本体を起こせませんでした',
     detail: `${message}\n\nログ: ${logFile}`,
     buttons: ['もう一度', '終了'],
     defaultId: 0,
@@ -174,7 +196,7 @@ async function prepareBody() {
   }
   if (!missingDeps(appRoot).length) return true;
 
-  log(`[allama] 本体の依存を入れる（${appRoot}）\n`);
+  log(`[iris] 本体の依存を入れる（${appRoot}）\n`);
   const done = await installDeps({
     appRoot,
     nodeExe: app.isPackaged ? nodeExe : undefined,
@@ -191,7 +213,7 @@ async function prepareBody() {
     await fail(`依存を入れたのに見つかりません（${still.join('、')}）:\n${appRoot}`);
     return false;
   }
-  log('[allama] 依存が入った\n');
+  log('[iris] 依存が入った\n');
   return true;
 }
 
@@ -211,7 +233,7 @@ async function boot() {
     },
   });
   server.start();
-  setStatus('allama を起こしています…');
+  setStatus('iris を起こしています…');
 
   try {
     await waitForServer(`${url}api/state`);

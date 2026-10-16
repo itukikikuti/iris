@@ -35,7 +35,7 @@ export async function installDeps({ appRoot, nodeExe, npmCli, onStatus = () => {
   // 同梱でない npm は Windows では npm.cmd なので、殻ごしに呼ぶ
   const shell = !bundled && process.platform === 'win32';
 
-  onLog(`[allama] 初回の準備: ${cmd} ${args.join(' ')}（${appRoot}）\n`);
+  onLog(`[iris] 初回の準備: ${cmd} ${args.join(' ')}（${appRoot}）\n`);
   return await new Promise((resolve) => {
     let tail = '';
     const child = spawn(cmd, args, { cwd: appRoot, windowsHide: true, shell, stdio: ['ignore', 'pipe', 'pipe'] });

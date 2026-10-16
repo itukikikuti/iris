@@ -3,7 +3,7 @@
 # ・Restart=always：落ちたときや、秘書が自分を書き換えて再起動したときに、すぐ起こし直す
 
 [Unit]
-Description=allama (Claude Code を手として使う頭)
+Description=iris（秘書）
 After=network-online.target ollama.service
 Wants=ollama.service
 StartLimitIntervalSec=120

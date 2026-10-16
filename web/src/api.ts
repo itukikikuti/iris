@@ -25,7 +25,7 @@ async function req<T>(method: string, url: string, body?: unknown): Promise<T> {
   const token = getToken();
   const res = await fetch(url, {
     method,
-    headers: { 'content-type': 'application/json', ...(token ? { 'x-allama-token': token } : {}) },
+    headers: { 'content-type': 'application/json', ...(token ? { 'x-iris-token': token } : {}) },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   if (res.status === 401) throw new UnauthorizedError('合言葉が必要');
@@ -41,7 +41,7 @@ export async function uploadFile(file: File): Promise<UploadedFile> {
   body.append('file', file, file.name);
   const res = await fetch('/api/uploads', {
     method: 'POST',
-    headers: token ? { 'x-allama-token': token } : {},
+    headers: token ? { 'x-iris-token': token } : {},
     body,
   });
   if (res.status === 401) throw new UnauthorizedError('合言葉が必要');

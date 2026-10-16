@@ -26,7 +26,7 @@ export function requireResult(
             if (hasResult()) return { continue: true };
             // 既に一度止めたあとの続き。ここでまた止めるとターンが終われなくなる
             if (i.stop_hook_active) return { continue: true };
-            console.log(`[allama] 結果が出ていないので、ターンの終わりで止めた（session=${sessionId}）`);
+            console.log(`[iris] 結果が出ていないので、ターンの終わりで止めた（session=${sessionId}）`);
             return { decision: 'block', reason: RESULT_NUDGE };
           },
         ],

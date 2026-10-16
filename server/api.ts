@@ -31,7 +31,7 @@ export function startHttp(app: App): void {
   // 合言葉（設定されているときだけ）
   api.use('*', async (c, next) => {
     const token = app.config.authToken;
-    if (token && c.req.header('x-allama-token') !== token && c.req.query('token') !== token) {
+    if (token && c.req.header('x-iris-token') !== token && c.req.query('token') !== token) {
       return c.json({ error: '合言葉が違う' }, 401);
     }
     await next();
@@ -153,7 +153,7 @@ export function startHttp(app: App): void {
     return c.json(await checkModel(b.model ?? {}, String(b.host ?? app.config.ollamaHost)));
   });
 
-  // ~/.allama/files に置いた画像を返す。画面の Markdown から、そのまま画像として読める
+  // ~/.iris/files に置いた画像を返す。画面の Markdown から、そのまま画像として読める
   api.get('/files/:name', async (c) => {
     const name = c.req.param('name');
     const ext = name.split('.').pop()?.toLowerCase() ?? '';

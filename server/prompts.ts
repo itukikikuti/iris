@@ -7,9 +7,9 @@ import { mainDir } from './folder.ts';
 
 /** メインセッション */
 export function mainAppend(app: App): string {
-  return `# allama
+  return `# iris
 
-- 使える道具は allama の道具だけ。
+- 使える道具は iris の道具だけ。
 - 専用フォルダ ${mainDir(app.config)} がある。自由に使ってよい。読み書きできるのはこのフォルダの中だけ。
 - 実際の作業は、start_session で新しいセッションを作って頼む。セッションがターンを終えるたびに、その結果がこの会話に届く。続きを頼むときは send_to_session。
 `;
@@ -17,9 +17,9 @@ export function mainAppend(app: App): string {
 
 /** メインが作ったセッション */
 export function workAppend(app: App): string {
-  return `# allama
+  return `# iris
 
-- このセッションは、allama のメインセッションに頼まれて動いている。
+- このセッションは、iris のメインセッションに頼まれて動いている。
 - ターンを終える前に、必ず submit_result で結果を1回だけ出す（完了・質問・途中のどれか）。結果はタスク画面に載り、メインセッションにも届く。普通の返答は、人がこのセッションを開いているときしか読まれない。
 - 返事や続きの頼みは、このセッションへのメッセージとして届く。
 - 全セッションの記録は ${path.join(app.config.dataDir, 'sessions')}/<セッションID>/transcript.md にある。

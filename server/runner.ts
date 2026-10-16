@@ -10,6 +10,7 @@ import type { EffortLevel, InputSource, ResultKind, SessionMeta, SessionResult, 
 import type { App } from './app.ts';
 import { ollamaEnv } from './config.ts';
 import { mainDir } from './folder.ts';
+import { carrySessionRecord } from './migrate.ts';
 import { requireResult } from './hooks.ts';
 import { mainAppend, workAppend } from './prompts.ts';
 import { createMainTools, createWorkTools, resultMessage } from './tools.ts';
@@ -91,6 +92,15 @@ export class Runner {
 
   start(): void {
     const { store, config } = this.app;
+    // データの置き場所が移っていたら（~/.allama → ~/.iris）、メインの作業フォルダも移った先に合わせる。
+    // Claude Code の記録は作業フォルダごとに分かれているので、新しい側へ写してから切り替える（写せないと続きから再開できない）
+    const main = store.main();
+    const dir = mainDir(config);
+    if (main && path.resolve(main.cwd) !== path.resolve(dir)) {
+      fs.mkdirSync(dir, { recursive: true });
+      if (main.turns === 0 || carrySessionRecord(main.id, dir)) store.updateSession(main.id, { cwd: dir }, false);
+      else console.error(`[iris] メインの記録が見つからないので、作業フォルダは ${main.cwd} のままにする`);
+    }
     for (const s of store.sessions) {
       // 読みやすい記録が無い分を作っておく
       const file = path.join(sessionDir(config.dataDir, s.id), 'transcript.md');
@@ -212,7 +222,7 @@ export class Runner {
 
   private maybeRestart(): void {
     if (this.restartReason === null || this.active.size) return;
-    console.log(`[allama] 再起動する: ${this.restartReason}`);
+    console.log(`[iris] 再起動する: ${this.restartReason}`);
     setTimeout(() => process.exit(0), 500);
   }
 
@@ -261,9 +271,9 @@ export class Runner {
       return {
         ...common,
         systemPrompt: { type: 'preset', preset: 'claude_code', append: mainAppend(this.app) },
-        // 標準の道具は1つも渡さない。できるのは allama の道具（専用フォルダとセッション）だけ
+        // 標準の道具は1つも渡さない。できるのは iris の道具（専用フォルダとセッション）だけ
         tools: [],
-        mcpServers: { allama: createMainTools(this.app, meta.id) },
+        mcpServers: { iris: createMainTools(this.app, meta.id) },
         strictMcpConfig: true,
         // 利用者の設定（CLAUDE.md・プラグイン・hook）は何も読ませない
         settingSources: [],
@@ -274,7 +284,7 @@ export class Runner {
     return {
       ...common,
       systemPrompt: { type: 'preset', preset: 'claude_code', append: workAppend(this.app) },
-      mcpServers: { allama: createWorkTools(this.app, meta.id) },
+      mcpServers: { iris: createWorkTools(this.app, meta.id) },
       disallowedTools: DISALLOWED_TOOLS,
       // 1ターンに必ず1件、結果を出させる
       hooks: requireResult(meta.id, () => this.submitted.has(meta.id)),

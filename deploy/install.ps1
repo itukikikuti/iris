@@ -1,4 +1,4 @@
-# allama を Windows に入れる（管理者不要）。何度実行してもよい。
+# iris を Windows に入れる（管理者不要）。何度実行してもよい。
 #
 #   Node.js はアプリに同梱のものを使う（本体は Node 24 で動く）。
 #   Claude Code は本体の依存（@anthropic-ai/claude-agent-sdk）として、win32 版の claude.exe ごと入る。
@@ -6,7 +6,7 @@
 #
 # 使い方:
 #   .\deploy\install.ps1                                    GitHub の最新リリースから
-#   .\deploy\install.ps1 -Zip .\allama-0.1.0-win-x64.zip    手元の zip から
+#   .\deploy\install.ps1 -Zip .\iris-0.1.0-win-x64.zip    手元の zip から
 #   .\deploy\install.ps1 -SkipGit -SkipOllama -NoStart
 #
 # 初回は npm ci で 1GB 近く取ってくるので、時間がかかる。
@@ -14,7 +14,7 @@
 [CmdletBinding()]
 param(
   [string]$Zip,
-  [string]$Dir = (Join-Path $env:LOCALAPPDATA 'allama'),
+  [string]$Dir = (Join-Path $env:LOCALAPPDATA 'iris'),
   [switch]$SkipGit,
   [switch]$SkipOllama,
   [switch]$NoStart
@@ -57,21 +57,32 @@ if (-not $SkipOllama) {
   }
 }
 
-# --- allama 本体 ---
-Say 'allama'
+# --- iris 本体 ---
+Say 'iris'
 if (-not $Zip) {
   Write-Host '  最新のリリースを見ている…'
-  $release = Invoke-RestMethod 'https://api.github.com/repos/itukikikuti/allama/releases/latest' -Headers @{ 'User-Agent' = 'allama-install' }
+  $release = Invoke-RestMethod 'https://api.github.com/repos/itukikikuti/iris/releases/latest' -Headers @{ 'User-Agent' = 'iris-install' }
   $asset = $release.assets | Where-Object { $_.name -like '*win-x64.zip' } | Select-Object -First 1
   if (-not $asset) { throw "最新のリリース（$($release.tag_name)）に Windows 版が無い。-Zip で zip を渡して。" }
   $Zip = $asset.browser_download_url
 }
 
-if (Get-Process allama -ErrorAction SilentlyContinue) {
-  throw 'allama が動いたまま。トレイの「終了」で止めてから、もう一度実行して。'
+foreach ($name in 'iris', 'allama') {
+  if (Get-Process $name -ErrorAction SilentlyContinue) {
+    throw "$name が動いたまま。トレイの「終了」で止めてから、もう一度実行して。"
+  }
 }
 
-$tmp = Join-Path $env:TEMP ("allama-install-" + [guid]::NewGuid().ToString('n') + '.zip')
+# --- 以前の名前（allama）からの引っ越し。データは %USERPROFILE%\.allama → .iris ---
+# 下で設定を作る前に移す（先に .iris ができると、移す先がふさがってしまう）
+$home2 = Join-Path $env:USERPROFILE '.iris'
+$legacyHome = Join-Path $env:USERPROFILE '.allama'
+if ((Test-Path $legacyHome) -and -not (Test-Path $home2)) {
+  Move-Item $legacyHome $home2
+  Write-Host "  データを移した: $legacyHome → $home2"
+}
+
+$tmp = Join-Path $env:TEMP ("iris-install-" + [guid]::NewGuid().ToString('n') + '.zip')
 if ($Zip -match '^https?://') {
   Write-Host "  取ってくる: $Zip"
   Invoke-WebRequest $Zip -OutFile $tmp
@@ -81,7 +92,7 @@ if ($Zip -match '^https?://') {
 
 # 更新のときも、設定と本体の依存は残す
 $appDir = Join-Path $Dir 'resources\app'
-$keep = Join-Path $env:TEMP ("allama-keep-" + [guid]::NewGuid().ToString('n'))
+$keep = Join-Path $env:TEMP ("iris-keep-" + [guid]::NewGuid().ToString('n'))
 New-Item -ItemType Directory -Force $keep | Out-Null
 foreach ($name in 'config.json', 'node_modules') {
   $from = Join-Path $appDir $name
@@ -111,9 +122,9 @@ try {
   Pop-Location
 }
 
-# --- 設定（無いときだけ見本から作る）。置き場所はデータと同じ %USERPROFILE%\.allama ---
+# --- 設定（無いときだけ見本から作る）。置き場所はデータと同じ %USERPROFILE%\.iris ---
 # 本体のフォルダに古い config.json があれば、本体が起動時にそこへ移すので、ここでは作らない
-$config = Join-Path $env:USERPROFILE '.allama\config.json'
+$config = Join-Path $env:USERPROFILE '.iris\config.json'
 $legacyConfig = Join-Path $appDir 'config.json'
 if (-not (Test-Path $config) -and -not (Test-Path $legacyConfig)) {
   New-Item -ItemType Directory -Force (Split-Path $config) | Out-Null
@@ -123,27 +134,32 @@ if (-not (Test-Path $config) -and -not (Test-Path $legacyConfig)) {
 
 # --- スタートメニュー ---
 Say 'ショートカット'
-$link = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\allama.lnk'
+$link = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\iris.lnk'
 $shell = New-Object -ComObject WScript.Shell
 $shortcut = $shell.CreateShortcut($link)
-$shortcut.TargetPath = Join-Path $Dir 'allama.exe'
+$shortcut.TargetPath = Join-Path $Dir 'iris.exe'
 $shortcut.WorkingDirectory = $Dir
-$shortcut.IconLocation = (Join-Path $Dir 'allama.exe')
-$shortcut.Description = 'allama'
+$shortcut.IconLocation = (Join-Path $Dir 'iris.exe')
+$shortcut.Description = 'iris'
 $shortcut.Save()
 Write-Host "  作った: $link"
 
 if (-not $NoStart) {
   Say '起こす'
-  Start-Process (Join-Path $Dir 'allama.exe')
+  Start-Process (Join-Path $Dir 'iris.exe')
 }
 
 @"
 
 入れ終わった。
 - 窓はトレイに常駐する。閉じても裏で動き続ける（終了はトレイの「終了」から）
-- ログ:   %APPDATA%\allama\allama.log
-- データ: $env:USERPROFILE\.allama
+- ログ:   %APPDATA%\iris\iris.log
+- データ: $env:USERPROFILE\.iris
 - クラウドのモデルを使うなら: ollama signin（一度だけ）
 - Windows にサインインしたら自動で開くようにする: トレイの右クリックから
 "@ | Write-Host
+
+$legacyDir = Join-Path $env:LOCALAPPDATA 'allama'
+if (Test-Path $legacyDir) {
+  Write-Host "以前の名前（allama）の本体が $legacyDir に残っている。要らなければ、スタートメニューの allama と一緒に手で消してよい（データはもう .iris に移してある）。"
+}

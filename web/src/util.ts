@@ -72,7 +72,8 @@ export function cx(...names: (string | false | null | undefined)[]): string {
 
 export function loadPref(key: string): string {
   try {
-    return localStorage.getItem(`allama:${key}`) ?? '';
+    // 以前の名前（allama）で覚えていた値（合言葉など）も読む
+    return localStorage.getItem(`iris:${key}`) ?? localStorage.getItem(`allama:${key}`) ?? '';
   } catch {
     return '';
   }
@@ -80,7 +81,7 @@ export function loadPref(key: string): string {
 
 export function savePref(key: string, value: string): void {
   try {
-    localStorage.setItem(`allama:${key}`, value);
+    localStorage.setItem(`iris:${key}`, value);
   } catch {
     // 保存できなくても困らない
   }

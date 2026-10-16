@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
+import { HOME_DIR, LEGACY_HOME_DIR, moveLegacyHome } from './migrate.ts';
 
 /** この仕組みのソースコードの場所 */
 export const APP_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -47,14 +48,21 @@ function expandHome(p: string): string {
   return p === '~' || p.startsWith('~/') ? path.join(os.homedir(), p.slice(1)) : p;
 }
 
-/** 設定の置き場所。版のフォルダの外（データと同じ ~/.allama）に置く。新しい版に入れ替えても残るように */
-export const defaultConfigFile = (): string => path.join(os.homedir(), '.allama', 'config.json');
+/** データの置き場所（~/.iris）。以前の名前の ~/.allama があれば、最初に呼ばれたときに移す */
+let home: string | undefined;
+const homeDir = (): string => (home ??= moveLegacyHome());
 
-const configFile = (): string => process.env.ALLAMA_CONFIG ?? defaultConfigFile();
+/** 設定の置き場所。版のフォルダの外（データと同じ ~/.iris）に置く。新しい版に入れ替えても残るように */
+export const defaultConfigFile = (): string => path.join(homeDir(), 'config.json');
 
-/** 以前の場所（本体のフォルダ）の config.json を、新しい場所へ移す。場所を人に決められているとき（ALLAMA_CONFIG）は触らない */
+/** 人が場所を決めているとき（以前の名前の ALLAMA_CONFIG も受ける） */
+const configOverride = (): string | undefined => process.env.IRIS_CONFIG ?? process.env.ALLAMA_CONFIG;
+
+const configFile = (): string => configOverride() ?? defaultConfigFile();
+
+/** 以前の場所（本体のフォルダ）の config.json を、新しい場所へ移す。場所を人に決められているときは触らない */
 function migrateConfigFile(): void {
-  if (process.env.ALLAMA_CONFIG) return;
+  if (configOverride()) return;
   const file = defaultConfigFile();
   if (fs.existsSync(file)) return;
   const legacy = path.join(APP_DIR, 'config.json');
@@ -63,9 +71,9 @@ function migrateConfigFile(): void {
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.copyFileSync(legacy, file);
     fs.unlinkSync(legacy);
-    console.log(`[allama] 設定を ${file} へ移した`);
+    console.log(`[iris] 設定を ${file} へ移した`);
   } catch (e: any) {
-    console.log(`[allama] 設定を移せなかった（${legacy}）: ${e.message}`);
+    console.log(`[iris] 設定を移せなかった（${legacy}）: ${e.message}`);
   }
 }
 
@@ -81,9 +89,29 @@ function migrateModel(m: any): any {
   return { id: m.id, label: m.label, claude: c[1] === '--model' ? c[2] ?? '' : '' };
 }
 
+/**
+ * 置き場所を移したあとも、config.json の dataDir が以前の場所（~/.allama）を指していたら、新しい場所に直す。
+ * そのままだと、移したデータを置き去りにして空の ~/.allama で始めてしまう
+ */
+function fixLegacyDataDir(raw: any): void {
+  if (typeof raw.dataDir !== 'string' || homeDir() !== HOME_DIR) return;
+  if (path.resolve(APP_DIR, expandHome(raw.dataDir)) !== LEGACY_HOME_DIR) return;
+  raw.dataDir = '~/.iris';
+  try {
+    const file = configFile();
+    fs.writeFileSync(`${file}.tmp`, `${JSON.stringify(raw, null, 2)}\n`);
+    fs.renameSync(`${file}.tmp`, file);
+    console.log(`[iris] config.json の dataDir を ~/.iris に直した`);
+  } catch (e: any) {
+    console.log(`[iris] config.json の dataDir を直せなかった（今回は ~/.iris を使う）: ${e.message}`);
+  }
+}
+
 export function loadConfig(): Config {
+  homeDir();
   migrateConfigFile();
   const raw = readRaw();
+  fixLegacyDataDir(raw);
   const models = (raw.models?.length ? raw.models : [{ id: 'claude', label: 'Claude', claude: '' }]).map(migrateModel);
   const settings = SettingsSchema.parse({
     ollamaHost: raw.ollamaHost ?? process.env.OLLAMA_HOST,
@@ -94,7 +122,7 @@ export function loadConfig(): Config {
     ...settings,
     host: raw.host ?? '127.0.0.1',
     port: raw.port ?? 3170,
-    dataDir: path.resolve(APP_DIR, expandHome(raw.dataDir ?? '~/.allama')),
+    dataDir: raw.dataDir ? path.resolve(APP_DIR, expandHome(raw.dataDir)) : homeDir(),
     defaultCwd: path.resolve(APP_DIR, expandHome(raw.defaultCwd ?? '~')),
     timezone: raw.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone,
     authToken: raw.authToken ?? '',
