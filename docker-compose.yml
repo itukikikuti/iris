@@ -1,0 +1,44 @@
+# iris を docker で動かす。このリポジトリを clone した場所で:
+#
+#   docker compose up -d --build
+#   docker compose exec ollama ollama signin    # Ollama のクラウドのモデルを使うなら、初回だけ
+#
+# 画面は http://<このマシン>:3170。データ（設定・記録・メインの専用フォルダ・SSH 鍵）はホストの ~/.iris に置く。
+
+services:
+  iris:
+    build: ./deploy
+    container_name: iris
+    restart: unless-stopped
+    # ホストの uid 1000 のユーザーで読み書きする（入れ物の中の node と同じ番号）
+    user: '1000:1000'
+    ports:
+      - '3170:3170'
+    environment:
+      # 入れ物の外から開けるように
+      IRIS_HOST: 0.0.0.0
+      # 下の ollama を使う（設定画面で変えれば、そちらが優先）
+      OLLAMA_HOST: http://ollama:11434
+      # Claude Code の設定と記録も ~/.iris の中に置く（入れ物を作り直しても、メインが続きから再開できるように）
+      CLAUDE_CONFIG_DIR: /home/node/.iris/.claude
+      TZ: Asia/Tokyo
+    volumes:
+      # このリポジトリそのもの。セッションが iris 自身を直せるように、焼き込まずに差し込む
+      - .:/app
+      - ${HOME}/.iris:/home/node/.iris
+    extra_hosts:
+      # このマシン自身を機器として登録するときは、ホストに host.docker.internal を使える
+      - 'host.docker.internal:host-gateway'
+    depends_on:
+      - ollama
+
+  ollama:
+    image: ollama/ollama:0.35.1
+    container_name: iris-ollama
+    restart: unless-stopped
+    # 外には出さない（iris からだけ使う。機器の上のセッションには、iris が SSH 越しに転送する）
+    volumes:
+      - ollama:/root/.ollama
+
+volumes:
+  ollama:

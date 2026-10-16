@@ -120,7 +120,8 @@ export function loadConfig(): Config {
   });
   return {
     ...settings,
-    host: raw.host ?? '127.0.0.1',
+    // docker の中では外から開けるように、環境変数で待ち受け場所を決める（設定より強い）
+    host: process.env.IRIS_HOST ?? raw.host ?? '127.0.0.1',
     port: raw.port ?? 3170,
     dataDir: raw.dataDir ? path.resolve(APP_DIR, expandHome(raw.dataDir)) : homeDir(),
     defaultCwd: path.resolve(APP_DIR, expandHome(raw.defaultCwd ?? '~')),

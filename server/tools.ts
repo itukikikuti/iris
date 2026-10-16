@@ -44,6 +44,10 @@ export function createMainTools(app: App, sessionId: string) {
   const root = mainDir(config);
   const at = (p: string) => resolveInside(root, p);
   const models = config.models.map((m) => `${m.id}（${m.label}）`).join('、');
+  // 登録した機器。セッションをその機器の上で動かせる
+  const devices = store.devices
+    .map((d) => `- ${d.id}: ${d.label}（${d.os === 'windows' ? 'Windows' : 'Linux'}、作業フォルダの既定 ${d.defaultCwd || 'ホーム'}）${d.note ? ` … ${d.note}` : ''}`)
+    .join('\n');
 
   return createSdkMcpServer({
     name: 'iris',
@@ -126,16 +130,22 @@ export function createMainTools(app: App, sessionId: string) {
       // ---- セッション ----
       tool(
         'start_session',
-        `新しいセッションを作って、指示を渡して動かす。セッションは専用フォルダの外でも、標準の道具（シェル・ファイル・Web など）で何でもできる。セッションがターンを終えるたびに、その結果（完了・質問・途中のどれか）がこの会話に届く。使えるモデル: ${models}`,
+        `新しいセッションを作って、指示を渡して動かす。セッションは専用フォルダの外でも、標準の道具（シェル・ファイル・Web など）で何でもできる。セッションがターンを終えるたびに、その結果（完了・質問・途中のどれか）がこの会話に届く。使えるモデル: ${models}` +
+          (devices ? `
+
+device を指すと、そのセッションは登録された機器の上で動き、その機器を操作する（指さなければ iris 自身の上で動く）。登録された機器:
+${devices}` : ''),
         {
           prompt: z.string().describe('そのセッションに渡す指示'),
           title: z.string().optional().describe('題名'),
-          cwd: z.string().optional().describe(`作業フォルダ（絶対パス。省略時は ${config.defaultCwd}）`),
+          device: z.string().optional().describe('動かす機器の名前（省略すると iris 自身の上）'),
+          cwd: z.string().optional().describe(`作業フォルダ（絶対パス。機器を指したときはその機器の上のパス。省略時は機器の既定、iris 自身なら ${config.defaultCwd}）`),
           model_id: z.string().optional().describe(`モデルID（省略時は ${config.defaultModelId}）`),
         },
         guard(async (a) => {
-          const s = runner.createSession({ message: a.prompt, title: a.title, cwd: a.cwd, modelId: a.model_id, parentId: sessionId });
-          return text(`セッションを作った（session_id=${s.id}、題名「${s.title}」）。結果はこの会話に届く。`);
+          const s = runner.createSession({ message: a.prompt, title: a.title, cwd: a.cwd, modelId: a.model_id, deviceId: a.device, parentId: sessionId });
+          const where = s.deviceId ? `、機器「${store.device(s.deviceId)?.label ?? s.deviceId}」の上` : '';
+          return text(`セッションを作った（session_id=${s.id}、題名「${s.title}」${where}）。結果はこの会話に届く。`);
         }),
       ),
       tool(

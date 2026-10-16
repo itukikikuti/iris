@@ -22,7 +22,10 @@ export interface SessionMeta {
   role: SessionRole;
   title: string;
   modelId: string;
+  /** 作業フォルダ（機器の上で動くときは、その機器の上のパス。空なら機器のホーム） */
   cwd: string;
+  /** 動かす機器。無ければ iris 自身（コンテナの中） */
+  deviceId?: string;
   /** このセッションを作ったセッション（メイン） */
   parentId?: string;
   createdAt: string;
@@ -125,6 +128,38 @@ export interface RateLimits {
   updatedAt: string;
 }
 
+export type DeviceOs = 'linux' | 'windows';
+
+/** 登録した機器。作ったセッションを、SSH 越しにこの機器の上で動かす */
+export interface Device {
+  /** 英数字と - だけ（メインが start_session で指す名前） */
+  id: string;
+  label: string;
+  os: DeviceOs;
+  host: string;
+  port?: number;
+  user: string;
+  /** 機器の上の claude（空なら PATH、無ければ標準の入れ場所） */
+  claudePath?: string;
+  /** 作業フォルダの既定（空なら機器のホーム） */
+  defaultCwd?: string;
+  /** メモ（何に使う機器か）。メインにもそのまま見せる */
+  note?: string;
+  createdAt: string;
+  /** 最後に確かめた結果 */
+  check?: DeviceCheck;
+}
+
+export interface DeviceCheck {
+  at: string;
+  ok: boolean;
+  /** 機器の上の Claude Code の版（入っていれば） */
+  claudeVersion?: string;
+  /** iris が配ったトークンが置いてあるか */
+  tokenReady?: boolean;
+  message: string;
+}
+
 export interface AppState {
   /** メインセッション。まだ一度も話していなければ無い */
   main?: SessionMeta;
@@ -132,6 +167,7 @@ export interface AppState {
   mainDir: string;
   /** メインが作ったセッション */
   sessions: SessionMeta[];
+  devices: Device[];
   results: SessionResult[];
   todos: Todo[];
   models: ModelOption[];

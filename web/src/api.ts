@@ -1,6 +1,7 @@
 import type {
   AppState,
   CheckResult,
+  Device,
   EffortLevel,
   FolderEntry,
   ModelSetting,
@@ -71,6 +72,15 @@ export const api = {
   mainFiles: () => req<FolderEntry[]>('GET', '/api/main/files'),
   mainFile: (path: string) =>
     req<{ path: string; size: number; mtime: string; text: string }>('GET', `/api/main/file?path=${encodeURIComponent(path)}`),
+  deviceKey: () => req<{ publicKey: string; claudeVersion: string }>('GET', '/api/devices/key'),
+  addDevice: (d: Partial<Device>) => req<Device>('POST', '/api/devices', d),
+  updateDevice: (id: string, d: Partial<Device>) => req<Device>('PUT', `/api/devices/${id}`, d),
+  removeDevice: (id: string) => req<{ ok: boolean }>('DELETE', `/api/devices/${id}`),
+  checkDevice: (id: string) => req<Device>('POST', `/api/devices/${id}/check`),
+  pushToken: (id: string) => req<Device>('POST', `/api/devices/${id}/token`),
+  installClaude: (id: string) => req<{ device: Device; log: string }>('POST', `/api/devices/${id}/install`),
+  secrets: () => req<{ claudeToken: boolean }>('GET', '/api/secrets'),
+  setClaudeToken: (claudeToken: string) => req<{ claudeToken: boolean }>('PUT', '/api/secrets', { claudeToken }),
   settings: () => req<Settings>('GET', '/api/settings'),
   saveSettings: (s: Settings) => req<Settings>('PUT', '/api/settings', s),
   checkOllama: (host: string) => req<CheckResult>('POST', '/api/settings/check-ollama', { host }),

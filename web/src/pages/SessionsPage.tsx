@@ -6,6 +6,9 @@ import { ago, cx } from '../util.ts';
 export function SessionsPage({ state }: { state: AppState }) {
   const resultOf = (id: string) => state.results.find((r) => r.sessionId === id);
   const modelLabel = (id: string) => state.models.find((m) => m.id === id)?.label ?? id;
+  // 機器の上で動くものは、機器の名前も添える
+  const where = (s: SessionMeta) =>
+    s.deviceId ? `${state.devices.find((d) => d.id === s.deviceId)?.label ?? s.deviceId} · ${modelLabel(s.modelId)}` : modelLabel(s.modelId);
   const running = state.sessions.filter((s) => s.status === 'running');
   const rest = state.sessions.filter((s) => s.status !== 'running');
 
@@ -18,7 +21,7 @@ export function SessionsPage({ state }: { state: AppState }) {
           </h2>
           <div className="session-list">
             {running.map((s) => (
-              <SessionRow key={s.id} s={s} result={resultOf(s.id)} model={modelLabel(s.modelId)} />
+              <SessionRow key={s.id} s={s} result={resultOf(s.id)} model={where(s)} />
             ))}
           </div>
         </section>
@@ -29,7 +32,7 @@ export function SessionsPage({ state }: { state: AppState }) {
         {rest.length === 0 && <div className="empty">まだ無い。セッションはメインが作る。</div>}
         <div className="session-list">
           {rest.map((s) => (
-            <SessionRow key={s.id} s={s} result={resultOf(s.id)} model={modelLabel(s.modelId)} />
+            <SessionRow key={s.id} s={s} result={resultOf(s.id)} model={where(s)} />
           ))}
         </div>
       </section>

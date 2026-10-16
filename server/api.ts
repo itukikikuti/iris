@@ -6,12 +6,14 @@ import { Hono } from 'hono';
 import { streamSSE } from 'hono/streaming';
 import { serve } from '@hono/node-server';
 import { serveStatic } from '@hono/node-server/serve-static';
-import { EFFORT_LEVELS, type EffortLevel } from '../shared/types.ts';
+import { EFFORT_LEVELS, type Device, type EffortLevel } from '../shared/types.ts';
 import type { App } from './app.ts';
 import { APP_DIR, getSettings, saveSettings } from './config.ts';
 import { checkModel, checkOllama } from './providers.ts';
 import fs from 'node:fs';
+import { BUNDLED_CLAUDE_VERSION, DEVICE_ID, checkDevice, ensureKey, installClaude, pushToken } from './devices.ts';
 import { listFolder, mainDir, resolveInside } from './folder.ts';
+import { readSecrets, writeSecrets } from './secrets.ts';
 import { readTurns } from './transcript.ts';
 import { answerResult, finishTodo } from './tools.ts';
 import { checkFiles, saveUpload, withAttachments } from './uploads.ts';
@@ -20,6 +22,32 @@ import { checkFiles, saveUpload, withAttachments } from './uploads.ts';
 const VIEW_LIMIT = 2 * 1024 * 1024;
 
 const WEB_DIST = path.relative(process.cwd(), path.join(APP_DIR, 'web', 'dist')) || '.';
+
+/** 画面から来た機器の登録を確かめて、保存する形にする */
+function toDevice(b: any): Omit<Device, 'createdAt'> {
+  const str = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
+  const id = str(b.id).toLowerCase();
+  if (!DEVICE_ID.test(id)) throw new Error('名前は英小文字・数字・- で（先頭は英数字、32文字まで）');
+  const os = b.os === 'windows' ? 'windows' : b.os === 'linux' ? 'linux' : null;
+  if (!os) throw new Error('OS は linux か windows');
+  const host = str(b.host);
+  const user = str(b.user);
+  if (!/^[\w.:-]+$/.test(host)) throw new Error('ホストが空か、使えない文字がある');
+  if (!/^[\w.$-]+$/.test(user)) throw new Error('ユーザーが空か、使えない文字がある');
+  const port = b.port ? Number(b.port) : undefined;
+  if (port !== undefined && !(Number.isInteger(port) && port > 0 && port < 65536)) throw new Error('ポートが不正');
+  return {
+    id,
+    label: str(b.label) || id,
+    os,
+    host,
+    port,
+    user,
+    claudePath: str(b.claudePath) || undefined,
+    defaultCwd: str(b.defaultCwd) || undefined,
+    note: str(b.note) || undefined,
+  };
+}
 
 /** 知らないエフォートは受け付けない */
 const asEffort = (v: unknown): EffortLevel | undefined =>
@@ -136,6 +164,51 @@ export function startHttp(app: App): void {
     return c.json({ ok: true });
   });
   api.post('/todos/:id/done', async (c) => c.json(finishTodo(app, c.req.param('id'), await c.req.json())));
+
+  // ---- 機器 ----
+  api.get('/devices/key', async (c) => c.json({ publicKey: await ensureKey(app.config.dataDir), claudeVersion: BUNDLED_CLAUDE_VERSION }));
+  api.post('/devices', async (c) => {
+    const d = toDevice(await c.req.json());
+    return c.json(app.store.addDevice({ ...d, createdAt: new Date().toISOString() }));
+  });
+  api.put('/devices/:id', async (c) => {
+    const cur = app.store.device(c.req.param('id'));
+    if (!cur) throw new Error('機器が見つからない');
+    const d = toDevice({ ...(await c.req.json()), id: cur.id });
+    // つなぎ方が変わったら、前に確かめた結果は当てにならない
+    return c.json(app.store.updateDevice(cur.id, { ...d, check: undefined }));
+  });
+  api.delete('/devices/:id', (c) => c.json({ ok: app.store.removeDevice(c.req.param('id')) }));
+  api.post('/devices/:id/check', async (c) => {
+    const d = app.store.device(c.req.param('id'));
+    if (!d) throw new Error('機器が見つからない');
+    const check = await checkDevice(app.config.dataDir, d);
+    return c.json(app.store.updateDevice(d.id, { check }));
+  });
+  // iris が預かっているトークンを機器に置く
+  api.post('/devices/:id/token', async (c) => {
+    const d = app.store.device(c.req.param('id'));
+    if (!d) throw new Error('機器が見つからない');
+    const token = readSecrets(app.config.dataDir).claudeToken;
+    if (!token) throw new Error('Claude のトークンがまだ登録されていない（設定で登録する）');
+    await pushToken(app.config.dataDir, d, token);
+    return c.json(app.store.updateDevice(d.id, { check: await checkDevice(app.config.dataDir, d) }));
+  });
+  // 機器に Claude Code を入れる（iris と同じ版）
+  api.post('/devices/:id/install', async (c) => {
+    const d = app.store.device(c.req.param('id'));
+    if (!d) throw new Error('機器が見つからない');
+    const log = await installClaude(app.config.dataDir, d);
+    return c.json({ device: app.store.updateDevice(d.id, { check: await checkDevice(app.config.dataDir, d) }), log });
+  });
+
+  // ---- 秘密（書くだけ。中身は返さない） ----
+  api.get('/secrets', (c) => c.json({ claudeToken: !!readSecrets(app.config.dataDir).claudeToken }));
+  api.put('/secrets', async (c) => {
+    const b = await c.req.json();
+    if (typeof b.claudeToken === 'string') writeSecrets(app.config.dataDir, { claudeToken: b.claudeToken.trim() || undefined });
+    return c.json({ claudeToken: !!readSecrets(app.config.dataDir).claudeToken });
+  });
 
   // 設定
   api.get('/settings', (c) => c.json(getSettings(app.config)));

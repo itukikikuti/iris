@@ -37,6 +37,7 @@ export class App {
       main: store.main(),
       mainDir: mainDir(config),
       sessions,
+      devices: store.devices,
       results: store.results,
       todos: [...store.todos.filter((t) => t.status === 'open'), ...closed],
       models: config.models.map(({ id, label, claude }) => ({ id, label, claude: claude !== undefined })),

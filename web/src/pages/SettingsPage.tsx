@@ -77,6 +77,8 @@ export function SettingsPage() {
 
   return (
     <div className="page settings">
+      <ClaudeToken />
+
       <h2>Ollama</h2>
       <div className="card">
         <label className="field">
@@ -138,5 +140,46 @@ export function SettingsPage() {
         </button>
       </div>
     </div>
+  );
+}
+
+/** Claude のトークン。iris の中のセッションと、機器の上のセッションが使う。書くだけで、中身は画面に戻らない */
+function ClaudeToken() {
+  const qc = useQueryClient();
+  const secrets = useQuery({ queryKey: ['secrets'], queryFn: api.secrets });
+  const [token, setToken] = useState('');
+  const save = useMutation({
+    mutationFn: (t: string) => api.setClaudeToken(t),
+    onSuccess: (s) => {
+      qc.setQueryData(['secrets'], s);
+      setToken('');
+    },
+  });
+  const isSet = secrets.data?.claudeToken;
+  return (
+    <>
+      <h2>Claude のトークン</h2>
+      <div className="card">
+        <label className="field">
+          <span>{isSet ? '登録してある（変えるときだけ入れ直す）' : 'まだ無い'}</span>
+          <div className="field-row">
+            <input type="password" value={token} onChange={(e) => setToken(e.target.value)} placeholder="sk-ant-oat01-…" autoComplete="off" />
+            <button type="button" className="primary" disabled={!token.trim() || save.isPending} onClick={() => save.mutate(token)}>
+              登録する
+            </button>
+            {isSet && (
+              <button type="button" disabled={save.isPending} onClick={() => confirm('トークンを消す？') && save.mutate('')}>
+                消す
+              </button>
+            )}
+          </div>
+        </label>
+        {save.isError && <span className="check ng">{save.error.message}</span>}
+        <p className="muted small">
+          Claude Code の入ったマシンで一度 <code>claude setup-token</code> を実行すると作れる（1年もつ）。iris の中で動くセッションがこれを使い、機器には「機器」の画面の「トークンを配る」で置く。
+          変えたら、機器にも配り直す。
+        </p>
+      </div>
+    </>
   );
 }

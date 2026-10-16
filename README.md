@@ -18,6 +18,23 @@
 - **作ったセッション**：実際の作業をする。制限はかけない（標準の道具も利用者の設定も使える）。
   - 1ターンの終わりに必ず「結果」を1件だけ出す。種類は 完了／質問／途中 のどれかで、中身は1つの欄
   - 結果はタスク画面に載り、メインにもメッセージとして届く
+  - 登録した**機器**（Ubuntu サーバーや Windows PC）の上で動かせる。メインが `start_session` で機器を指すと、そのセッションは SSH 越しにその機器の上で動き、その機器を操作する
+
+### 機器の上で動かすしくみ（[server/devices.ts](server/devices.ts)）
+
+```
+[iris] ─ start_session(device="winpc") ─▶ ssh winpc ─▶ Claude Code（Windows の上：PowerShell・ファイル・アプリ）
+   ▲                                                         │
+   └──── 結果（submit_result）・Stop hook・ToDo は標準入出力のやり取りで戻る ───┘
+```
+
+- Agent SDK の `spawnClaudeCodeProcess` で、Claude Code を「ssh で機器の上に起こす」に差し替えている。システムプロンプト・iris の道具・hook は標準入出力のやり取りで渡るので、SSH の上でもそのまま届く
+- 毎ターン、起こすための小さなスクリプト（Linux は sh、Windows は cmd）を機器に置いて実行する。Windows で PowerShell を通さないのは、標準出力を書き換えて流れを壊すため
+- 機器に要るもの：SSH サーバー・iris の公開鍵・Claude Code（iris と同じ版）・トークン。後ろの2つは、つながれば「機器」の画面のボタンで iris から入れられる
+- **トークン**は「設定」に一度登録し（`claude setup-token` で作る）、「トークンを配る」で機器の本人だけが読める所（`~/.config/iris/token`）に置く。毎回のスクリプトやコマンドラインには載せない
+- **Ollama のモデル**のときは、ssh の逆向きの転送（`-R`）で、機器から iris 側の Ollama に届くようにする（Ollama を外に出さなくてよい）
+- 機器の上のセッションからは、iris の記録や画面から預かったファイルは見えない（別の機械なので）
+- 画面を見てクリックする操作（GUI）はまだできない。SSH の中には画面が無いので、コマンド・ファイル・スクリプトでの操作になる
 
 ### 結果が必ず1件になるしくみ
 
@@ -33,7 +50,8 @@
 - **記憶**：
   - **送られている中身**：メインに実際に送られている内容を、加工せずにそのまま見せる（整形・区切って見ることもできる）。メインの本会話の最新の送信で、題名づけなどの付随する送信は除く（「最近の送信」から見られる）
   - **専用フォルダ**：ファイルの一覧と中身（Markdown は表示する）
-- **設定**（右上の歯車）：Ollama の接続先、モデルの一覧（Ollama / Claude）と既定のモデル。
+- **機器**：登録・確かめる・Claude Code を入れる・トークンを配る。iris の公開鍵と、Ubuntu／Windows のつなぎ方もここに出る。
+- **設定**（右上の歯車）：Claude のトークン、Ollama の接続先、モデルの一覧（Ollama / Claude）と既定のモデル。
 - **Claude のとき**：セッションごとに考える量（エフォート）を選べる。契約で使える量の残り（5時間・7日）が分かると、ヘッダーに出る。
 
 画面から添えたファイルは `~/.iris/uploads/<日付>/` に置かれ、その絶対パスがそのままセッションへのメッセージに添えられる。1つ32MBまで。
@@ -51,10 +69,29 @@
 - セッションは Claude Agent SDK の `query()` で動かす。1ターンごとに呼び、同じセッションIDで続きを再開する。
 - **中継**（[server/relay.ts](server/relay.ts)）：メインを起こすとき、`ANTHROPIC_BASE_URL` をサーバーの中の中継に向ける。中継は本来の送り先（メインのモデルが Ollama なら Ollama、そうでなければ Anthropic）へそのまま転送し、返答もストリームのまま素通しする。送った本文だけを `~/.iris/relay/` に残す（認証情報は残さない）。本会話かどうかは、送信にメインの道具（`mcp__iris__…`）が載っているかで見分ける。JSONL から組み立て直さないのは、圧縮で消えた分まで見えてしまうから。
 - システムプロンプトは Claude Code の標準に、この仕組みの約束を数行だけ足す（[server/prompts.ts](server/prompts.ts)）。人格や振る舞い、何を覚えるかの指示は含めない。
-- 道具は [server/tools.ts](server/tools.ts)。メイン：`list_files`・`read_file`・`write_file`・`edit_file`・`delete_file`・`start_session`・`send_to_session`。作ったセッション：`submit_result`・`add_user_todo`・`restart_self`。
+- 道具は [server/tools.ts](server/tools.ts)。メイン：`list_files`・`read_file`・`write_file`・`edit_file`・`delete_file`・`start_session`（機器を指せる）・`send_to_session`。作ったセッション：`submit_result`・`add_user_todo`・`restart_self`。
 - 全セッションの記録は `~/.iris/sessions/<ID>/` に残る（`transcript.md` が読みやすい形）。Claude Code 自身の自動メモリ（Markdown のメモ）は使わない。
 
-## 入れ方（Ubuntu・sudo 不要）
+## 入れ方（docker）
+
+iris と Ollama を docker で動かす。リポジトリは入れ物に焼き込まず差し込むので、セッションが iris 自身を直して `restart_self` すると、入れ物が起き直して反映される。
+
+```bash
+git clone https://github.com/itukikikuti/iris.git ~/iris
+cd ~/iris
+mkdir -p ~/.iris                            # 先に作る（無いと docker が root の持ち物で作ってしまう）
+docker compose up -d --build
+docker compose exec ollama ollama signin    # Ollama のクラウドモデルを使うなら、初回だけ
+```
+
+`http://<マシンのIP>:3170` を開き、「設定」で Claude のトークンを登録する。機器は「機器」の画面で登録する（このマシン自身は、ホストを `host.docker.internal` にすれば登録できる）。
+
+- データ（設定・記録・メインの専用フォルダ・SSH 鍵・Claude Code の記録）はホストの `~/.iris` に置く。入れ物を作り直しても残る
+- ログ：`docker compose logs -f iris`
+- 入れ物の中は uid 1000 で動く（Claude Code は root では許可なしに動かせない）。ホストの `~/iris` と `~/.iris` も uid 1000 の持ち物にしておく
+- 同じネットワークの誰でも開けるので、家の外には出さない。合言葉をかけるなら `~/.iris/config.json` の `authToken`
+
+## 入れ方（Ubuntu・docker を使わない・sudo 不要）
 
 ```bash
 git clone https://github.com/itukikikuti/iris.git ~/iris

@@ -11,6 +11,8 @@ import type { App } from './app.ts';
 import { ollamaEnv } from './config.ts';
 import { mainDir } from './folder.ts';
 import { carrySessionRecord } from './migrate.ts';
+import { remoteSpawner } from './devices.ts';
+import { claudeTokenEnv } from './secrets.ts';
 import { requireResult } from './hooks.ts';
 import { mainAppend, workAppend } from './prompts.ts';
 import { createMainTools, createWorkTools, resultMessage } from './tools.ts';
@@ -57,6 +59,8 @@ export interface CreateSessionOptions {
   parentId: string;
   source?: InputSource;
   modelId?: string;
+  /** 動かす機器（無ければ iris 自身） */
+  deviceId?: string;
   cwd?: string;
   title?: string;
   /** Claude のモデルのときだけ効く */
@@ -159,8 +163,11 @@ export class Runner {
   createSession(opts: CreateSessionOptions): SessionMeta {
     const { config, store } = this.app;
     const modelId = this.pickModel(opts.modelId);
-    const cwd = opts.cwd?.trim() ? path.resolve(opts.cwd.trim()) : config.defaultCwd;
-    if (!fs.existsSync(cwd)) throw new Error(`作業フォルダが存在しない: ${cwd}`);
+    const device = opts.deviceId ? store.device(opts.deviceId) : undefined;
+    if (opts.deviceId && !device) throw new Error(`機器が見つからない: ${opts.deviceId}（登録してある機器: ${store.devices.map((d) => d.id).join('、') || '無し'}）`);
+    // 機器の上のフォルダは、ここからは確かめられない（無ければ機器の上で起こすときに分かる）
+    const cwd = device ? opts.cwd?.trim() || device.defaultCwd || '' : opts.cwd?.trim() ? path.resolve(opts.cwd.trim()) : config.defaultCwd;
+    if (!device && !fs.existsSync(cwd)) throw new Error(`作業フォルダが存在しない: ${cwd}`);
     const now = nowIso();
     const meta = store.addSession({
       id: newId(),
@@ -168,6 +175,7 @@ export class Runner {
       title: opts.title?.trim() || firstLine(opts.message, 40) || '（無題）',
       modelId,
       cwd,
+      deviceId: device?.id,
       // エフォートは Claude のモデルのときだけ持たせる
       effort: this.isClaude(modelId) ? opts.effort : undefined,
       parentId: opts.parentId,
@@ -265,6 +273,8 @@ export class Runner {
       stderr: (d) => fs.appendFileSync(errFile, d),
     };
     const modelEnv = model.ollama ? ollamaEnv(config.ollamaHost, model.ollama) : {};
+    // iris が預かっている Claude のトークン（あれば）。iris の中で動く Claude Code に渡す
+    const tokenEnv = model.ollama ? {} : claudeTokenEnv(config.dataDir);
 
     if (meta.role === 'main') {
       fs.mkdirSync(meta.cwd, { recursive: true });
@@ -278,18 +288,33 @@ export class Runner {
         // 利用者の設定（CLAUDE.md・プラグイン・hook）は何も読ませない
         settingSources: [],
         // 送信は中継を通す。本来の送り先（Anthropic か Ollama）へは中継が届ける
-        env: { ...handEnv(process.env), ...modelEnv, ANTHROPIC_BASE_URL: relay.baseUrl() },
+        env: { ...handEnv(process.env), ...tokenEnv, ...modelEnv, ANTHROPIC_BASE_URL: relay.baseUrl() },
       };
     }
-    return {
+    const device = meta.deviceId ? store.device(meta.deviceId) : undefined;
+    if (meta.deviceId && !device) throw new Error(`機器「${meta.deviceId}」の登録が消えている`);
+    const work: Options = {
       ...common,
-      systemPrompt: { type: 'preset', preset: 'claude_code', append: workAppend(this.app) },
+      systemPrompt: { type: 'preset', preset: 'claude_code', append: workAppend(this.app, device) },
       mcpServers: { iris: createWorkTools(this.app, meta.id) },
       disallowedTools: DISALLOWED_TOOLS,
       // 1ターンに必ず1件、結果を出させる
       hooks: requireResult(meta.id, () => this.submitted.has(meta.id)),
       settingSources: ['user', 'project', 'local'],
-      env: { ...handEnv(process.env), ...modelEnv },
+      env: { ...handEnv(process.env), ...tokenEnv, ...modelEnv },
+    };
+    if (!device) return work;
+    // 機器の上で動かす。ここ（iris）の作業フォルダは使わないので、確かに在る場所を渡しておく
+    return {
+      ...work,
+      cwd: sessionDir(config.dataDir, meta.id),
+      spawnClaudeCodeProcess: remoteSpawner({
+        dataDir: config.dataDir,
+        device,
+        cwd: meta.cwd,
+        ollamaHost: model.ollama ? config.ollamaHost : undefined,
+        onStderr: (d) => fs.appendFileSync(errFile, d),
+      }),
     };
   }
 

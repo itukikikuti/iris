@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { EventEmitter } from 'node:events';
-import type { RateLimits, SessionMeta, SessionResult, Todo, UsageWindow } from '../shared/types.ts';
+import type { Device, RateLimits, SessionMeta, SessionResult, Todo, UsageWindow } from '../shared/types.ts';
 import { nowIso, readJson, writeJsonAtomic } from './util.ts';
 
 /** Claude のサブスクで届く、使用制限のお知らせ（SDKRateLimitInfo の一部） */
@@ -48,6 +48,8 @@ export class Store extends EventEmitter {
   /** セッションごとに最新の1件 */
   results: SessionResult[];
   todos: Todo[];
+  /** 登録した機器 */
+  devices: Device[];
   /** Claude の使用制限。分かったときだけ入る */
   rateLimits: RateLimits | undefined;
 
@@ -59,10 +61,11 @@ export class Store extends EventEmitter {
     this.sessions = readJson(path.join(this.dir, 'sessions.json'), []);
     this.results = readJson(path.join(this.dir, 'results.json'), []);
     this.todos = readJson(path.join(this.dir, 'todos.json'), []);
+    this.devices = readJson(path.join(this.dir, 'devices.json'), []);
     this.rateLimits = readJson<RateLimits | undefined>(path.join(this.dir, 'usage.json'), undefined);
   }
 
-  private save(name: 'sessions' | 'results' | 'todos'): void {
+  private save(name: 'sessions' | 'results' | 'todos' | 'devices'): void {
     writeJsonAtomic(path.join(this.dir, `${name}.json`), this[name]);
     this.emit('change');
   }
@@ -150,5 +153,32 @@ export class Store extends EventEmitter {
     Object.assign(t, patch, { updatedAt: nowIso() });
     this.save('todos');
     return t;
+  }
+
+  device(id: string): Device | undefined {
+    return this.devices.find((d) => d.id === id);
+  }
+
+  addDevice(d: Device): Device {
+    if (this.device(d.id)) throw new Error(`同じ名前の機器がある: ${d.id}`);
+    this.devices.push(d);
+    this.save('devices');
+    return d;
+  }
+
+  updateDevice(id: string, patch: Partial<Device>): Device {
+    const d = this.device(id);
+    if (!d) throw new Error(`機器が見つからない: ${id}`);
+    Object.assign(d, patch);
+    this.save('devices');
+    return d;
+  }
+
+  removeDevice(id: string): boolean {
+    const before = this.devices.length;
+    this.devices = this.devices.filter((d) => d.id !== id);
+    if (this.devices.length === before) return false;
+    this.save('devices');
+    return true;
   }
 }

@@ -155,7 +155,13 @@ export function SessionView({ id, state, main = false }: { id: string; state: Ap
               model
             )}
             <span className="dot">·</span>
-            <span title={meta.cwd}>{shortPath(meta.cwd, 2)}</span>
+            {meta.deviceId && (
+              <>
+                <span title="動いている機器">{state.devices.find((d) => d.id === meta.deviceId)?.label ?? meta.deviceId}</span>
+                <span className="dot">·</span>
+              </>
+            )}
+            <span title={meta.cwd}>{meta.cwd ? shortPath(meta.cwd, 2) : 'ホーム'}</span>
             <span className="dot">·</span>
             {dateTime(meta.createdAt)}
           </div>

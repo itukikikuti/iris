@@ -5,6 +5,7 @@ import { useHashLocation } from 'wouter/use-hash-location';
 import { Settings as SettingsIcon } from 'lucide-react';
 import type { RateLimits, UsageWindow } from '../../shared/types.ts';
 import { UnauthorizedError, api, connectEvents, onServerEvent, setToken } from './api.ts';
+import { DevicesPage } from './pages/DevicesPage.tsx';
 import { MemoryPage } from './pages/MemoryPage.tsx';
 import { MainPage, SessionView } from './pages/SessionView.tsx';
 import { SessionsPage } from './pages/SessionsPage.tsx';
@@ -78,6 +79,7 @@ function Shell() {
             {tab('/tasks', location === '/tasks', <>タスク{openCount > 0 && <span className="badge">{openCount}</span>}</>)}
             {tab('/sessions', location.startsWith('/sessions'), <>セッション{runningCount > 0 && <span className="badge live">{runningCount}</span>}</>)}
             {tab('/memory', location.startsWith('/memory'), '記憶')}
+            {tab('/devices', location === '/devices', '機器')}
           </nav>
           {state.rateLimits && <UsageMeter r={state.rateLimits} />}
           <Link href="/settings" className={cx('icon-btn', location === '/settings' && 'active')} title="設定">
@@ -93,6 +95,9 @@ function Shell() {
           </Route>
           <Route path="/memory">
             <MemoryPage state={state} />
+          </Route>
+          <Route path="/devices">
+            <DevicesPage state={state} />
           </Route>
           <Route path="/settings">
             <SettingsPage />
