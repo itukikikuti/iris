@@ -126,6 +126,24 @@ export function startHttp(app: App): void {
     return c.json(app.runner.setMainModel(String(b.modelId ?? '')));
   });
 
+  // メインの Claude のモデルを、モデル名（supportedModels の値）で切り替える。一覧に無ければ足す
+  api.post('/main/claude-model', async (c) => {
+    const b = await c.req.json();
+    const name = String(b.name ?? '').trim();
+    let m = app.runner.mainModels().find((x) => x.name === name);
+    if (!m) {
+      const base = app.runner.mainModels()[0];
+      const kind = base?.kind ?? 'claude';
+      const id = `${kind}-${name || 'default'}`;
+      const label = String(b.label ?? '').trim() || name || 'Claude';
+      saveSettings(app.config, { models: [...app.config.models, { id, label, kind, name }], defaultModelId: app.config.defaultModelId });
+      m = app.config.models.find((x) => x.id === id)!;
+    }
+    const meta = app.runner.setMainModel(m.id);
+    app.touch();
+    return c.json(meta);
+  });
+
   // メインに実際に送られた中身（中継が残したもの）
   api.get('/relay/latest', (c) => c.json(app.relay.latestMain() ?? null));
   api.get('/relay/recent', (c) => c.json(app.relay.recent()));

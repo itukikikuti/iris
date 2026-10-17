@@ -5,6 +5,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { useQuery } from "@tanstack/react-query";
 import {
   ArrowUp,
   ChevronLeft,
@@ -288,24 +289,41 @@ function ReplyTools({
   main: boolean;
   showEffort: boolean;
 }) {
+  const current = state.models.find((m) => m.id === meta.modelId);
+  const listed = useQuery({
+    queryKey: ["claude-models"],
+    queryFn: () => api.listModels("claude"),
+    enabled: main,
+    staleTime: 10 * 60 * 1000,
+    retry: false,
+  });
+  // supportedModels の一覧。取れない間は、設定済みの Claude のモデルを出す
+  const options: { name: string; label: string }[] = [
+    ...(listed.data?.ok && listed.data.models.length
+      ? listed.data.models
+      : state.models.filter((m) => m.head === "claude")),
+  ];
+  if (current && !options.some((o) => o.name === current.name))
+    options.unshift({ name: current.name, label: current.label });
   if (!main && !showEffort) return null;
   return (
     <div className="reply-tools">
       {main && (
         <select
           className="inline-select"
-          value={meta.modelId}
-          onChange={(e) => void api.setMainModel(e.target.value)}
+          value={current?.name ?? ""}
+          onChange={(e) => {
+            const o = e.target.selectedOptions[0];
+            void api.setMainClaudeModel(e.target.value, o?.textContent ?? "");
+          }}
           aria-label="メインのモデル（次のターンから）"
           title="メインのモデル（次のターンから。メインは Claude だけ）"
         >
-          {state.models
-            .filter((m) => m.head === "claude")
-            .map((m) => (
-              <option key={m.id} value={m.id}>
-                {m.label}
-              </option>
-            ))}
+          {options.map((m) => (
+            <option key={m.name} value={m.name}>
+              {m.label}
+            </option>
+          ))}
         </select>
       )}
       {showEffort && (

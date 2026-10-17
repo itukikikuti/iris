@@ -192,6 +192,7 @@ export class Plugins {
         id: m.id,
         label: m.label,
         kind: m.kind,
+        name: m.name,
         head: found?.plugin.id ?? '',
         effort: !!found?.kind.effort,
         ready: !!found,

@@ -113,6 +113,8 @@ export interface ModelOption {
   label: string;
   /** モデルの種類（プラグインが出す） */
   kind: string;
+  /** その種類でのモデル名（空ならその頭の既定） */
+  name: string;
   /** このモデルで動かす頭（プラグイン）。その種類を出すプラグインが入っていなければ空 */
   head: HeadId;
   /** 考える量（エフォート）を選べるか */
