@@ -1616,6 +1616,21 @@ pre.json {
   min-width: 0;
 }
 
+/* 形はどのボタンも同じ（色だけ primary で変わる） */
+.settings button:not(.icon-btn) {
+  border-radius: 8px;
+  padding: 6px 12px;
+  font-size: 13.5px;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.settings button.primary {
+  border: 1px solid var(--accent);
+}
+
 .settings button:not(.icon-btn):not(.primary) {
   border: 1px solid var(--border);
   background: var(--surface-2);

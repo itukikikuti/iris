@@ -166,9 +166,13 @@ export class ClaudeLogin {
     if (!c || /[\r\n]/.test(c)) throw new Error('コードが空か、形が変');
     this.out = '';
     this.set({ status: 'checking', message: '確かめている…' });
-    this.child.stdin!.write(`${c}\r`);
-    // 答えが読み取れないまま待ち続けないように。そのときの画面の様子（トークンらしきものは伏せる）を見せて止める
+    // コードと Enter は分けて送る。長いコードを一度に送ると貼り付けとして扱われ、一緒に送った Enter が落ちる
     const child = this.child;
+    child.stdin!.write(c);
+    setTimeout(() => {
+      if (this.child === child) child.stdin!.write('\r');
+    }, 800);
+    // 答えが読み取れないまま待ち続けないように。そのときの画面の様子（トークンらしきものは伏せる）を見せて止める
     setTimeout(() => {
       if (this.state.status !== 'checking' || this.child !== child) return;
       const shown = tail(plain(this.out)) || '（何も表示されなかった）';
