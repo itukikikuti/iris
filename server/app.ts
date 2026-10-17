@@ -1,6 +1,7 @@
 import type { AppState, ServerEvent } from '../shared/types.ts';
 import type { Config } from './config.ts';
 import { mainDir } from './folder.ts';
+import { irisDevice } from './devices.ts';
 import { Relay } from './relay.ts';
 import { Runner } from './runner.ts';
 import { Store } from './store.ts';
@@ -37,7 +38,7 @@ export class App {
       main: store.main(),
       mainDir: mainDir(config),
       sessions,
-      devices: store.devices,
+      devices: [irisDevice(config), ...store.devices],
       results: store.results,
       todos: [...store.todos.filter((t) => t.status === 'open'), ...closed],
       models: config.models.map(({ id, label, claude }) => ({ id, label, claude: claude !== undefined })),

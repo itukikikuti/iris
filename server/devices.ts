@@ -19,7 +19,7 @@ import path from 'node:path';
 import { PassThrough } from 'node:stream';
 import { createRequire } from 'node:module';
 import type { SpawnedProcess, SpawnOptions } from '@anthropic-ai/claude-agent-sdk';
-import type { Device, DeviceCheck } from '../shared/types.ts';
+import { IRIS_DEVICE_ID, type Device, type DeviceCheck } from '../shared/types.ts';
 import { nowIso } from './util.ts';
 
 /** SDK が同梱している Claude Code の版。機器の上もこれに揃える（やり取りの形が版で変わることがあるため） */
@@ -33,6 +33,21 @@ export const BUNDLED_CLAUDE_VERSION: string = (() => {
     return '';
   }
 })();
+
+/** 最初からある機器：iris 自身（docker ならその入れ物）。ここで動くセッションは SSH を通さない */
+export function irisDevice(cfg: { defaultCwd: string }): Device {
+  return {
+    id: IRIS_DEVICE_ID,
+    label: process.env.IRIS_HOST ? 'iris の入れ物' : 'iris 自身',
+    os: process.platform === 'win32' ? 'windows' : 'linux',
+    host: 'localhost',
+    user: '',
+    defaultCwd: cfg.defaultCwd,
+    note: 'iris が動いている所（既定）。iris の記録や画面から預かったファイルも見える',
+    createdAt: '',
+    builtin: true,
+  };
+}
 
 /** 機器の名前に使える形 */
 export const DEVICE_ID = /^[a-z0-9][a-z0-9-]{0,31}$/;

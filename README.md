@@ -13,7 +13,8 @@
 - **メインセッション**（記憶役）：ふだん人とやり取りするのはこれ。できることは2つだけ。
   1. 新しいセッションを作って指示を渡す（必要ならあとから追加で送る）
   2. 専用フォルダ（`~/.iris/main/`）の中のファイルを読み書きする。何に使うかは決めず、「自由に使ってよい」とだけ伝えている
-  - 専用フォルダの外は見えず、触れない。Claude Code の標準の道具（シェル・ファイル・Web など）は1つも渡さず、iris の道具だけを渡す。パスは、たどった先が専用フォルダの中にあるときだけ通す
+  - そのほかに Web の検索と取得ができる
+  - 渡す標準の道具は WebSearch・WebFetch・Read・Write・Edit・Grep・Glob だけ（シェルは渡さない）。ファイルの道具は、PreToolUse hook で専用フォルダの外を指したら断る（たどった先も確かめる）
   - 利用者の Claude Code の設定（CLAUDE.md・プラグイン・hook）は何も読ませない
 - **作ったセッション**：実際の作業をする。制限はかけない（標準の道具も利用者の設定も使える）。
   - 1ターンの終わりに必ず「結果」を1件だけ出す。種類は 完了／質問／途中 のどれかで、中身は1つの欄
@@ -50,7 +51,7 @@
 - **記憶**：
   - **送られている中身**：メインに実際に送られている内容を、加工せずにそのまま見せる（整形・区切って見ることもできる）。メインの本会話の最新の送信で、題名づけなどの付随する送信は除く（「最近の送信」から見られる）
   - **専用フォルダ**：ファイルの一覧と中身（Markdown は表示する）
-- **機器**：登録・確かめる・Claude Code を入れる・トークンを配る。iris の公開鍵と、Ubuntu／Windows のつなぎ方もここに出る。
+- **機器**：iris 自身（最初からあって既定。docker ならその入れ物）と、登録した機器。登録・確かめる・Claude Code を入れる・トークンを配る。iris の公開鍵と、Ubuntu／Windows のつなぎ方もここに出る。
 - **設定**（右上の歯車）：Claude のトークン、Ollama の接続先、モデルの一覧（Ollama / Claude）と既定のモデル。
 - **Claude のとき**：セッションごとに考える量（エフォート）を選べる。契約で使える量の残り（5時間・7日）が分かると、ヘッダーに出る。
 
@@ -69,7 +70,7 @@
 - セッションは Claude Agent SDK の `query()` で動かす。1ターンごとに呼び、同じセッションIDで続きを再開する。
 - **中継**（[server/relay.ts](server/relay.ts)）：メインを起こすとき、`ANTHROPIC_BASE_URL` をサーバーの中の中継に向ける。中継は本来の送り先（メインのモデルが Ollama なら Ollama、そうでなければ Anthropic）へそのまま転送し、返答もストリームのまま素通しする。送った本文だけを `~/.iris/relay/` に残す（認証情報は残さない）。本会話かどうかは、送信にメインの道具（`mcp__iris__…`）が載っているかで見分ける。JSONL から組み立て直さないのは、圧縮で消えた分まで見えてしまうから。
 - システムプロンプトは Claude Code の標準に、この仕組みの約束を数行だけ足す（[server/prompts.ts](server/prompts.ts)）。人格や振る舞い、何を覚えるかの指示は含めない。
-- 道具は [server/tools.ts](server/tools.ts)。メイン：`list_files`・`read_file`・`write_file`・`edit_file`・`delete_file`・`start_session`（機器を指せる）・`send_to_session`。作ったセッション：`submit_result`・`add_user_todo`・`restart_self`。
+- 道具は [server/tools.ts](server/tools.ts)。メイン：`delete_file`・`start_session`（機器を指せる。既定は iris 自身）・`send_to_session`（読む・書く・探すは標準の道具）。作ったセッション：`submit_result`・`add_user_todo`・`restart_self`。
 - 全セッションの記録は `~/.iris/sessions/<ID>/` に残る（`transcript.md` が読みやすい形）。Claude Code 自身の自動メモリ（Markdown のメモ）は使わない。
 
 ## 入れ方（docker）

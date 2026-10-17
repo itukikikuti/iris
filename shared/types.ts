@@ -130,6 +130,9 @@ export interface RateLimits {
 
 export type DeviceOs = 'linux' | 'windows';
 
+/** iris 自身（docker ならその入れ物）を表す、最初からある機器の名前 */
+export const IRIS_DEVICE_ID = 'iris';
+
 /** 登録した機器。作ったセッションを、SSH 越しにこの機器の上で動かす */
 export interface Device {
   /** 英数字と - だけ（メインが start_session で指す名前） */
@@ -148,6 +151,8 @@ export interface Device {
   createdAt: string;
   /** 最後に確かめた結果 */
   check?: DeviceCheck;
+  /** 最初からある機器（iris 自身）。消したり直したりできない */
+  builtin?: boolean;
 }
 
 export interface DeviceCheck {

@@ -6,7 +6,7 @@ import { Hono } from 'hono';
 import { streamSSE } from 'hono/streaming';
 import { serve } from '@hono/node-server';
 import { serveStatic } from '@hono/node-server/serve-static';
-import { EFFORT_LEVELS, type Device, type EffortLevel } from '../shared/types.ts';
+import { EFFORT_LEVELS, IRIS_DEVICE_ID, type Device, type EffortLevel } from '../shared/types.ts';
 import type { App } from './app.ts';
 import { APP_DIR, getSettings, saveSettings } from './config.ts';
 import { checkModel, checkOllama } from './providers.ts';
@@ -29,6 +29,7 @@ function toDevice(b: any): Omit<Device, 'createdAt'> {
   const str = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
   const id = str(b.id).toLowerCase();
   if (!DEVICE_ID.test(id)) throw new Error('名前は英小文字・数字・- で（先頭は英数字、32文字まで）');
+  if (id === IRIS_DEVICE_ID) throw new Error(`「${IRIS_DEVICE_ID}」は iris 自身の名前なので使えない`);
   const os = b.os === 'windows' ? 'windows' : b.os === 'linux' ? 'linux' : null;
   if (!os) throw new Error('OS は linux か windows');
   const host = str(b.host);

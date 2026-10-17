@@ -6,14 +6,14 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { query, type Options, type Query } from '@anthropic-ai/claude-agent-sdk';
-import type { EffortLevel, InputSource, ResultKind, SessionMeta, SessionResult, SessionStatus, TurnInput } from '../shared/types.ts';
+import { IRIS_DEVICE_ID, type EffortLevel, type InputSource, type ResultKind, type SessionMeta, type SessionResult, type SessionStatus, type TurnInput } from '../shared/types.ts';
 import type { App } from './app.ts';
 import { ollamaEnv } from './config.ts';
-import { mainDir } from './folder.ts';
+import { mainDir, resolveInside } from './folder.ts';
 import { carrySessionRecord } from './migrate.ts';
 import { remoteSpawner } from './devices.ts';
 import { claudeTokenEnv } from './secrets.ts';
-import { requireResult } from './hooks.ts';
+import { MAIN_TOOLS, confineToFolder, requireResult } from './hooks.ts';
 import { mainAppend, workAppend } from './prompts.ts';
 import { createMainTools, createWorkTools, resultMessage } from './tools.ts';
 import { readTurns, sessionDir, turnFile, turnsToText } from './transcript.ts';
@@ -163,8 +163,10 @@ export class Runner {
   createSession(opts: CreateSessionOptions): SessionMeta {
     const { config, store } = this.app;
     const modelId = this.pickModel(opts.modelId);
-    const device = opts.deviceId ? store.device(opts.deviceId) : undefined;
-    if (opts.deviceId && !device) throw new Error(`機器が見つからない: ${opts.deviceId}（登録してある機器: ${store.devices.map((d) => d.id).join('、') || '無し'}）`);
+    // iris 自身（既定）は、機器を指さないのと同じ
+    const wanted = opts.deviceId && opts.deviceId !== IRIS_DEVICE_ID ? opts.deviceId : undefined;
+    const device = wanted ? store.device(wanted) : undefined;
+    if (wanted && !device) throw new Error(`機器が見つからない: ${opts.deviceId}（使える機器: ${[IRIS_DEVICE_ID, ...store.devices.map((d) => d.id)].join('、')}）`);
     // 機器の上のフォルダは、ここからは確かめられない（無ければ機器の上で起こすときに分かる）
     const cwd = device ? opts.cwd?.trim() || device.defaultCwd || '' : opts.cwd?.trim() ? path.resolve(opts.cwd.trim()) : config.defaultCwd;
     if (!device && !fs.existsSync(cwd)) throw new Error(`作業フォルダが存在しない: ${cwd}`);
@@ -281,8 +283,17 @@ export class Runner {
       return {
         ...common,
         systemPrompt: { type: 'preset', preset: 'claude_code', append: mainAppend(this.app) },
-        // 標準の道具は1つも渡さない。できるのは iris の道具（専用フォルダとセッション）だけ
-        tools: [],
+        // 標準の道具は、Web の検索・取得とファイルの道具だけ。ファイルの道具は専用フォルダの中だけに絞る（hook）
+        tools: MAIN_TOOLS,
+        allowedTools: MAIN_TOOLS,
+        hooks: confineToFolder(meta.cwd, (p) => {
+          try {
+            resolveInside(meta.cwd, p);
+            return true;
+          } catch {
+            return false;
+          }
+        }),
         mcpServers: { iris: createMainTools(this.app, meta.id) },
         strictMcpConfig: true,
         // 利用者の設定（CLAUDE.md・プラグイン・hook）は何も読ませない

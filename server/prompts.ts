@@ -10,8 +10,8 @@ import { mainDir } from './folder.ts';
 export function mainAppend(app: App): string {
   return `# iris
 
-- 使える道具は iris の道具だけ。
-- 専用フォルダ ${mainDir(app.config)} がある。自由に使ってよい。読み書きできるのはこのフォルダの中だけ。
+- 使える道具は、Web の検索と取得、ファイルの道具（読む・書く・直す・探す）、iris の道具だけ。
+- 専用フォルダ ${mainDir(app.config)} がある。自由に使ってよい。ファイルの道具で扱えるのはこのフォルダの中だけ。
 - 実際の作業は、start_session で新しいセッションを作って頼む。セッションがターンを終えるたびに、その結果がこの会話に届く。続きを頼むときは send_to_session。
 `;
 }

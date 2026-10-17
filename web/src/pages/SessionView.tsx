@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ArrowUp, ChevronLeft, CircleAlert, Hand, Loader2, MessageCircleQuestion, Square } from 'lucide-react';
-import type { AppState, ServerEvent, TurnData } from '../../../shared/types.ts';
+import { IRIS_DEVICE_ID, type AppState, type ServerEvent, type TurnData } from '../../../shared/types.ts';
 import { api, onServerEvent } from '../api.ts';
 import { AttachButton, AttachChips, useAttachments } from '../components/Attachments.tsx';
 import { EffortPicker } from '../components/EffortPicker.tsx';
@@ -155,9 +155,9 @@ export function SessionView({ id, state, main = false }: { id: string; state: Ap
               model
             )}
             <span className="dot">·</span>
-            {meta.deviceId && (
+            {!main && (
               <>
-                <span title="動いている機器">{state.devices.find((d) => d.id === meta.deviceId)?.label ?? meta.deviceId}</span>
+                <span title="動いている機器">{state.devices.find((d) => d.id === (meta.deviceId ?? IRIS_DEVICE_ID))?.label ?? meta.deviceId}</span>
                 <span className="dot">·</span>
               </>
             )}

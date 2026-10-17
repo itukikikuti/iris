@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { CircleAlert, CircleCheck, Copy, Loader2, Monitor, Pencil, Plus, Server, Trash2 } from 'lucide-react';
+import { Box, CircleAlert, CircleCheck, Copy, Loader2, Monitor, Pencil, Plus, Server, Trash2 } from 'lucide-react';
 import type { AppState, Device, DeviceOs } from '../../../shared/types.ts';
 import { api } from '../api.ts';
 import { ago, cx } from '../util.ts';
@@ -14,12 +14,13 @@ export function DevicesPage({ state }: { state: AppState }) {
     <div className="page settings devices">
       <h2>機器</h2>
       <p className="muted small">
-        登録した機器の上で、メインが作るセッションを動かせる（SSH 越しに、その機器の上で Claude Code が動く）。メインには機器の名前とメモが見える。
+        メインが作るセッションは、ここに並ぶ機器のどれかの上で動く。指さなければ iris 自身の上。登録した機器では、SSH 越しにその機器の上で Claude Code が動く。メインには機器の名前とメモが見える。
       </p>
 
-      {state.devices.length === 0 && !editing && <div className="empty">まだ無い。</div>}
       {state.devices.map((d) =>
-        editing !== 'new' && editing?.id === d.id ? (
+        d.builtin ? (
+          <BuiltinCard key={d.id} device={d} />
+        ) : editing !== 'new' && editing?.id === d.id ? (
           <DeviceForm key={d.id} device={d} onDone={() => setEditing(null)} />
         ) : (
           <DeviceCard key={d.id} device={d} onEdit={() => setEditing(d)} />
@@ -78,6 +79,22 @@ function CheckLine({ device }: { device: Device }) {
   return (
     <div className={cx('check', c.ok ? 'ok' : 'ng')}>
       {c.ok ? <CircleCheck size={13} /> : <CircleAlert size={13} />} {c.message}（{ago(c.at)}）
+    </div>
+  );
+}
+
+/** 最初からある機器（iris 自身）。SSH を通さないので、確かめるものも直すものも無い */
+function BuiltinCard({ device: d }: { device: Device }) {
+  return (
+    <div className="card device">
+      <div className="device-head">
+        <Box size={16} />
+        <strong>{d.label}</strong>
+        <code className="muted small">{d.id}</code>
+        <span className="muted small">最初からある機器・既定</span>
+      </div>
+      <div className="muted small">{d.note}</div>
+      <div className="muted small">作業フォルダの既定: {d.defaultCwd}</div>
     </div>
   );
 }

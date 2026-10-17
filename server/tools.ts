@@ -3,12 +3,12 @@
 //   作ったセッション … 結果を出す・あなたのToDo・仕組みの再起動（標準の道具はすべて使える）
 
 import fs from 'node:fs';
-import path from 'node:path';
 import { createSdkMcpServer, tool } from '@anthropic-ai/claude-agent-sdk';
 import { z } from 'zod';
-import { RESULT_LABEL, type SessionResult, type Todo } from '../shared/types.ts';
+import { IRIS_DEVICE_ID, RESULT_LABEL, type SessionResult, type Todo } from '../shared/types.ts';
+import { irisDevice } from './devices.ts';
 import type { App } from './app.ts';
-import { listFolder, mainDir, relInside, resolveInside } from './folder.ts';
+import { mainDir, relInside, resolveInside } from './folder.ts';
 import { checkBody } from './self.ts';
 import { checkFiles, withAttachments } from './uploads.ts';
 import { nowIso, shortId } from './util.ts';
@@ -16,9 +16,6 @@ import { nowIso, shortId } from './util.ts';
 type ToolResult = { content: { type: 'text'; text: string }[]; isError?: boolean };
 const text = (t: string): ToolResult => ({ content: [{ type: 'text', text: t }] });
 const fail = (t: string): ToolResult => ({ content: [{ type: 'text', text: t }], isError: true });
-
-/** 一度に読めるファイルの大きさ */
-const READ_LIMIT = 512 * 1024;
 
 /** 道具の中で投げられたものは、道具のエラーとして返す */
 const guard =
@@ -45,7 +42,8 @@ export function createMainTools(app: App, sessionId: string) {
   const at = (p: string) => resolveInside(root, p);
   const models = config.models.map((m) => `${m.id}（${m.label}）`).join('、');
   // 登録した機器。セッションをその機器の上で動かせる
-  const devices = store.devices
+  // 使える機器。最初にあるのが iris 自身（既定）
+  const devices = [irisDevice(config), ...store.devices]
     .map((d) => `- ${d.id}: ${d.label}（${d.os === 'windows' ? 'Windows' : 'Linux'}、作業フォルダの既定 ${d.defaultCwd || 'ホーム'}）${d.note ? ` … ${d.note}` : ''}`)
     .join('\n');
 
@@ -53,67 +51,7 @@ export function createMainTools(app: App, sessionId: string) {
     name: 'iris',
     version: '0.5.0',
     tools: [
-      // ---- 専用フォルダ ----
-      tool(
-        'list_files',
-        `専用フォルダ（${root}）の中身を、下の階層まで並べる。`,
-        { path: z.string().optional().describe('並べるフォルダ（専用フォルダからの相対パス。省略で全体）') },
-        guard(async (a) => {
-          const items = listFolder(root, a.path ?? '');
-          if (!items.length) return text('（空）');
-          return text(items.map((e) => (e.dir ? `${e.path}/` : `${e.path}（${e.size}バイト）`)).join('\n'));
-        }),
-      ),
-      tool(
-        'read_file',
-        '専用フォルダの中のファイルを読む。',
-        {
-          path: z.string().describe('ファイル（専用フォルダからの相対パス）'),
-          offset: z.number().int().min(1).optional().describe('読み始める行（1から）'),
-          limit: z.number().int().min(1).optional().describe('読む行数'),
-        },
-        guard(async (a) => {
-          const file = at(a.path);
-          const st = fs.statSync(file);
-          if (st.isDirectory()) return fail('フォルダは読めない（list_files を使う）');
-          if (st.size > READ_LIMIT && !a.offset && !a.limit) return fail(`大きすぎる（${st.size}バイト）。offset と limit で分けて読む`);
-          const lines = fs.readFileSync(file, 'utf8').split('\n');
-          const from = (a.offset ?? 1) - 1;
-          const part = lines.slice(from, a.limit ? from + a.limit : undefined);
-          return text(part.join('\n') || '（空のファイル）');
-        }),
-      ),
-      tool(
-        'write_file',
-        '専用フォルダの中にファイルを書く（無ければ作り、あれば丸ごと置き換える）。途中のフォルダも作る。',
-        { path: z.string().describe('ファイル（専用フォルダからの相対パス）'), content: z.string().describe('中身') },
-        guard(async (a) => {
-          const file = at(a.path);
-          fs.mkdirSync(path.dirname(file), { recursive: true });
-          fs.writeFileSync(file, a.content);
-          return text(`書いた: ${relInside(root, file)}`);
-        }),
-      ),
-      tool(
-        'edit_file',
-        '専用フォルダの中のファイルの一部を置き換える。old_string はファイルの中でちょうど1か所に当たる必要がある（replace_all なら全部）。',
-        {
-          path: z.string().describe('ファイル（専用フォルダからの相対パス）'),
-          old_string: z.string().describe('置き換える前の文字列'),
-          new_string: z.string().describe('置き換えた後の文字列'),
-          replace_all: z.boolean().optional().describe('当たる所をすべて置き換える'),
-        },
-        guard(async (a) => {
-          const file = at(a.path);
-          const before = fs.readFileSync(file, 'utf8');
-          const count = before.split(a.old_string).length - 1;
-          if (!a.old_string || count === 0) return fail('old_string がファイルの中に無い');
-          if (count > 1 && !a.replace_all) return fail(`old_string が${count}か所に当たる。広げて1か所にするか、replace_all にする`);
-          const after = a.replace_all ? before.split(a.old_string).join(a.new_string) : before.replace(a.old_string, () => a.new_string);
-          fs.writeFileSync(file, after);
-          return text(`置き換えた（${a.replace_all ? count : 1}か所）: ${relInside(root, file)}`);
-        }),
-      ),
+      // ---- 専用フォルダ（読む・書く・探すは標準の道具。消すだけはここ） ----
       tool(
         'delete_file',
         '専用フォルダの中のファイルかフォルダを消す（フォルダは中身ごと）。',
@@ -130,15 +68,12 @@ export function createMainTools(app: App, sessionId: string) {
       // ---- セッション ----
       tool(
         'start_session',
-        `新しいセッションを作って、指示を渡して動かす。セッションは専用フォルダの外でも、標準の道具（シェル・ファイル・Web など）で何でもできる。セッションがターンを終えるたびに、その結果（完了・質問・途中のどれか）がこの会話に届く。使えるモデル: ${models}` +
-          (devices ? `
-
-device を指すと、そのセッションは登録された機器の上で動き、その機器を操作する（指さなければ iris 自身の上で動く）。登録された機器:
-${devices}` : ''),
+        `新しいセッションを作って、指示を渡して動かす。セッションは専用フォルダの外でも、標準の道具（シェル・ファイル・Web など）で何でもできる。セッションがターンを終えるたびに、その結果（完了・質問・途中のどれか）がこの会話に届く。使えるモデル: ${models}\n\n` +
+          `セッションは device で指した機器の上で動き、その機器を操作する。使える機器:\n${devices}`,
         {
           prompt: z.string().describe('そのセッションに渡す指示'),
           title: z.string().optional().describe('題名'),
-          device: z.string().optional().describe('動かす機器の名前（省略すると iris 自身の上）'),
+          device: z.string().optional().describe(`動かす機器の名前（省略すると ${IRIS_DEVICE_ID}）`),
           cwd: z.string().optional().describe(`作業フォルダ（絶対パス。機器を指したときはその機器の上のパス。省略時は機器の既定、iris 自身なら ${config.defaultCwd}）`),
           model_id: z.string().optional().describe(`モデルID（省略時は ${config.defaultModelId}）`),
         },
