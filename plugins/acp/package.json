@@ -1,0 +1,14 @@
+{
+  "name": "iris-plugin-acp",
+  "version": "0.1.0",
+  "private": true,
+  "description": "iris の頭：ACP（Agent Client Protocol）で話せるエージェント（Gemini CLI・Claude Code や Codex の ACP 版など）",
+  "license": "MIT",
+  "type": "module",
+  "iris": {
+    "plugin": "index.ts"
+  },
+  "dependencies": {
+    "@agentclientprotocol/sdk": "^1.8.0"
+  }
+}
