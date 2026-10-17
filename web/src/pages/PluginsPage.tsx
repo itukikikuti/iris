@@ -12,7 +12,7 @@ export function PluginsPage() {
     <div className="page settings plugins">
       <h2>プラグイン</h2>
       <p className="muted small">
-        メインや作ったセッションを、実際に考えて動かす「頭」。入れてログインすると、設定でそのプラグインのモデルを選べるようになる。メインの頭を替えると、これまでの会話の写しを新しい頭に渡して続ける。
+        作ったセッションを、実際に考えて動かす「頭」。入れてログインすると、設定でそのプラグインのモデルを選べるようになる。メインはいつも Claude で動く。
       </p>
       {plugins.error && <div className="error-box">{(plugins.error as Error).message}</div>}
       {plugins.data?.map((p) => <PluginCard key={p.id} plugin={p} />)}
@@ -59,6 +59,7 @@ function PluginCard({ plugin: p }: { plugin: PluginInfo }) {
           </div>
           {p.login && <PluginLogin plugin={p} onDone={refresh} />}
           {p.login?.secret && <SecretField plugin={p} onDone={refresh} />}
+          {p.settings.length > 0 && <PluginSettings plugin={p} onDone={refresh} />}
           {p.device && p.loggedIn && (
             <div className="field-row">
               <button
@@ -211,5 +212,50 @@ function SecretField({ plugin: p, onDone }: { plugin: PluginInfo; onDone: () => 
       </div>
       {err && <span className="check ng">{err}</span>}
     </details>
+  );
+}
+
+/** プラグインの設定（OpenCode の Ollama の場所など）。空にすると既定の値 */
+function PluginSettings({ plugin: p, onDone }: { plugin: PluginInfo; onDone: () => void }) {
+  const [values, setValues] = useState<Record<string, string>>(p.values);
+  const [state, setState] = useState<'idle' | 'busy' | 'saved'>('idle');
+  const [err, setErr] = useState('');
+  useEffect(() => setValues(p.values), [p.values]);
+  const save = async () => {
+    setState('busy');
+    setErr('');
+    try {
+      await api.savePluginSettings(p.id, values);
+      setState('saved');
+      onDone();
+    } catch (e) {
+      setErr((e as Error).message);
+      setState('idle');
+    }
+  };
+  return (
+    <div className="plugin-settings">
+      {p.settings.map((f) => (
+        <label key={f.key} className="field">
+          <span>{f.label}</span>
+          <input
+            value={values[f.key] ?? ''}
+            placeholder={f.placeholder ?? f.default}
+            onChange={(e) => {
+              setValues({ ...values, [f.key]: e.target.value });
+              setState('idle');
+            }}
+          />
+          {f.help && <span className="muted small">{f.help}</span>}
+        </label>
+      ))}
+      <div className="field-row">
+        <button type="button" disabled={state === 'busy'} onClick={() => void save()}>
+          {state === 'busy' && <Loader2 className="spin" size={13} />} 設定を保存する
+        </button>
+        {state === 'saved' && <span className="check ok">保存した</span>}
+      </div>
+      {err && <div className="form-error">{err}</div>}
+    </div>
   );
 }

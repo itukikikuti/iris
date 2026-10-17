@@ -7,11 +7,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import type { IrisHost, IrisPlugin, ModelKind } from '../shared/plugin.ts';
+import type { IrisHost, IrisPlugin, ModelChoice, ModelKind } from '../shared/plugin.ts';
 import type { ModelConfig } from './config.ts';
 import type { ModelOption, PluginInfo } from '../shared/types.ts';
 import type { App } from './app.ts';
-import { APP_DIR, savePlugins } from './config.ts';
+import { APP_DIR, savePluginSettings, savePlugins } from './config.ts';
 import { sshTools } from './devices.ts';
 
 interface Loaded {
@@ -71,12 +71,36 @@ export class Plugins {
     return {
       home,
       appDir: APP_DIR,
-      get ollamaHost() {
-        return config.ollamaHost;
-      },
+      settings: () => this.values(id),
       changed: () => this.app.touch(),
       ssh: sshTools(config.dataDir),
     };
+  }
+
+  /** プラグインの設定の今の値（入れていない項目は既定の値） */
+  values(id: string): Record<string, string> {
+    const saved = this.app.config.pluginSettings[id] ?? {};
+    const out: Record<string, string> = {};
+    for (const f of this.get(id)?.settings ?? []) out[f.key] = saved[f.key]?.trim() || f.default || '';
+    return out;
+  }
+
+  /** プラグインの設定を変える（項目に無いものは捨てる） */
+  setValues(id: string, input: Record<string, unknown>): Record<string, string> {
+    const p = this.get(id);
+    if (!p) throw new Error(`プラグインが無い: ${id}`);
+    const values: Record<string, string> = {};
+    for (const f of p.settings ?? []) if (typeof input[f.key] === 'string') values[f.key] = (input[f.key] as string).trim();
+    savePluginSettings(this.app.config, id, values);
+    this.app.touch();
+    return this.values(id);
+  }
+
+  /** その種類で選べるモデルの一覧 */
+  async listModels(kind: string): Promise<ModelChoice[]> {
+    const found = this.forKind(kind) ?? this.all().map((plugin) => ({ plugin })).find((x) => x.plugin.kinds.some((k) => k.key === kind));
+    if (!found?.plugin.listModels) return [];
+    return found.plugin.listModels(kind, this.host(found.plugin.id));
   }
 
   /** 見つかったプラグイン全部 */
@@ -146,6 +170,9 @@ export class Plugins {
         login: p.login ? { needsCode: !!p.login.submit, secret: !!p.login.setSecret } : undefined,
         kinds: p.kinds,
         device: !!p.device,
+        settings: p.settings ?? [],
+        values: this.values(p.id),
+        listModels: !!p.listModels,
       })),
     );
   }

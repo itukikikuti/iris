@@ -9,25 +9,24 @@ import { HOME_DIR, LEGACY_HOME_DIR, moveLegacyHome } from './migrate.ts';
 export const APP_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 /**
- * セッションに使うモデル。種類（kind）はプラグインが出す（Claude プラグインは claude と ollama、Codex プラグインは codex）。
- * name はその種類でのモデル名（空ならその頭の既定。Ollama は必須）
+ * セッションに使うモデル。種類（kind）はプラグインが出す（Claude プラグインは claude、Codex プラグインは codex、OpenCode プラグインは opencode）。
+ * name はその種類でのモデル名（空ならその頭の既定）
  */
-const ModelSchema = z
-  .object({
-    id: z.string().trim().min(1, 'モデルのIDは必須'),
-    label: z.string().trim().min(1, 'モデルの表示名は必須'),
-    kind: z.string().trim().min(1, 'モデルの種類が空'),
-    name: z.string().trim().default(''),
-  })
-  .refine((m) => m.kind !== 'ollama' || m.name.length > 0, { message: 'Ollama のモデル名が空' });
+const ModelSchema = z.object({
+  id: z.string().trim().min(1, 'モデルのIDは必須'),
+  label: z.string().trim().min(1, 'モデルの表示名は必須'),
+  kind: z.string().trim().min(1, 'モデルの種類が空'),
+  name: z.string().trim().default(''),
+});
 
 const SettingsSchema = z
   .object({
-    ollamaHost: z.string().trim().min(1).default('http://127.0.0.1:11434'),
     models: z.array(ModelSchema).min(1, 'モデルが1つも無い'),
     defaultModelId: z.string(),
     /** 入れているプラグイン（無ければ、同梱のものを全部） */
     plugins: z.array(z.string()).optional(),
+    /** プラグインごとの設定（プラグインの画面で決める） */
+    pluginSettings: z.record(z.string(), z.record(z.string(), z.string())).default({}),
   })
   .refine((s) => s.models.some((m) => m.id === s.defaultModelId), { message: '既定のモデルが一覧に無い' })
   .refine((s) => new Set(s.models.map((m) => m.id)).size === s.models.length, { message: 'モデルのIDが重複している' });
@@ -82,10 +81,14 @@ function readRaw(): any {
   return fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : {};
 }
 
-/** 古い形（ollama・claude・codex の欄、さらに古い command: ["claude", "--model", "opus"]）を、種類と名前の形に直す */
+/**
+ * 古い形（ollama・claude・codex の欄、さらに古い command: ["claude", "--model", "opus"]）を、種類と名前の形に直す。
+ * Ollama のモデルは、Claude Code ではなく OpenCode で動かす（OpenCode では「ollama/モデル名」）
+ */
 function migrateModel(m: any): any {
+  const ollama = m.kind === 'ollama' ? m.name : m.kind ? undefined : m.ollama;
+  if (ollama !== undefined) return { id: m.id, label: m.label, kind: 'opencode', name: `ollama/${ollama}` };
   if (m.kind) return { id: m.id, label: m.label, kind: m.kind, name: m.name ?? '' };
-  if (m.ollama !== undefined) return { id: m.id, label: m.label, kind: 'ollama', name: m.ollama };
   if (m.codex !== undefined) return { id: m.id, label: m.label, kind: 'codex', name: m.codex };
   if (m.claude !== undefined) return { id: m.id, label: m.label, kind: 'claude', name: m.claude };
   const c: string[] = m.command ?? ['claude'];
@@ -116,11 +119,14 @@ export function loadConfig(): Config {
   const raw = readRaw();
   fixLegacyDataDir(raw);
   const models = (raw.models?.length ? raw.models : [{ id: 'claude', label: 'Claude', kind: 'claude', name: '' }]).map(migrateModel);
+  // 以前は Ollama の場所を全体の設定に持っていた。今は OpenCode プラグインの設定
+  const pluginSettings = { ...(raw.pluginSettings ?? {}) };
+  if (typeof raw.ollamaHost === 'string' && !pluginSettings.opencode?.ollamaHost) pluginSettings.opencode = { ...pluginSettings.opencode, ollamaHost: raw.ollamaHost };
   const settings = SettingsSchema.parse({
-    ollamaHost: raw.ollamaHost ?? process.env.OLLAMA_HOST,
     models,
     defaultModelId: raw.defaultModelId ?? models[0].id,
     plugins: Array.isArray(raw.plugins) ? raw.plugins : undefined,
+    pluginSettings,
   });
   return {
     ...settings,
@@ -134,45 +140,40 @@ export function loadConfig(): Config {
   };
 }
 
-export function getSettings(cfg: Config): Settings {
-  return { ollamaHost: cfg.ollamaHost, models: cfg.models, defaultModelId: cfg.defaultModelId };
+/** 設定画面で扱う分（モデルの一覧と既定） */
+export function getSettings(cfg: Config): { models: ModelConfig[]; defaultModelId: string } {
+  return { models: cfg.models, defaultModelId: cfg.defaultModelId };
 }
 
-/** 入れているプラグインを変えて config.json に書く */
-export function savePlugins(cfg: Config, plugins: string[]): void {
-  const raw = { ...readRaw(), plugins };
+/** config.json の一部を書き換える（もう使わない項目は書き戻さない） */
+function writeRaw(patch: Record<string, unknown>): void {
+  const raw = { ...readRaw(), ...patch };
+  for (const k of ['ownerName', 'memory', 'fallbackPatrolHours', 'ollamaHost']) delete raw[k];
   const file = configFile();
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(`${file}.tmp`, `${JSON.stringify(raw, null, 2)}\n`);
   fs.renameSync(`${file}.tmp`, file);
+}
+
+/** 入れているプラグインを変えて config.json に書く */
+export function savePlugins(cfg: Config, plugins: string[]): void {
+  writeRaw({ plugins });
   cfg.plugins = plugins;
 }
 
-/** 設定画面からの変更を確かめて config.json に書き、動いている設定にもすぐ反映する */
-export function saveSettings(cfg: Config, input: unknown): Settings {
-  const r = SettingsSchema.safeParse(input);
-  if (!r.success) throw new Error(r.error.issues.map((i) => i.message).join('、'));
-  // 入れているプラグインは、設定画面からは変えない（プラグインの画面で変える）
-  const { plugins: _plugins, ...data } = r.data;
-  const raw = { ...readRaw(), ...data };
-  // もう使わない項目（記憶の仕組み・目覚まし）は書き戻さない
-  for (const k of ['ownerName', 'memory', 'fallbackPatrolHours']) delete raw[k];
-  const file = configFile();
-  fs.writeFileSync(`${file}.tmp`, `${JSON.stringify(raw, null, 2)}\n`);
-  fs.renameSync(`${file}.tmp`, file);
-  Object.assign(cfg, data);
-  return getSettings(cfg);
+/** プラグインの設定を変えて config.json に書く */
+export function savePluginSettings(cfg: Config, id: string, values: Record<string, string>): void {
+  cfg.pluginSettings = { ...cfg.pluginSettings, [id]: values };
+  writeRaw({ pluginSettings: cfg.pluginSettings });
 }
 
-/** `ollama launch claude` が Claude Code に渡すのと同じ設定 */
-export function ollamaEnv(host: string, model: string): Record<string, string> {
-  const base = /^https?:\/\//.test(host) ? host : `http://${host}`;
-  return {
-    ANTHROPIC_BASE_URL: base.replace(/\/+$/, ''),
-    ANTHROPIC_AUTH_TOKEN: 'ollama',
-    ANTHROPIC_API_KEY: '',
-    ANTHROPIC_DEFAULT_HAIKU_MODEL: model,
-    ANTHROPIC_DEFAULT_SONNET_MODEL: model,
-    ANTHROPIC_DEFAULT_OPUS_MODEL: model,
-  };
+/** 設定画面からの変更を確かめて config.json に書き、動いている設定にもすぐ反映する */
+export function saveSettings(cfg: Config, input: unknown): ReturnType<typeof getSettings> {
+  // 入れているプラグインとその設定は、設定画面からは変えない（プラグインの画面で変える）
+  const r = SettingsSchema.safeParse({ ...(input as object), plugins: cfg.plugins, pluginSettings: cfg.pluginSettings });
+  if (!r.success) throw new Error(r.error.issues.map((i) => i.message).join('、'));
+  const { models, defaultModelId } = r.data;
+  writeRaw({ models, defaultModelId });
+  Object.assign(cfg, { models, defaultModelId });
+  return getSettings(cfg);
 }
