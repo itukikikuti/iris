@@ -162,24 +162,19 @@ export interface ModelChoice {
   description?: string;
 }
 
-/** 使用制限の1つの窓（5時間・7日など） */
+/** 使用制限の1つの窓（5時間・週など）。claude CLI の `/usage` が画面に出した、そのままの文字 */
 export interface UsageWindow {
-  /** 使った割合（0〜100）。分からないときは null */
-  utilization: number | null;
-  /** リセットされる時刻 */
-  resetsAt?: string;
+  /** 使った割合（0〜100） */
+  percent: number;
+  /** リセットされる時刻。`/usage` が出した文字のまま（例: "12am (Asia/Tokyo)"） */
+  resetsAt: string;
 }
 
-/** Claude の契約（サブスク）で使える量の残り。APIキーでは分からない */
-export interface RateLimits {
-  /** 'pro' | 'max' | 'team' | 'enterprise' など */
-  subscriptionType?: string | null;
-  /** allowed / allowed_warning / rejected */
-  status?: string;
-  fiveHour?: UsageWindow;
-  sevenDay?: UsageWindow;
-  /** いつ時点の値か（ターン中に届いたもの） */
-  updatedAt: string;
+/** 使い捨てで claude CLI を起こし `/usage` を覗いて取れた、利用枠の様子 */
+export interface UsageSnapshot {
+  at: string;
+  session?: UsageWindow;
+  week?: UsageWindow;
 }
 
 export type DeviceOs = 'linux' | 'windows';
@@ -230,8 +225,8 @@ export interface AppState {
   todos: Todo[];
   models: ModelOption[];
   defaultModelId: string;
-  /** 分かっているときだけ入る */
-  rateLimits?: RateLimits;
+  /** Claude の利用枠。使い捨てで /usage を覗けたときだけ入る */
+  usage?: UsageSnapshot;
 }
 
 /** 中継が残した、メインセッションの1回の送信 */

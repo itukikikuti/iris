@@ -1,31 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { EventEmitter } from 'node:events';
-import type { Device, RateLimits, SessionMeta, SessionResult, Todo, UsageWindow } from '../shared/types.ts';
+import type { Device, SessionMeta, SessionResult, Todo, UsageSnapshot } from '../shared/types.ts';
 import { nowIso, readJson, writeJsonAtomic } from './util.ts';
-
-/** Claude のサブスクで届く、使用制限のお知らせ（SDKRateLimitInfo の一部） */
-export interface RateLimitInfo {
-  status?: string;
-  resetsAt?: number;
-  rateLimitType?: string;
-  utilization?: number | null;
-}
-
-/** 0〜1 と 0〜100 のどちらで来ても、%にそろえる */
-function toPercent(v: number | null | undefined): number | null {
-  if (v === null || v === undefined || Number.isNaN(v)) return null;
-  return Math.round(v <= 1 ? v * 100 : v);
-}
-
-/** 秒とミリ秒のどちらで来ても、時刻にそろえる */
-function toIso(at: number | undefined): string | undefined {
-  if (at === undefined || Number.isNaN(at)) return undefined;
-  return new Date(at > 1e12 ? at : at * 1000).toISOString();
-}
-
-const sameWindow = (a: UsageWindow | undefined, b: UsageWindow): boolean =>
-  a?.utilization === b.utilization && a?.resetsAt === b.resetsAt;
 
 /** この版の保存の形。作り直す前（記憶の仕組みがあった頃）のセッション・タスク・目覚ましは、脇へ退けて使わない */
 const STATE_VERSION = 2;
@@ -50,8 +27,8 @@ export class Store extends EventEmitter {
   todos: Todo[];
   /** 登録した機器 */
   devices: Device[];
-  /** Claude の使用制限。分かったときだけ入る */
-  rateLimits: RateLimits | undefined;
+  /** Claude の利用枠。使い捨てで /usage を覗けたときだけ入る */
+  usage: UsageSnapshot | undefined;
 
   constructor(dataDir: string) {
     super();
@@ -62,7 +39,7 @@ export class Store extends EventEmitter {
     this.results = readJson(path.join(this.dir, 'results.json'), []);
     this.todos = readJson(path.join(this.dir, 'todos.json'), []);
     this.devices = readJson(path.join(this.dir, 'devices.json'), []);
-    this.rateLimits = readJson<RateLimits | undefined>(path.join(this.dir, 'usage.json'), undefined);
+    this.usage = readJson<UsageSnapshot | undefined>(path.join(this.dir, 'usage.json'), undefined);
   }
 
   private save(name: 'sessions' | 'results' | 'todos' | 'devices'): void {
@@ -70,28 +47,10 @@ export class Store extends EventEmitter {
     this.emit('change');
   }
 
-  /** ターン中に届いた使用制限のお知らせを、いま分かっている値に重ねる */
-  setRateLimit(info: RateLimitInfo): void {
-    const now = nowIso();
-    const cur: RateLimits = this.rateLimits ?? { updatedAt: now };
-    const win: UsageWindow = { utilization: toPercent(info.utilization), resetsAt: toIso(info.resetsAt) };
-    let changed = false;
-    if (info.rateLimitType === 'five_hour' && !sameWindow(cur.fiveHour, win)) {
-      cur.fiveHour = win;
-      changed = true;
-    } else if (info.rateLimitType === 'seven_day' && !sameWindow(cur.sevenDay, win)) {
-      cur.sevenDay = win;
-      changed = true;
-    }
-    if (info.status && cur.status !== info.status) {
-      cur.status = info.status;
-      changed = true;
-    }
-    // 同じ値なら、書き込まずに画面にも知らせない
-    if (!changed) return;
-    cur.updatedAt = now;
-    this.rateLimits = cur;
-    writeJsonAtomic(path.join(this.dir, 'usage.json'), cur);
+  /** 使い捨てで /usage を覗いて取れた、最新の利用枠に置き換える */
+  setUsage(u: UsageSnapshot): void {
+    this.usage = u;
+    writeJsonAtomic(path.join(this.dir, 'usage.json'), u);
     this.emit('change');
   }
 

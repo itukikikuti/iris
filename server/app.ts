@@ -50,7 +50,7 @@ export class App {
       todos: [...store.todos.filter((t) => t.status === 'open'), ...closed],
       models: this.plugins.models(),
       defaultModelId: config.defaultModelId,
-      rateLimits: store.rateLimits,
+      usage: store.usage,
     };
   }
 

@@ -1958,6 +1958,17 @@ pre.json {
   color: var(--err);
 }
 
+.usage-reset {
+  color: var(--muted);
+}
+
+/* 画面が狭くなったら、戻る時刻の文字から先に省く */
+@media (max-width: 860px) {
+  .usage-reset {
+    display: none;
+  }
+}
+
 /* ---- 考える量（エフォート） ---- */
 
 .effort-select {

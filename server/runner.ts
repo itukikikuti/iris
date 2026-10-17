@@ -311,8 +311,6 @@ export class Runner {
         // 「考え中のトークン数」は大量に出るので、画面に流すだけで残さない
         if (!(ev.type === 'system' && ev.subtype === 'thinking_tokens')) fs.writeSync(out, `${JSON.stringify(ev)}\n`);
         if (ev.type === 'result') result = ev;
-        // Claude の契約で使える量の残りが届いたら、覚えておく
-        if (ev.type === 'rate_limit_event') store.setRateLimit(ev.rate_limit_info ?? {});
         if (ev.type === 'system' && ev.subtype === 'api_retry') lastRetry = ev;
         if (ev.type === 'system' && ev.subtype === 'post_turn_summary' && ev.status_detail) {
           store.updateSession(meta.id, { summary: String(ev.status_detail) }, false);
@@ -341,7 +339,16 @@ export class Runner {
 
     const s = store.session(meta.id)!;
     this.writeTranscript(s);
-    if (s.role === 'work') this.deliverResult(s, turn, result, lastError);
+    if (s.role === 'work') {
+      this.deliverResult(s, turn, result, lastError);
+      // 答えを出し終えたあと、使い捨てで Claude の利用枠を覗く（返事そのものは待たせない）
+      const claude = this.app.plugins.get(MAIN_HEAD);
+      if (claude?.checkUsage) {
+        void claude.checkUsage(this.app.plugins.host(MAIN_HEAD)).then((usage) => {
+          if (usage) store.setUsage(usage);
+        });
+      }
+    }
 
     if (s.queue.length) {
       const queued = s.queue;

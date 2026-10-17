@@ -9,7 +9,7 @@
 // プラグインは本体の中身には触らず、本体が渡すもの（IrisHost・PluginTurn）だけを使う。
 
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import type { CheckResult, Device, EffortLevel, ModelChoice, PluginSettingField } from './types.ts';
+import type { CheckResult, Device, EffortLevel, ModelChoice, PluginSettingField, UsageSnapshot } from './types.ts';
 
 export type { ModelChoice, PluginSettingField };
 
@@ -164,6 +164,9 @@ export interface IrisPlugin {
 
   /** 設定画面の「確かめる」 */
   checkModel?(model: { kind: string; name: string }, host: IrisHost): Promise<CheckResult>;
+
+  /** 使える量の残りを覗く（できるプラグインだけ。作ったセッションが答えを出し終えたあとに呼ぶ） */
+  checkUsage?(host: IrisHost): Promise<UsageSnapshot | undefined>;
 
   /** 機器の上で動かすための準備（できるプラグインだけ） */
   device?: {

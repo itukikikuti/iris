@@ -12,6 +12,7 @@ import { query, type Options } from '@anthropic-ai/claude-agent-sdk';
 import type { IrisHost, IrisPlugin, PluginTurn } from '../../shared/plugin.ts';
 import type { Device } from '../../shared/types.ts';
 import { ClaudeLogin } from './login.ts';
+import { checkUsage as checkUsageProbe } from './usage.ts';
 
 /** SDK が同梱している Claude Code の版。機器の上もこれに揃える（やり取りの形が版で変わることがあるため） */
 const BUNDLED_VERSION: string = (() => {
@@ -35,7 +36,7 @@ const DISALLOWED_TOOLS = ['AskUserQuestion', 'EnterPlanMode', 'ExitPlanMode', 'C
 const DEVICE_TOKEN = '.config/iris/token';
 
 const tokenFile = (host: IrisHost) => path.join(host.home, 'token');
-const readToken = (host: IrisHost) => {
+export const readToken = (host: IrisHost) => {
   try {
     return fs.readFileSync(tokenFile(host), 'utf8').trim() || undefined;
   } catch {
@@ -236,6 +237,10 @@ const plugin: IrisPlugin = {
 
   async checkModel(model, host) {
     return checkClaude(model.name, readToken(host));
+  },
+
+  async checkUsage(host) {
+    return checkUsageProbe(host, readToken(host));
   },
 
   device: {
