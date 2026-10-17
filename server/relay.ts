@@ -70,7 +70,10 @@ export class Relay {
     return new Promise((resolve, reject) => {
       const server = http.createServer((req, res) => this.handle(req, res));
       // Codex はまず WebSocket でつなごうとする。断ると普通の HTTP で送り直すので、中身を残せる HTTP の方に寄せる
-      server.on('upgrade', (_req, socket) => socket.end('HTTP/1.1 400 Bad Request\r\nconnection: close\r\n\r\n'));
+      server.on('upgrade', (req, socket) => {
+        if (process.env.IRIS_RELAY_DEBUG) console.log(`[iris] 中継: WebSocket を断った ${(req.url ?? '').replace(/^\/[0-9a-f]+/, '')}`);
+        socket.end('HTTP/1.1 400 Bad Request\r\nconnection: close\r\n\r\n');
+      });
       server.on('error', reject);
       server.listen(0, '127.0.0.1', () => {
         this.port = (server.address() as { port: number }).port;
@@ -123,6 +126,7 @@ export class Relay {
       const entry = this.record(req, rest, body);
       const lib = target.protocol === 'https:' ? https : http;
       const up = lib.request(target, { method: req.method, headers }, (ur) => {
+        if (process.env.IRIS_RELAY_DEBUG) console.log(`[iris] 中継: ${req.method} ${target.origin}${target.pathname} → ${ur.statusCode}`);
         if (entry) this.finish(entry, ur.statusCode ?? 0);
         res.writeHead(ur.statusCode ?? 502, ur.headers);
         ur.pipe(res);
