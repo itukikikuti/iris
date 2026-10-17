@@ -55,9 +55,10 @@ function PluginCard({ plugin: p }: { plugin: PluginInfo }) {
       {p.enabled && (
         <>
           <div className={cx('check', p.loggedIn ? 'ok' : 'ng')}>
-            {p.loggedIn ? <CircleCheck size={13} /> : <CircleAlert size={13} />} {p.login ? (p.loggedIn ? 'ログインしてある' : 'まだログインしていない') : 'ログインは要らない'}
+            {p.loggedIn ? <CircleCheck size={13} /> : <CircleAlert size={13} />}{' '}
+            {!p.login ? 'ログインは要らない' : p.login.optional ? 'ログインしなくても動く（使うプロバイダーによってはキーが要る）' : p.loggedIn ? 'ログインしてある' : 'まだログインしていない'}
           </div>
-          {p.login && <PluginLogin plugin={p} onDone={refresh} />}
+          {p.login?.start && <PluginLogin plugin={p} onDone={refresh} />}
           {p.login?.secret && <SecretField plugin={p} onDone={refresh} />}
           {p.settings.length > 0 && <PluginSettings plugin={p} onDone={refresh} />}
           {p.device && p.loggedIn && (
@@ -196,22 +197,35 @@ function SecretField({ plugin: p, onDone }: { plugin: PluginInfo; onDone: () => 
       setBusy(false);
     }
   };
-  return (
-    <details>
-      <summary className="muted small">トークンを手で貼る</summary>
+  const s = p.login!.secret!;
+  const body = (
+    <>
       <div className="field-row">
-        <input type="password" value={value} onChange={(e) => setValue(e.target.value)} placeholder="トークン" autoComplete="off" />
+        <input type="password" value={value} onChange={(e) => setValue(e.target.value)} placeholder={s.placeholder} autoComplete="off" />
         <button type="button" className="primary" disabled={!value.trim() || busy} onClick={() => void save(value)}>
           登録する
         </button>
-        {p.loggedIn && (
+        {p.loggedIn && !p.login?.optional && (
           <button type="button" disabled={busy} onClick={() => confirm('ログインを消す？') && void save('')}>
             消す
           </button>
         )}
       </div>
+      {s.help && <span className="muted small">{s.help}</span>}
       {err && <span className="check ng">{err}</span>}
+    </>
+  );
+  // 画面からログインできるプラグインでは、貼る欄は畳んでおく
+  return p.login?.start ? (
+    <details>
+      <summary className="muted small">{s.label}</summary>
+      {body}
     </details>
+  ) : (
+    <div className="plugin-secret">
+      <div className="small">{s.label}</div>
+      {body}
+    </div>
   );
 }
 

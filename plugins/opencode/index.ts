@@ -1,5 +1,7 @@
 // iris のプラグイン：OpenCode（OpenCode SDK。中で `opencode serve` を動かし、HTTP で話す）。
-//   - モデルは「プロバイダー/モデル」（例: ollama/qwen3-coder:480b-cloud）。Ollama はこのプラグインの設定で場所を決める
+//   - モデルは「プロバイダー/モデル」（例: anthropic/claude-sonnet-5・openrouter/…・ollama/qwen3-coder:480b-cloud）。
+//     OpenCode が知っているプロバイダーなら何でも使える。キーが要るものは、プラグインの画面で「プロバイダー=キー」を貼る。
+//     Ollama は、このプラグインの設定で場所を決めると「ollama/モデル名」で使える
 //   - iris の道具は、OpenCode の設定の MCP（HTTP の URL）で渡す
 //   - この仕組みの約束は、頼むたびに system で渡す
 //   - 道具はすべて確認なしで使わせる（作ったセッションは制限なし）
@@ -171,22 +173,44 @@ const plugin: IrisPlugin = {
     {
       key: 'opencode',
       label: 'OpenCode',
-      placeholder: 'プロバイダー/モデル（例: ollama/qwen3-coder:480b-cloud）',
+      placeholder: 'プロバイダー/モデル（例: opencode/big-pickle・anthropic/claude-sonnet-5・ollama/qwen3-coder:480b-cloud）',
       nameOptional: false,
       effort: false,
     },
   ],
+  login: {
+    // OpenCode の無料のモデルと Ollama はキー無しで動く
+    optional: true,
+    loggedIn: async () => true,
+    secret: {
+      label: 'プロバイダーのキーを登録する',
+      placeholder: 'プロバイダー=キー（例: openrouter=sk-or-…）',
+      help: 'OpenCode が知っているプロバイダーの API キー。登録したプロバイダーのモデルが、モデルの一覧に出るようになる。中身は OpenCode の置き場所に入り、画面には戻らない。',
+    },
+    async setSecret(host, value) {
+      const m = value.match(/^\s*([\w.-]+)\s*=\s*(\S.*?)\s*$/);
+      if (!m) throw new Error('「プロバイダー=キー」の形で貼る（例: openrouter=sk-or-…）');
+      const cwd = os.tmpdir();
+      const { url, child } = await startServer(host, await configFor(host, {}), cwd, () => {});
+      try {
+        const r = await createOpencodeClient({ baseUrl: url, directory: cwd }).auth.set({ providerID: m[1], auth: { type: 'api', key: m[2] } });
+        if (r.error) throw new Error(`登録できなかった: ${JSON.stringify(r.error).slice(0, 300)}`);
+      } finally {
+        child.kill();
+      }
+    },
+  },
   settings: [
     {
       key: 'ollamaHost',
       label: 'Ollama の場所',
       placeholder: DEFAULT_OLLAMA,
       default: DEFAULT_OLLAMA,
-      help: 'OpenCode から Ollama のモデルを「ollama/モデル名」で使う。クラウドのモデル（〜:cloud）は、Ollama が動いているマシンで一度 ollama signin が要る。',
+      help: 'Ollama のモデルを「ollama/モデル名」で使う（Ollama は OpenCode が使えるプロバイダーの1つ）。クラウドのモデル（〜:cloud）は、Ollama が動いているマシンで一度 ollama signin が要る。',
     },
   ],
 
-  /** OpenCode が使えるモデルの一覧（Ollama に入っているものと、OpenCode がそのまま使えるもの） */
+  /** OpenCode が今使えるモデルの一覧（キー無しで使えるもの・キーを登録したプロバイダーのもの・Ollama に入っているもの） */
   async listModels(_kind, host) {
     const cwd = os.tmpdir();
     const { url, child } = await startServer(host, await configFor(host, {}), cwd, () => {});
@@ -195,9 +219,7 @@ const plugin: IrisPlugin = {
       const r = await client.config.providers();
       if (r.error) throw new Error(`一覧を取れなかった: ${JSON.stringify(r.error).slice(0, 300)}`);
       const out: ModelChoice[] = [];
-      // Ollama を先に並べる
-      const providers = [...(r.data?.providers ?? [])].sort((a, b) => (a.id === 'ollama' ? -1 : b.id === 'ollama' ? 1 : 0));
-      for (const p of providers) {
+      for (const p of r.data?.providers ?? []) {
         for (const [id, m] of Object.entries(p.models ?? {})) out.push({ name: `${p.id}/${id}`, label: `${p.name ?? p.id}: ${(m as any).name ?? id}` });
       }
       return out;

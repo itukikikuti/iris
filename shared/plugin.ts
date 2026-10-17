@@ -145,13 +145,18 @@ export interface IrisPlugin {
 
   login?: {
     loggedIn(host: IrisHost): Promise<boolean>;
-    state(): LoginState;
-    start(host: IrisHost): Promise<LoginState>;
+    /** ログインしていなくても動く（キーは要るときだけ貼る）か */
+    optional?: boolean;
+    /** 画面からのログインの流れ（できるプラグインだけ） */
+    state?(): LoginState;
+    start?(host: IrisHost): Promise<LoginState>;
     /** 画面から貼ってもらったコード */
     submit?(code: string): LoginState;
-    cancel(): void;
-    /** 手でトークンなどを貼る（できるプラグインだけ） */
+    cancel?(): void;
+    /** 手でトークンやキーを貼る（できるプラグインだけ） */
     setSecret?(host: IrisHost, value: string): Promise<void>;
+    /** 貼る欄の説明 */
+    secret?: { label: string; placeholder: string; help?: string };
   };
 
   /** 1ターン動かし、出来事（Claude Code の stream-json の形）を順に返す。最後に type: 'result' を1つ出す */

@@ -167,7 +167,14 @@ export class Plugins {
         label: p.label,
         enabled: this.isEnabled(p.id),
         loggedIn: p.login ? await p.login.loggedIn(this.host(p.id)).catch(() => false) : true,
-        login: p.login ? { needsCode: !!p.login.submit, secret: !!p.login.setSecret } : undefined,
+        login: p.login
+          ? {
+              start: !!p.login.start,
+              needsCode: !!p.login.submit,
+              optional: !!p.login.optional,
+              secret: p.login.setSecret ? (p.login.secret ?? { label: 'トークンを手で貼る', placeholder: 'トークン' }) : undefined,
+            }
+          : undefined,
         kinds: p.kinds,
         device: !!p.device,
         settings: p.settings ?? [],

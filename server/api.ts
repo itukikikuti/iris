@@ -236,9 +236,10 @@ export function startHttp(app: App): void {
     if (!p.login) throw new Error(`${p.label} にはログインが無い`);
     return { p, login: p.login, host: app.plugins.host(p.id) };
   };
-  api.get('/plugins/:id/login', (c) => c.json(loginOf(c.req.param('id')).login.state()));
+  api.get('/plugins/:id/login', (c) => c.json(loginOf(c.req.param('id')).login.state?.() ?? { status: 'idle' }));
   api.post('/plugins/:id/login/start', async (c) => {
-    const { login, host } = loginOf(c.req.param('id'));
+    const { p, login, host } = loginOf(c.req.param('id'));
+    if (!login.start) throw new Error(`${p.label} は画面からはログインしない（キーを貼る）`);
     return c.json(await login.start(host));
   });
   // 画面から貼ってもらったコード（Claude）。トークンを預かったら、登録してある機器にも配る
@@ -249,8 +250,8 @@ export function startHttp(app: App): void {
   });
   api.post('/plugins/:id/login/cancel', (c) => {
     const { login } = loginOf(c.req.param('id'));
-    login.cancel();
-    return c.json(login.state());
+    login.cancel?.();
+    return c.json(login.state?.() ?? { status: 'idle' });
   });
   // 手でトークンなどを貼る（書くだけ。中身は返さない）
   api.put('/plugins/:id/secret', async (c) => {
