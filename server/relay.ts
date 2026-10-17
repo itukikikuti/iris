@@ -19,7 +19,7 @@ import { readJson, writeJsonAtomic } from './util.ts';
 const KEEP_RECENT = 40;
 
 /** 残してよいヘッダー。鍵・トークン・クッキーの類は名前も値も残さない */
-const SECRET_HEADER = /auth|key|token|secret|cookie|session-token/i;
+const SECRET_HEADER = /auth|key|token|secret|cookie|session-token|account/i;
 
 /** ヘッダーを転送するときに外すもの（つなぎ方は中継が決め直す） */
 const HOP_HEADERS = new Set(['host', 'connection', 'keep-alive', 'content-length', 'transfer-encoding', 'proxy-connection']);
@@ -32,16 +32,25 @@ function decodeBody(buf: Buffer, encoding: string | undefined): string {
     if (encoding === 'gzip') return zlib.gunzipSync(buf).toString('utf8');
     if (encoding === 'br') return zlib.brotliDecompressSync(buf).toString('utf8');
     if (encoding === 'deflate') return zlib.inflateSync(buf).toString('utf8');
+    // Codex は本文を zstd で縮めて送る
+    if (encoding === 'zstd') return (zlib as any).zstdDecompressSync(buf).toString('utf8');
   } catch {
     // 読めなければそのまま
   }
   return buf.toString('utf8');
 }
 
-/** 本会話の送信か。題名づけなどの付随する送信には、メインの道具が載っていない */
+/** 本会話の送信か。題名づけなどの付随する送信には、メインの道具が載っていない（Codex は道具の名前の形が違うことがあるので、iris の start_session があるかでも見る） */
 export function isMainConversation(body: any): boolean {
-  return Array.isArray(body?.tools) && body.tools.some((t: any) => String(t?.name ?? '').startsWith(MAIN_TOOL_PREFIX));
+  const names: string[] = Array.isArray(body?.tools) ? body.tools.map((t: any) => String(t?.name ?? t?.function?.name ?? '')) : [];
+  return names.some((n) => n.startsWith(MAIN_TOOL_PREFIX) || (/iris/.test(n) && /start_session/.test(n)));
 }
+
+/** Codex（ChatGPT のログイン）の本来の送り先 */
+const CODEX_UPSTREAM = 'https://chatgpt.com/backend-api/codex';
+
+/** 中継の道の頭。これで送り先を分ける（無ければ Claude Code：Anthropic か Ollama） */
+export type RelayRoute = 'claude' | 'codex';
 
 export class Relay {
   app: App;
@@ -60,6 +69,8 @@ export class Relay {
     fs.mkdirSync(path.join(this.dir, 'recent'), { recursive: true });
     return new Promise((resolve, reject) => {
       const server = http.createServer((req, res) => this.handle(req, res));
+      // Codex はまず WebSocket でつなごうとする。断ると普通の HTTP で送り直すので、中身を残せる HTTP の方に寄せる
+      server.on('upgrade', (_req, socket) => socket.end('HTTP/1.1 400 Bad Request\r\nconnection: close\r\n\r\n'));
       server.on('error', reject);
       server.listen(0, '127.0.0.1', () => {
         this.port = (server.address() as { port: number }).port;
@@ -70,10 +81,10 @@ export class Relay {
     });
   }
 
-  /** メインセッションの ANTHROPIC_BASE_URL に入れる値 */
-  baseUrl(): string {
+  /** メインの送り先として渡す値。Claude Code は ANTHROPIC_BASE_URL、Codex は openai_base_url */
+  baseUrl(route: RelayRoute = 'claude'): string {
     if (!this.server) throw new Error('中継がまだ起きていない');
-    return `http://127.0.0.1:${this.port}/${this.secret}`;
+    return `http://127.0.0.1:${this.port}/${this.secret}${route === 'codex' ? '/codex' : ''}`;
   }
 
   /** 本来の送り先。メインのモデルが Ollama なら Ollama、そうでなければ Anthropic（利用者が自分で別の所を指していればそこ） */
@@ -92,12 +103,18 @@ export class Relay {
       res.writeHead(404).end();
       return;
     }
-    const rest = url.slice(prefix.length) || '/';
+    let rest = url.slice(prefix.length) || '/';
+    // Codex の道は、ChatGPT の Codex の送り先へ
+    let upstream = this.upstream();
+    if (rest === '/codex' || rest.startsWith('/codex/') || rest.startsWith('/codex?')) {
+      upstream = CODEX_UPSTREAM;
+      rest = rest.slice('/codex'.length) || '/';
+    }
     const chunks: Buffer[] = [];
     req.on('data', (c: Buffer) => chunks.push(c));
     req.on('end', () => {
       const body = Buffer.concat(chunks);
-      const target = new URL(this.upstream() + rest);
+      const target = new URL(upstream + rest);
       const headers: http.OutgoingHttpHeaders = {};
       for (const [k, v] of Object.entries(req.headers)) if (!HOP_HEADERS.has(k) && v !== undefined) headers[k] = v;
       headers['content-length'] = body.length;
@@ -123,10 +140,10 @@ export class Relay {
     });
   }
 
-  /** 送信の中身を残す。対象はモデルへの送信（/v1/messages）だけ */
+  /** 送信の中身を残す。対象はモデルへの送信（Claude Code は /v1/messages、Codex は /responses）だけ */
   private record(req: http.IncomingMessage, rest: string, body: Buffer): RelayEntry | undefined {
     const p = rest.split('?')[0];
-    if (req.method !== 'POST' || !/\/v1\/messages$/.test(p)) return undefined;
+    if (req.method !== 'POST' || !/(\/v1\/messages|\/responses)$/.test(p)) return undefined;
     const raw = decodeBody(body, req.headers['content-encoding'] as string | undefined);
     let parsed: any;
     try {
@@ -146,7 +163,8 @@ export class Relay {
       path: p,
       main: isMainConversation(parsed),
       model: typeof parsed?.model === 'string' ? parsed.model : undefined,
-      messages: Array.isArray(parsed?.messages) ? parsed.messages.length : undefined,
+      // Claude Code は messages、Codex は input に会話が入っている
+      messages: Array.isArray(parsed?.messages) ? parsed.messages.length : Array.isArray(parsed?.input) ? parsed.input.length : undefined,
       bytes: body.length,
       headers: safeHeaders,
       body: raw,

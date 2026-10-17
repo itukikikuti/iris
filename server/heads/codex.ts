@@ -135,8 +135,15 @@ export const codexHead: Head = {
           // iris の道具は確認なしで使わせる（確認なし（approval never）のままだと、MCP の道具は呼ぶたびに断られる）
           mcp_servers: { iris: { url: ends.mcpUrl, default_tools_approval_mode: process.env.IRIS_CODEX_MCP_APPROVAL ?? 'approve' } },
           ...(hooks ? { hooks } : {}),
-          // メインには作業フォルダの AGENTS.md などを読ませない（利用者の設定を読ませないのと同じ）
-          ...(isMain ? { project_doc_max_bytes: 0 } : {}),
+          // メインには作業フォルダの AGENTS.md などを読ませない（利用者の設定を読ませないのと同じ）。
+          // メインの送信は中継を通し、送った中身を記憶画面で見られるようにする（WebSocket を使わせず、普通の HTTP で送らせる）
+          ...(isMain
+            ? {
+                project_doc_max_bytes: 0,
+                openai_base_url: app.relay.baseUrl('codex'),
+                features: { responses_websockets: false, responses_websockets_v2: false },
+              }
+            : {}),
         },
       });
       fs.mkdirSync(codexHome(config.dataDir), { recursive: true });
