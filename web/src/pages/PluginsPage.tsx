@@ -1,15 +1,15 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { CircleAlert, CircleCheck, Loader2, Puzzle } from 'lucide-react';
-import type { PluginInfo } from '../../../shared/types.ts';
+import type { CheckResult, ModelSetting, PluginInfo } from '../../../shared/types.ts';
 import { api, type LoginState } from '../api.ts';
 import { cx } from '../util.ts';
 
 /** プラグイン（頭）。入れてログインすると、そのプラグインのモデルでメインやセッションが動く */
-export function PluginsPage() {
+export function PluginsSection() {
   const plugins = useQuery({ queryKey: ['plugins'], queryFn: api.plugins });
   return (
-    <div className="page settings plugins">
+    <div className="plugins">
       <h2>プラグイン</h2>
       <p className="muted small">
         作ったセッションを、実際に考えて動かす「頭」。入れてログインすると、設定でそのプラグインのモデルを選べるようになる。メインはいつも Claude で動く。
@@ -61,6 +61,7 @@ function PluginCard({ plugin: p }: { plugin: PluginInfo }) {
           {p.login?.start && <PluginLogin plugin={p} onDone={refresh} />}
           {p.login?.secret && <SecretField plugin={p} onDone={refresh} />}
           {p.settings.length > 0 && <PluginSettings plugin={p} onDone={refresh} />}
+          <ModelCheck plugin={p} />
           {p.device && p.loggedIn && (
             <div className="field-row">
               <button
@@ -271,5 +272,41 @@ function PluginSettings({ plugin: p, onDone }: { plugin: PluginInfo; onDone: () 
       </div>
       {err && <div className="form-error">{err}</div>}
     </div>
+  );
+}
+
+/** このプラグインのモデルが動くかの確認。設定に保存してあるモデル（無ければ既定）を確かめる */
+function ModelCheck({ plugin: p }: { plugin: PluginInfo }) {
+  const settings = useQuery({ queryKey: ['settings'], queryFn: api.settings });
+  const [res, setRes] = useState<Record<string, CheckResult | 'busy'>>({});
+  const kindKeys = p.kinds.map((k) => k.key);
+  const saved = (settings.data?.models ?? []).filter((m) => kindKeys.includes(m.kind));
+  const targets: ModelSetting[] = saved.length
+    ? saved
+    : p.kinds.filter((k) => k.nameOptional !== false).map((k) => ({ id: k.key, label: k.label, kind: k.key, name: '' }));
+  const run = async (m: ModelSetting) => {
+    setRes((r) => ({ ...r, [m.id]: 'busy' }));
+    const r = await api.checkModel(m).catch((e: Error): CheckResult => ({ ok: false, message: e.message }));
+    setRes((x) => ({ ...x, [m.id]: r }));
+  };
+  return (
+    <>
+      {targets.map((m) => {
+        const r = res[m.id];
+        return (
+          <div key={m.id} className="field-row">
+            <button type="button" disabled={r === 'busy'} onClick={() => void run(m)}>
+              {m.label}{m.name ? `（${m.name}）` : ''} を確かめる
+            </button>
+            {r === 'busy' && <span className="check busy"><Loader2 className="spin" size={13} /> 確かめています…</span>}
+            {r && r !== 'busy' && (
+              <span className={cx('check', r.ok ? 'ok' : 'ng')}>
+                {r.ok ? <CircleCheck size={13} /> : <CircleAlert size={13} />} {r.message}
+              </span>
+            )}
+          </div>
+        );
+      })}
+    </>
   );
 }

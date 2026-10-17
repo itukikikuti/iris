@@ -6,13 +6,13 @@ import { api } from '../api.ts';
 import { ago, cx } from '../util.ts';
 
 /** 登録した機器。メインが作るセッションを、この機器の上で動かせる */
-export function DevicesPage({ state }: { state: AppState }) {
+export function DevicesSection({ state }: { state: AppState }) {
   const key = useQuery({ queryKey: ['device-key'], queryFn: api.deviceKey, staleTime: Infinity });
   const plugins = useQuery({ queryKey: ['plugins'], queryFn: api.plugins });
   const [editing, setEditing] = useState<Device | 'new' | null>(null);
 
   return (
-    <div className="page settings devices">
+    <div className="devices">
       <h2>機器</h2>
       <p className="muted small">
         メインが作るセッションは、ここに並ぶ機器のどれかの上で動く。指さなければ iris 自身の上。登録した機器では、SSH 越しにその機器の上で Claude Code が動く。メインには機器の名前とメモが見える。

@@ -3,16 +3,14 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, Route, Router, Switch, useLocation } from 'wouter';
 import { useHashLocation } from 'wouter/use-hash-location';
 import { Settings as SettingsIcon } from 'lucide-react';
-import type { RateLimits, UsageWindow } from '../../shared/types.ts';
+import type { UsageSnapshot, UsageWindow } from '../../shared/types.ts';
 import { UnauthorizedError, api, connectEvents, onServerEvent, setToken } from './api.ts';
-import { DevicesPage } from './pages/DevicesPage.tsx';
 import { MemoryPage } from './pages/MemoryPage.tsx';
-import { PluginsPage } from './pages/PluginsPage.tsx';
 import { MainPage, SessionView } from './pages/SessionView.tsx';
 import { SessionsPage } from './pages/SessionsPage.tsx';
 import { SettingsPage } from './pages/SettingsPage.tsx';
 import { TasksPage } from './pages/TasksPage.tsx';
-import { cx, dateTime } from './util.ts';
+import { cx } from './util.ts';
 
 /** 状態はサーバーからの知らせ（SSE）で更新し続ける */
 function useAppState() {
@@ -80,10 +78,8 @@ function Shell() {
             {tab('/tasks', location === '/tasks', <>タスク{openCount > 0 && <span className="badge">{openCount}</span>}</>)}
             {tab('/sessions', location.startsWith('/sessions'), <>セッション{runningCount > 0 && <span className="badge live">{runningCount}</span>}</>)}
             {tab('/memory', location.startsWith('/memory'), '記憶')}
-            {tab('/devices', location === '/devices', '機器')}
-            {tab('/plugins', location === '/plugins', 'プラグイン')}
           </nav>
-          {state.rateLimits && <UsageMeter r={state.rateLimits} />}
+          {state.usage && <UsageMeter u={state.usage} />}
           <Link href="/settings" className={cx('icon-btn', location === '/settings' && 'active')} title="設定">
             <SettingsIcon size={17} />
           </Link>
@@ -98,14 +94,8 @@ function Shell() {
           <Route path="/memory">
             <MemoryPage state={state} />
           </Route>
-          <Route path="/plugins">
-            <PluginsPage />
-          </Route>
-          <Route path="/devices">
-            <DevicesPage state={state} />
-          </Route>
           <Route path="/settings">
-            <SettingsPage />
+            <SettingsPage state={state} />
           </Route>
           <Route path="/tasks">
             <TasksPage state={state} />
@@ -119,24 +109,23 @@ function Shell() {
   );
 }
 
-/** Claude の契約で使える量の残り。ターン中に届いた、最後に分かった値 */
-function UsageMeter({ r }: { r: RateLimits }) {
+/** Claude の利用枠。使い捨てで /usage を覗けたときの、最後に分かった値 */
+function UsageMeter({ u }: { u: UsageSnapshot }) {
   const win = (label: string, w?: UsageWindow) => {
     if (!w) return null;
-    const pct = w.utilization;
-    const title = `${label}：${pct === null ? '分からない' : `${pct}% 使った`}${w.resetsAt ? `（${dateTime(w.resetsAt)} に戻る）` : ''}`;
     return (
-      <span key={label} className={cx('usage-win', pct !== null && pct >= 90 && 'hot')} title={title}>
+      <span key={label} className={cx('usage-win', w.percent >= 90 && 'hot')} title={`${label}：${w.percent}% 使った（${w.resetsAt} に戻る）`}>
         <span className="usage-label">{label}</span>
-        <span>{pct === null ? '—' : `${pct}%`}</span>
+        <span>{w.percent}%</span>
+        <span className="usage-reset">（{w.resetsAt}）</span>
       </span>
     );
   };
-  if (!r.fiveHour && !r.sevenDay) return null;
+  if (!u.session && !u.week) return null;
   return (
-    <div className="usage" title={`Claude の使用制限${r.subscriptionType ? `（${r.subscriptionType}）` : ''}`}>
-      {win('5時間', r.fiveHour)}
-      {win('7日', r.sevenDay)}
+    <div className="usage" title="claude CLI の /usage で確かめた、Claude の使用制限">
+      {win('5時間', u.session)}
+      {win('週', u.week)}
     </div>
   );
 }
