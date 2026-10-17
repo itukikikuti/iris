@@ -25,9 +25,10 @@ const COLS = 2000;
 /** 誰も貼らないまま放っておかれたら止める */
 const TIMEOUT_MS = 10 * 60_000;
 
-/** 端末の飾り（色・カーソル移動など）を落とす */
+/** 端末の飾り（色・カーソル移動など）を落とす。Claude Code は空白をカーソルの横移動（ESC[nG）で描くので、空白に戻す */
 const plain = (s: string) =>
   s
+    .replace(/\x1b\[\d*G/g, ' ')
     .replace(/\x1b\][^\x07]*(\x07|\x1b\\)/g, '')
     .replace(/\x1b\[[0-9;?>]*[ -/]*[@-~]/g, '')
     .replace(/\x1b[78=>]/g, '')
@@ -109,8 +110,11 @@ export class ClaudeLogin {
     this.out += text;
     const s = plain(this.out);
     if (this.state.status === 'starting') {
-      const url = s.match(/https:\/\/\S+\/oauth\/authorize\?\S+/)?.[0];
-      if (url && /Paste code/i.test(s)) this.set({ status: 'waiting', url, message: 'URL を開いて許可し、表示されたコードを貼る' });
+      // URL は端末のリンク（OSC 8）として出るので、そこから取る（見た目の文字は折り返されることがある）
+      const url =
+        this.out.match(/\x1b\]8;[^;]*;(https:\/\/[^\x07\x1b\s]+\/oauth\/authorize\?[^\x07\x1b\s]+)/)?.[1] ??
+        s.match(/https:\/\/\S+\/oauth\/authorize\?\S+/)?.[0];
+      if (url && /Paste\s+code/i.test(s)) this.set({ status: 'waiting', url, message: 'URL を開いて許可し、表示されたコードを貼る' });
     }
     if (this.state.status === 'checking') {
       const token = s.match(/sk-ant-oat\d*-[A-Za-z0-9_-]{20,}/)?.[0];
