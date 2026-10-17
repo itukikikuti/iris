@@ -3,34 +3,31 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
-import type { HeadId } from '../shared/types.ts';
 import { HOME_DIR, LEGACY_HOME_DIR, moveLegacyHome } from './migrate.ts';
 
 /** この仕組みのソースコードの場所 */
 export const APP_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
-/** セッションに使うモデル。Ollama のモデルか、Claude（Anthropic）のモデルのどちらか */
+/**
+ * セッションに使うモデル。種類（kind）はプラグインが出す（Claude プラグインは claude と ollama、Codex プラグインは codex）。
+ * name はその種類でのモデル名（空ならその頭の既定。Ollama は必須）
+ */
 const ModelSchema = z
   .object({
     id: z.string().trim().min(1, 'モデルのIDは必須'),
     label: z.string().trim().min(1, 'モデルの表示名は必須'),
-    /** Ollama のモデル名（例: deepseek-v4.1-flash:cloud）。`ollama launch claude` と同じ設定で動かす */
-    ollama: z.string().trim().optional(),
-    /** Claude のモデル名（例: opus）。空なら Claude Code の既定 */
-    claude: z.string().trim().optional(),
-    /** Codex のモデル名（例: gpt-5.6）。空なら Codex の既定 */
-    codex: z.string().trim().optional(),
+    kind: z.string().trim().min(1, 'モデルの種類が空'),
+    name: z.string().trim().default(''),
   })
-  .refine((m) => [m.ollama, m.claude, m.codex].filter((v) => v !== undefined).length === 1, {
-    message: 'モデルは Ollama・Claude・Codex のどれか1つを指定する',
-  })
-  .refine((m) => m.ollama === undefined || m.ollama.length > 0, { message: 'Ollama のモデル名が空' });
+  .refine((m) => m.kind !== 'ollama' || m.name.length > 0, { message: 'Ollama のモデル名が空' });
 
 const SettingsSchema = z
   .object({
     ollamaHost: z.string().trim().min(1).default('http://127.0.0.1:11434'),
     models: z.array(ModelSchema).min(1, 'モデルが1つも無い'),
     defaultModelId: z.string(),
+    /** 入れているプラグイン（無ければ、同梱のものを全部） */
+    plugins: z.array(z.string()).optional(),
   })
   .refine((s) => s.models.some((m) => m.id === s.defaultModelId), { message: '既定のモデルが一覧に無い' })
   .refine((s) => new Set(s.models.map((m) => m.id)).size === s.models.length, { message: 'モデルのIDが重複している' });
@@ -85,15 +82,14 @@ function readRaw(): any {
   return fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : {};
 }
 
-/** そのモデルを動かす頭。Claude と Ollama のモデルは Claude Code、Codex のモデルは Codex */
-export const headOf = (m: ModelConfig | undefined): HeadId => (m?.codex !== undefined ? 'codex' : 'claude');
-
-/** 古い形（command: ["claude", "--model", "opus"]）を今の形に直す */
+/** 古い形（ollama・claude・codex の欄、さらに古い command: ["claude", "--model", "opus"]）を、種類と名前の形に直す */
 function migrateModel(m: any): any {
-  if (m.ollama !== undefined || m.claude !== undefined || m.codex !== undefined)
-    return { id: m.id, label: m.label, ollama: m.ollama, claude: m.claude, codex: m.codex };
+  if (m.kind) return { id: m.id, label: m.label, kind: m.kind, name: m.name ?? '' };
+  if (m.ollama !== undefined) return { id: m.id, label: m.label, kind: 'ollama', name: m.ollama };
+  if (m.codex !== undefined) return { id: m.id, label: m.label, kind: 'codex', name: m.codex };
+  if (m.claude !== undefined) return { id: m.id, label: m.label, kind: 'claude', name: m.claude };
   const c: string[] = m.command ?? ['claude'];
-  return { id: m.id, label: m.label, claude: c[1] === '--model' ? c[2] ?? '' : '' };
+  return { id: m.id, label: m.label, kind: 'claude', name: c[1] === '--model' ? c[2] ?? '' : '' };
 }
 
 /**
@@ -119,11 +115,12 @@ export function loadConfig(): Config {
   migrateConfigFile();
   const raw = readRaw();
   fixLegacyDataDir(raw);
-  const models = (raw.models?.length ? raw.models : [{ id: 'claude', label: 'Claude', claude: '' }]).map(migrateModel);
+  const models = (raw.models?.length ? raw.models : [{ id: 'claude', label: 'Claude', kind: 'claude', name: '' }]).map(migrateModel);
   const settings = SettingsSchema.parse({
     ollamaHost: raw.ollamaHost ?? process.env.OLLAMA_HOST,
     models,
     defaultModelId: raw.defaultModelId ?? models[0].id,
+    plugins: Array.isArray(raw.plugins) ? raw.plugins : undefined,
   });
   return {
     ...settings,
@@ -141,17 +138,29 @@ export function getSettings(cfg: Config): Settings {
   return { ollamaHost: cfg.ollamaHost, models: cfg.models, defaultModelId: cfg.defaultModelId };
 }
 
+/** 入れているプラグインを変えて config.json に書く */
+export function savePlugins(cfg: Config, plugins: string[]): void {
+  const raw = { ...readRaw(), plugins };
+  const file = configFile();
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(`${file}.tmp`, `${JSON.stringify(raw, null, 2)}\n`);
+  fs.renameSync(`${file}.tmp`, file);
+  cfg.plugins = plugins;
+}
+
 /** 設定画面からの変更を確かめて config.json に書き、動いている設定にもすぐ反映する */
 export function saveSettings(cfg: Config, input: unknown): Settings {
   const r = SettingsSchema.safeParse(input);
   if (!r.success) throw new Error(r.error.issues.map((i) => i.message).join('、'));
-  const raw = { ...readRaw(), ...r.data };
+  // 入れているプラグインは、設定画面からは変えない（プラグインの画面で変える）
+  const { plugins: _plugins, ...data } = r.data;
+  const raw = { ...readRaw(), ...data };
   // もう使わない項目（記憶の仕組み・目覚まし）は書き戻さない
   for (const k of ['ownerName', 'memory', 'fallbackPatrolHours']) delete raw[k];
   const file = configFile();
   fs.writeFileSync(`${file}.tmp`, `${JSON.stringify(raw, null, 2)}\n`);
   fs.renameSync(`${file}.tmp`, file);
-  Object.assign(cfg, r.data);
+  Object.assign(cfg, data);
   return getSettings(cfg);
 }
 

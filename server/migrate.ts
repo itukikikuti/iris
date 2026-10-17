@@ -58,3 +58,37 @@ export function carrySessionRecord(sessionId: string, newCwd: string): boolean {
   }
   return false;
 }
+
+/**
+ * 頭をプラグインに分ける前のログインの置き場所から、プラグインの置き場所へ移す。
+ *   Claude のトークン: <データ>/secrets.json の claudeToken → <データ>/plugins/claude/token
+ *   Codex のログイン:  <データ>/.codex → <データ>/plugins/codex/codex-home
+ */
+export function moveLegacyLogins(dataDir: string): void {
+  const secrets = path.join(dataDir, 'secrets.json');
+  const claudeToken = path.join(dataDir, 'plugins', 'claude', 'token');
+  try {
+    if (fs.existsSync(secrets) && !fs.existsSync(claudeToken)) {
+      const token = JSON.parse(fs.readFileSync(secrets, 'utf8')).claudeToken;
+      if (typeof token === 'string' && token.trim()) {
+        fs.mkdirSync(path.dirname(claudeToken), { recursive: true });
+        fs.writeFileSync(claudeToken, token.trim(), { mode: 0o600 });
+        console.log('[iris] Claude のトークンを、Claude プラグインの置き場所へ移した');
+      }
+      fs.rmSync(secrets, { force: true });
+    }
+  } catch (e) {
+    console.error(`[iris] Claude のトークンを移せなかった: ${(e as Error).message}`);
+  }
+  const oldCodex = path.join(dataDir, '.codex');
+  const newCodex = path.join(dataDir, 'plugins', 'codex', 'codex-home');
+  try {
+    if (fs.existsSync(oldCodex) && !fs.existsSync(newCodex)) {
+      fs.mkdirSync(path.dirname(newCodex), { recursive: true });
+      fs.renameSync(oldCodex, newCodex);
+      console.log('[iris] Codex のログインを、Codex プラグインの置き場所へ移した');
+    }
+  } catch (e) {
+    console.error(`[iris] Codex のログインを移せなかった: ${(e as Error).message}`);
+  }
+}

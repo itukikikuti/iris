@@ -3,9 +3,9 @@ import type {
   CheckResult,
   Device,
   EffortLevel,
-  HeadId,
   FolderEntry,
   ModelSetting,
+  PluginInfo,
   RelayEntry,
   RelaySummary,
   ServerEvent,
@@ -24,7 +24,7 @@ export class UnauthorizedError extends Error {}
 export interface LoginState {
   status: 'idle' | 'starting' | 'waiting' | 'checking' | 'done' | 'error';
   url?: string;
-  /** URL の先で入れるコード（Codex） */
+  /** URL の先で入れるコード（Codex のように、iris が出したコードを URL の先で入れる頭） */
   code?: string;
   message?: string;
 }
@@ -82,20 +82,21 @@ export const api = {
   mainFiles: () => req<FolderEntry[]>('GET', '/api/main/files'),
   mainFile: (path: string) =>
     req<{ path: string; size: number; mtime: string; text: string }>('GET', `/api/main/file?path=${encodeURIComponent(path)}`),
-  deviceKey: () => req<{ publicKey: string; claudeVersion: string }>('GET', '/api/devices/key'),
+  deviceKey: () => req<{ publicKey: string }>('GET', '/api/devices/key'),
   addDevice: (d: Partial<Device>) => req<Device>('POST', '/api/devices', d),
   updateDevice: (id: string, d: Partial<Device>) => req<Device>('PUT', `/api/devices/${id}`, d),
   removeDevice: (id: string) => req<{ ok: boolean }>('DELETE', `/api/devices/${id}`),
   checkDevice: (id: string) => req<Device>('POST', `/api/devices/${id}/check`),
-  pushToken: (id: string) => req<Device>('POST', `/api/devices/${id}/token`),
-  installClaude: (id: string) => req<{ device: Device; log: string }>('POST', `/api/devices/${id}/install`),
-  secrets: () => req<{ claudeToken: boolean }>('GET', '/api/secrets'),
-  setClaudeToken: (claudeToken: string) => req<{ claudeToken: boolean }>('PUT', '/api/secrets', { claudeToken }),
-  heads: () => req<{ id: HeadId; label: string; loggedIn: boolean }[]>('GET', '/api/heads'),
-  loginState: (head: HeadId) => req<LoginState>('GET', `/api/login/${head}`),
-  loginStart: (head: HeadId) => req<LoginState>('POST', `/api/login/${head}/start`),
-  loginCode: (code: string) => req<LoginState>('POST', '/api/login/claude/code', { code }),
-  loginCancel: (head: HeadId) => req<LoginState>('POST', `/api/login/${head}/cancel`),
+  installHead: (id: string, plugin: string) => req<{ device: Device; log: string }>('POST', `/api/devices/${id}/install/${plugin}`),
+  prepareHead: (id: string, plugin: string) => req<Device>('POST', `/api/devices/${id}/prepare/${plugin}`),
+  plugins: () => req<PluginInfo[]>('GET', '/api/plugins'),
+  setPlugin: (id: string, on: boolean) => req<PluginInfo[]>('POST', `/api/plugins/${id}/${on ? 'enable' : 'disable'}`),
+  loginState: (plugin: string) => req<LoginState>('GET', `/api/plugins/${plugin}/login`),
+  loginStart: (plugin: string) => req<LoginState>('POST', `/api/plugins/${plugin}/login/start`),
+  loginCode: (plugin: string, code: string) => req<LoginState>('POST', `/api/plugins/${plugin}/login/code`, { code }),
+  loginCancel: (plugin: string) => req<LoginState>('POST', `/api/plugins/${plugin}/login/cancel`),
+  setSecret: (plugin: string, value: string) => req<PluginInfo[]>('PUT', `/api/plugins/${plugin}/secret`, { value }),
+  prepareDevices: (plugin: string) => req<Record<string, string>>('POST', `/api/plugins/${plugin}/prepare-devices`),
   settings: () => req<Settings>('GET', '/api/settings'),
   saveSettings: (s: Settings) => req<Settings>('PUT', '/api/settings', s),
   checkOllama: (host: string) => req<CheckResult>('POST', '/api/settings/check-ollama', { host }),

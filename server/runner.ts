@@ -7,9 +7,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { IRIS_DEVICE_ID, type EffortLevel, type InputSource, type ResultKind, type SessionMeta, type SessionResult, type SessionStatus, type TurnInput } from '../shared/types.ts';
 import type { App } from './app.ts';
-import { headOf } from './config.ts';
-import { mainDir } from './folder.ts';
-import { heads } from './heads/index.ts';
+import { mainDir, resolveInside } from './folder.ts';
+import { mainToolReason, stopReason } from './hooks.ts';
+import { mainAppend, workAppend } from './prompts.ts';
+import { createMainTools, createWorkTools } from './tools.ts';
 import { carrySessionRecord } from './migrate.ts';
 import { projection } from './mirror.ts';
 import { resultMessage } from './tools.ts';
@@ -93,8 +94,12 @@ export class Runner {
     return config.models.some((m) => m.id === modelId) ? modelId! : config.defaultModelId;
   }
 
-  private isClaude(modelId: string): boolean {
-    return this.app.config.models.find((m) => m.id === modelId)?.claude !== undefined;
+  /** そのモデルを動かすプラグイン（頭）と、考える量を選べるか。プラグインが無ければ投げる */
+  private headOf(modelId: string): { head: string; effort: boolean } {
+    const model = this.app.config.models.find((m) => m.id === modelId);
+    if (!model) throw new Error(`知らないモデル: ${modelId}`);
+    const plugin = this.app.plugins.forModel(model);
+    return { head: plugin.id, effort: !!plugin.kinds.find((k) => k.key === model.kind)?.effort };
   }
 
   /** メインセッション。無ければ作る（まだターンは始めない） */
@@ -126,15 +131,13 @@ export class Runner {
    */
   setMainModel(modelId: string): SessionMeta {
     const main = this.ensureMain();
-    const model = this.app.config.models.find((m) => m.id === modelId);
-    if (!model) throw new Error(`知らないモデル: ${modelId}`);
-    const head = headOf(model);
+    const { head, effort } = this.headOf(modelId);
     const switched = main.turns > 0 && head !== (main.head ?? 'claude');
     return this.app.store.updateSession(
       main.id,
       {
         modelId,
-        effort: this.isClaude(modelId) || head === 'codex' ? main.effort : undefined,
+        effort: effort ? main.effort : undefined,
         ...(switched ? { head, headSessionId: undefined, projectNext: true } : main.turns === 0 ? { head } : {}),
       },
       false,
@@ -145,7 +148,7 @@ export class Runner {
   createSession(opts: CreateSessionOptions): SessionMeta {
     const { config, store } = this.app;
     const modelId = this.pickModel(opts.modelId);
-    const head = headOf(config.models.find((m) => m.id === modelId));
+    const { head, effort } = this.headOf(modelId);
     // iris 自身（既定）は、機器を指さないのと同じ
     const wanted = opts.deviceId && opts.deviceId !== IRIS_DEVICE_ID ? opts.deviceId : undefined;
     const device = wanted ? store.device(wanted) : undefined;
@@ -153,7 +156,7 @@ export class Runner {
     // 機器の上のフォルダは、ここからは確かめられない（無ければ機器の上で起こすときに分かる）
     const cwd = device ? opts.cwd?.trim() || device.defaultCwd || '' : opts.cwd?.trim() ? path.resolve(opts.cwd.trim()) : config.defaultCwd;
     if (!device && !fs.existsSync(cwd)) throw new Error(`作業フォルダが存在しない: ${cwd}`);
-    if (device && head === 'codex') throw new Error('Codex のモデルは、まだ iris 自身の上でしか動かせない（機器を指さないで）');
+    if (device && !this.app.plugins.get(head)?.device) throw new Error(`頭「${head}」は、まだ機器の上では動かせない（機器を指さないで）`);
     const now = nowIso();
     const meta = store.addSession({
       id: newId(),
@@ -163,8 +166,8 @@ export class Runner {
       head,
       cwd,
       deviceId: device?.id,
-      // エフォートは Claude と Codex のモデルのときだけ持たせる（Ollama には無い）
-      effort: this.isClaude(modelId) || head === 'codex' ? opts.effort : undefined,
+      // 考える量は、選べるモデルのときだけ持たせる（Ollama には無い）
+      effort: effort ? opts.effort : undefined,
       parentId: opts.parentId,
       createdAt: now,
       updatedAt: now,
@@ -246,29 +249,61 @@ export class Runner {
     let lastRetry: any;
     let error: string | undefined;
     const out = fs.openSync(f('out.jsonl'), 'a');
+    // そのターンの iris の道具と hook の入り口（URL で受け取る頭のため。ターンが終わったら捨てる）
+    let close = () => {};
     try {
       const cur = store.session(meta.id)!;
       const model = config.models.find((m) => m.id === cur.modelId) ?? config.models[0];
-      const head = heads[headOf(model)];
+      const plugin = this.app.plugins.forModel(model);
+      const host = this.app.plugins.host(plugin.id);
       const device = cur.deviceId ? store.device(cur.deviceId) : undefined;
       if (cur.deviceId && !device) throw new Error(`機器「${cur.deviceId}」の登録が消えている`);
+      const isMain = cur.role === 'main';
+      const hasResult = () => this.submitted.has(meta.id);
+      const inside = (p: string) => {
+        try {
+          resolveInside(cur.cwd, p);
+          return true;
+        } catch {
+          return false;
+        }
+      };
+      const tools = () => (isMain ? createMainTools(this.app, meta.id, plugin.mainFileTools) : createWorkTools(this.app, meta.id));
+      const hooks = {
+        stop: (active: boolean) => stopReason(cur.role, hasResult(), active),
+        toolUse: (tool: string, args: unknown) => (isMain ? mainToolReason(cur.cwd, inside, tool, args) : undefined),
+      };
+      const ends = this.app.mcpHttp.open({
+        tools,
+        hooks: {
+          stop: (b) => ({ reason: hooks.stop(!!b?.stopHookActive) }),
+          toolUse: (b) => ({ reason: hooks.toolUse(String(b?.tool ?? ''), b?.input) }),
+        },
+      });
+      close = ends.close;
       // 頭を替えた直後は、これまでの会話の写しを前に付けて渡す（何を渡したかは記憶画面に出る）
       const prompt = cur.projectNext ? projection(config.dataDir, cur, turn, input) : input.text;
       if (cur.projectNext) fs.writeFileSync(f('in.txt'), prompt);
-      const events = head.run({
-        app: this.app,
-        meta: cur,
-        model,
-        prompt,
-        abort,
-        errFile: f('err.txt'),
-        device,
-        resumeId: cur.headSessionId,
-        newSessionId: turn === 1 ? cur.id : newId(),
-        hasResult: () => this.submitted.has(meta.id),
-        onSessionId: (id) => store.updateSession(meta.id, { head: head.id, headSessionId: id }, false),
-        onLive: (ctl) => this.live.set(meta.id, ctl),
-      });
+      if (isMain) fs.mkdirSync(cur.cwd, { recursive: true });
+      const events = plugin.run(
+        {
+          session: { id: cur.id, role: cur.role, cwd: cur.cwd, effort: cur.effort, device },
+          model: { id: model.id, kind: model.kind, name: model.name },
+          prompt,
+          instructions: isMain ? mainAppend(this.app) : workAppend(this.app, device),
+          tools: { server: tools, url: ends.mcpUrl },
+          hooks: { ...hooks, url: (name) => ends.hookUrl(name) },
+          // メインの送信は中継を通す（送った中身を記憶画面で見せる）
+          relayUrl: isMain && plugin.relay ? this.app.relay.baseUrl(plugin.id) : undefined,
+          abort,
+          log: (text) => fs.appendFileSync(f('err.txt'), text),
+          resumeId: cur.headSessionId,
+          newSessionId: turn === 1 ? cur.id : newId(),
+          onSessionId: (id) => store.updateSession(meta.id, { head: plugin.id, headSessionId: id }, false),
+          onLive: (ctl) => this.live.set(meta.id, ctl),
+        },
+        host,
+      );
       for await (const msg of events) {
         const ev = msg as any;
         // 「考え中のトークン数」は大量に出るので、画面に流すだけで残さない
@@ -285,6 +320,7 @@ export class Runner {
     } catch (e) {
       error = abort.signal.aborted ? '止めた' : (e as Error).message;
     } finally {
+      close();
       fs.closeSync(out);
       this.active.delete(meta.id);
       this.live.delete(meta.id);

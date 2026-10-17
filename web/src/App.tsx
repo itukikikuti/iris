@@ -7,6 +7,7 @@ import type { RateLimits, UsageWindow } from '../../shared/types.ts';
 import { UnauthorizedError, api, connectEvents, onServerEvent, setToken } from './api.ts';
 import { DevicesPage } from './pages/DevicesPage.tsx';
 import { MemoryPage } from './pages/MemoryPage.tsx';
+import { PluginsPage } from './pages/PluginsPage.tsx';
 import { MainPage, SessionView } from './pages/SessionView.tsx';
 import { SessionsPage } from './pages/SessionsPage.tsx';
 import { SettingsPage } from './pages/SettingsPage.tsx';
@@ -80,6 +81,7 @@ function Shell() {
             {tab('/sessions', location.startsWith('/sessions'), <>セッション{runningCount > 0 && <span className="badge live">{runningCount}</span>}</>)}
             {tab('/memory', location.startsWith('/memory'), '記憶')}
             {tab('/devices', location === '/devices', '機器')}
+            {tab('/plugins', location === '/plugins', 'プラグイン')}
           </nav>
           {state.rateLimits && <UsageMeter r={state.rateLimits} />}
           <Link href="/settings" className={cx('icon-btn', location === '/settings' && 'active')} title="設定">
@@ -95,6 +97,9 @@ function Shell() {
           </Route>
           <Route path="/memory">
             <MemoryPage state={state} />
+          </Route>
+          <Route path="/plugins">
+            <PluginsPage />
           </Route>
           <Route path="/devices">
             <DevicesPage state={state} />

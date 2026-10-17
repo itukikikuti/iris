@@ -1,33 +1,49 @@
-// 頭：Codex（Codex SDK。中で `codex exec` を動かす）。
-//   - iris の道具は MCP の設定（HTTP の URL）で渡す（mcp-http.ts）
+// iris のプラグイン：Codex（Codex SDK。中で `codex exec` を動かす）。
+//   - iris の道具は MCP の設定（HTTP の URL）で渡す
 //   - この仕組みの約束は developer_instructions で渡す
-//   - hook（Stop・PreToolUse）は「外のコマンド」なので、codex-hook.mjs を挟んで iris に問い合わせる。
+//   - hook（Stop・PreToolUse）は「外のコマンド」なので、hook.mjs を挟んで iris に問い合わせる。
 //     iris が書いた hook を信頼させるため、codex に --dangerously-bypass-hook-trust を付けて起こす（入口のスクリプト）
-//   - Codex のログインは iris 専用の置き場所（<データ>/.codex）に持つ
-//   - 出来事は Claude Code の stream-json の形に直して返す（画面と記録はその形を読む）
+//   - ログイン（ChatGPT のアカウント）は、このプラグインの置き場所（CODEX_HOME）に持つ
+//   - 出来事は Claude Code の stream-json の形に直して返す（iris の画面と記録はその形を読む）
 // メイン：シェルとファイルの書き換え（apply_patch）は hook で断り、ファイルは iris の道具（専用フォルダの中だけ）で扱う。
-//         Web 検索は使える（Codex の外で動く道具なので hook は効かない）
-// 作ったセッション：制限なし（サンドボックスなし・確認なし）。Stop hook で結果を必ず1件出させる
+//         Web 検索は使える（Codex の外で動く道具なので hook は効かない）。送信は中継を通す
+// 作ったセッション：制限なし（サンドボックスなし・確認なし）。Stop hook で結果を必ず1件出させる。
+//                   機器の上ではまだ動かせない
 
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { Codex, type ThreadEvent, type ThreadItem, type ThreadOptions } from '@openai/codex-sdk';
-import { APP_DIR } from '../config.ts';
-import { RESULT_NUDGE } from '../hooks.ts';
-import { mainAppend, workAppend } from '../prompts.ts';
-import { createMainTools, createWorkTools } from '../tools.ts';
-import { handEnv } from '../util.ts';
-import type { Head, HeadTurn } from './types.ts';
+import type { IrisHost, IrisPlugin } from '../../shared/plugin.ts';
+import { CodexLogin } from './login.ts';
 
-/** iris の Codex の置き場所（ログイン・スレッドの記録） */
-export const codexHome = (dataDir: string) => path.join(dataDir, '.codex');
+/** ターンの終わりに結果が無いときに頼む文（hook が使えない環境での頼み直しにも使う） */
+const RESULT_NUDGE =
+  'まだ submit_result で結果を出していない。このターンの結果を submit_result で1回だけ出してから終えて' +
+  '（済んだなら done、返事が無いと進めないなら question、途中なら progress）。';
+
+/** Codex（ChatGPT のログイン）の本来の送り先 */
+const UPSTREAM = 'https://chatgpt.com/backend-api/codex';
+
+/** このプラグインの Codex の置き場所（ログイン・スレッドの記録） */
+const codexHome = (host: IrisHost) => path.join(host.home, 'codex-home');
+
+/** 同梱の Codex の入口 */
+const codexJs = (host: IrisHost) => path.join(host.appDir, 'node_modules', '@openai', 'codex', 'bin', 'codex.js');
+
+/** iris が預かる環境変数だけを渡す（iris 自体が Claude Code の中から起こされたときに漏れてくるものは外す） */
+function cleanEnv(base: NodeJS.ProcessEnv): Record<string, string> {
+  const env: Record<string, string> = {};
+  for (const [k, v] of Object.entries(base)) if (v !== undefined && k !== 'CLAUDECODE' && !k.startsWith('CLAUDE_CODE_')) env[k] = v;
+  return env;
+}
 
 /** codex を起こす入口。hook を信頼させる指定を足す（Windows では入口が作れないので hook なしで動かす） */
-function launcher(dataDir: string): string | undefined {
+function launcher(host: IrisHost): string | undefined {
   if (process.platform === 'win32') return undefined;
-  const file = path.join(dataDir, 'bin', 'codex-iris');
-  const codexJs = path.join(APP_DIR, 'node_modules', '@openai', 'codex', 'bin', 'codex.js');
-  const body = `#!/bin/sh\n# iris が codex を起こす入口（iris が書いた hook を信頼させる）\nsub="$1"; shift\nexec '${process.execPath}' '${codexJs}' "$sub" --dangerously-bypass-hook-trust "$@"\n`;
+  const file = path.join(host.home, 'bin', 'codex-iris');
+  const body = `#!/bin/sh\n# iris が codex を起こす入口（iris が書いた hook を信頼させる）\nsub="$1"; shift\nexec '${process.execPath}' '${codexJs(host)}' "$sub" --dangerously-bypass-hook-trust "$@"\n`;
   if (!fs.existsSync(file) || fs.readFileSync(file, 'utf8') !== body) {
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, body, { mode: 0o755 });
@@ -35,10 +51,9 @@ function launcher(dataDir: string): string | undefined {
   return file;
 }
 
-const hookCommand = (url: string) => `'${process.execPath}' '${path.join(APP_DIR, 'server', 'codex-hook.mjs')}' '${url}'`;
-
-/** メインに使わせてよい道具（iris の道具だけ）。Codex の MCP の道具の名前は版によって形が違うので、iris の名前を含むかで見る */
-const isIrisTool = (name: string) => /(^|__|\.)iris(__|\.)/.test(name);
+/** hook として Codex に渡すコマンド（hook.mjs が iris に問い合わせ、Codex の形で答える） */
+const hookCommand = (event: 'Stop' | 'PreToolUse', url: string) =>
+  `'${process.execPath}' '${path.join(path.dirname(fileURLToPath(import.meta.url)), 'hook.mjs')}' ${event} '${url}'`;
 
 /** Codex の項目を、Claude Code の stream-json の形（assistant の tool_use と user の tool_result）に直す */
 function* toEvents(item: ThreadItem, phase: 'started' | 'completed'): Generator<any> {
@@ -89,75 +104,71 @@ function* toEvents(item: ThreadItem, phase: 'started' | 'completed'): Generator<
   }
 }
 
-export const codexHead: Head = {
+
+let login: CodexLogin | undefined;
+const loginOf = (host: IrisHost) => (login ??= new CodexLogin(codexJs(host), codexHome(host), () => host.changed()));
+
+const plugin: IrisPlugin = {
   id: 'codex',
-  async *run(t) {
-    const { app, meta, model } = t;
-    const { config, store } = app;
-    const isMain = meta.role === 'main';
-    const hooksOn = !!launcher(config.dataDir);
+  label: 'Codex',
+  kinds: [{ key: 'codex', label: 'Codex', placeholder: 'モデル（空なら既定。例: gpt-5.6）', nameOptional: true, effort: true }],
+  // シェルを使わせないので、メインには iris の専用フォルダの道具（読む・書く・探す）が要る
+  mainFileTools: true,
+  relay: { upstream: () => UPSTREAM, record: /\/responses$/ },
+
+  login: {
+    loggedIn: (host) => loginOf(host).loggedIn(),
+    state: () => login?.state ?? { status: 'idle' },
+    start: (host) => loginOf(host).start(),
+    cancel: () => {
+      login?.stop();
+      if (login) login.state = { status: 'idle' };
+    },
+  },
+
+  async *run(t, host) {
+    const isMain = t.session.role === 'main';
+    const hooksOn = !!launcher(host);
     const started = Date.now();
     let lastText = '';
     let usage: any;
-
-    // そのターンの iris の道具と hook の入口
-    const ends = app.mcpHttp.open({
-      tools: () => (isMain ? createMainTools(app, meta.id, 'codex') : createWorkTools(app, meta.id)).instance,
-      hooks: {
-        // 結果を出さずに終えようとしたら、一度だけ止めて出させる（作ったセッション）
-        Stop: (i) => (isMain || t.hasResult() || i?.stop_hook_active ? {} : { decision: 'block', reason: RESULT_NUDGE }),
-        // メインは iris の道具だけ（シェル・apply_patch などは断る）
-        PreToolUse: (i) =>
-          !isMain || isIrisTool(String(i?.tool_name ?? ''))
-            ? {}
-            : {
-                hookSpecificOutput: {
-                  hookEventName: 'PreToolUse',
-                  permissionDecision: 'deny',
-                  permissionDecisionReason: 'メインでは iris の道具（専用フォルダ・セッション）と Web 検索だけを使う',
-                },
-              },
-      },
-    });
-
     try {
       const hooks = hooksOn
         ? {
-            Stop: [{ hooks: [{ type: 'command', command: hookCommand(ends.hookUrl('Stop')), timeout: 30 }] }],
-            ...(isMain ? { PreToolUse: [{ hooks: [{ type: 'command', command: hookCommand(ends.hookUrl('PreToolUse')), timeout: 30 }] }] } : {}),
+            Stop: [{ hooks: [{ type: 'command', command: hookCommand('Stop', t.hooks.url('stop')), timeout: 30 }] }],
+            ...(isMain ? { PreToolUse: [{ hooks: [{ type: 'command', command: hookCommand('PreToolUse', t.hooks.url('toolUse')), timeout: 30 }] }] } : {}),
           }
         : undefined;
       const codex = new Codex({
-        codexPathOverride: launcher(config.dataDir),
-        env: { ...handEnv(process.env), CODEX_HOME: codexHome(config.dataDir) },
+        codexPathOverride: launcher(host),
+        env: { ...cleanEnv(process.env), CODEX_HOME: codexHome(host) },
         config: {
-          developer_instructions: isMain ? mainAppend(app) : workAppend(app, t.device),
+          developer_instructions: t.instructions,
           // iris の道具は確認なしで使わせる（確認なし（approval never）のままだと、MCP の道具は呼ぶたびに断られる）
-          mcp_servers: { iris: { url: ends.mcpUrl, default_tools_approval_mode: process.env.IRIS_CODEX_MCP_APPROVAL ?? 'approve' } },
+          mcp_servers: { iris: { url: t.tools.url, default_tools_approval_mode: process.env.IRIS_CODEX_MCP_APPROVAL ?? 'approve' } },
           ...(hooks ? { hooks } : {}),
           // メインには作業フォルダの AGENTS.md などを読ませない（利用者の設定を読ませないのと同じ）。
           // メインの送信は中継を通し、送った中身を記憶画面で見られるようにする（WebSocket を使わせず、普通の HTTP で送らせる）
           ...(isMain
             ? {
                 project_doc_max_bytes: 0,
-                openai_base_url: app.relay.baseUrl('codex'),
+                ...(t.relayUrl ? { openai_base_url: t.relayUrl } : {}),
                 features: { responses_websockets: false, responses_websockets_v2: false },
               }
             : {}),
         },
       });
-      fs.mkdirSync(codexHome(config.dataDir), { recursive: true });
-      const effort = store.session(meta.id)?.effort;
+      fs.mkdirSync(codexHome(host), { recursive: true });
       const opts: ThreadOptions = {
-        model: model.codex || undefined,
-        workingDirectory: meta.cwd,
+        model: t.model.name || undefined,
+        workingDirectory: t.session.cwd || os.homedir(),
         skipGitRepoCheck: true,
         approvalPolicy: 'never',
         // メインは書ける場所を専用フォルダだけにし、Web 検索だけ外に出す。作ったセッションは制限なし
         sandboxMode: isMain ? 'workspace-write' : 'danger-full-access',
         networkAccessEnabled: !isMain,
         webSearchMode: 'live',
-        ...(effort ? { modelReasoningEffort: effort } : {}),
+        ...(t.session.effort ? { modelReasoningEffort: t.session.effort } : {}),
       };
       const thread = t.resumeId ? codex.resumeThread(t.resumeId, opts) : codex.startThread(opts);
 
@@ -166,7 +177,7 @@ export const codexHead: Head = {
         for await (const ev of events as AsyncGenerator<ThreadEvent>) {
           if (ev.type === 'thread.started') {
             t.onSessionId(ev.thread_id);
-            yield { type: 'system', subtype: 'init', session_id: ev.thread_id, model: model.codex || 'codex', tools: [] };
+            yield { type: 'system', subtype: 'init', session_id: ev.thread_id, model: t.model.name || 'codex', tools: [] };
           } else if (ev.type === 'item.started') {
             yield* toEvents(ev.item, 'started');
           } else if (ev.type === 'item.completed') {
@@ -179,7 +190,7 @@ export const codexHead: Head = {
             throw new Error(ev.error?.message || `ターンが失敗した: ${JSON.stringify(ev)}`);
           } else if (ev.type === 'error') {
             // 「つなぎ直している」などの途中の知らせ。これだけでは失敗ではない（失敗なら turn.failed か、codex が終わる）
-            fs.appendFileSync(t.errFile, `${ev.message}\n`);
+            t.log(`${ev.message}\n`);
             yield { type: 'system', subtype: 'notice', text: ev.message };
           }
         }
@@ -187,15 +198,35 @@ export const codexHead: Head = {
 
       yield* runOnce(t.prompt);
       // hook が使えないとき（Windows など）は、結果が出ていなければ一度だけ頼み直す
-      if (!hooksOn && !isMain && !t.hasResult()) yield* runOnce(RESULT_NUDGE);
+      if (!hooksOn && !isMain && t.hooks.stop(false)) yield* runOnce(RESULT_NUDGE);
       yield { type: 'result', subtype: 'success', is_error: false, result: lastText, num_turns: 1, duration_ms: Date.now() - started, usage };
     } catch (e) {
       if (t.abort.signal.aborted) throw e;
       const msg = (e as Error).message || String(e) || '（理由が分からない）';
-      fs.appendFileSync(t.errFile, `${(e as Error).stack ?? msg}\n`);
+      t.log(`${(e as Error).stack ?? msg}\n`);
       yield { type: 'result', subtype: 'error', is_error: true, result: msg, duration_ms: Date.now() - started };
+    }
+  },
+
+  /** Codex のモデルに短い質問をして、答えが返るか見る */
+  async checkModel(model, host) {
+    const abort = new AbortController();
+    const timer = setTimeout(() => abort.abort(), 120_000);
+    try {
+      const codex = new Codex({ env: { ...cleanEnv(process.env), CODEX_HOME: codexHome(host) } });
+      const thread = codex.startThread({ model: model.name || undefined, skipGitRepoCheck: true, sandboxMode: 'read-only', approvalPolicy: 'never', workingDirectory: os.tmpdir() });
+      const turn = await thread.run('Reply with exactly: ok', { signal: abort.signal });
+      return { ok: true, message: `答えが返ってきた（${turn.finalResponse.trim().slice(0, 40)}）` };
+    } catch (e) {
+      const msg = (e as Error).message;
+      return {
+        ok: false,
+        message: abort.signal.aborted ? '時間内に答えなかった' : /auth|login|401/i.test(msg) ? `Codex にログインしていない（プラグインの画面でログインする）: ${msg.slice(0, 160)}` : `使えない: ${msg.slice(0, 200)}`,
+      };
     } finally {
-      ends.close();
+      clearTimeout(timer);
     }
   },
 };
+
+export default plugin;

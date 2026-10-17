@@ -1,13 +1,14 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Box, CircleAlert, CircleCheck, Copy, Loader2, Monitor, Pencil, Plus, Server, Trash2 } from 'lucide-react';
-import type { AppState, Device, DeviceOs } from '../../../shared/types.ts';
+import type { AppState, Device, DeviceOs, PluginInfo } from '../../../shared/types.ts';
 import { api } from '../api.ts';
 import { ago, cx } from '../util.ts';
 
 /** 登録した機器。メインが作るセッションを、この機器の上で動かせる */
 export function DevicesPage({ state }: { state: AppState }) {
   const key = useQuery({ queryKey: ['device-key'], queryFn: api.deviceKey, staleTime: Infinity });
+  const plugins = useQuery({ queryKey: ['plugins'], queryFn: api.plugins });
   const [editing, setEditing] = useState<Device | 'new' | null>(null);
 
   return (
@@ -23,7 +24,7 @@ export function DevicesPage({ state }: { state: AppState }) {
         ) : editing !== 'new' && editing?.id === d.id ? (
           <DeviceForm key={d.id} device={d} onDone={() => setEditing(null)} />
         ) : (
-          <DeviceCard key={d.id} device={d} onEdit={() => setEditing(d)} />
+          <DeviceCard key={d.id} device={d} plugins={plugins.data ?? []} onEdit={() => setEditing(d)} />
         ),
       )}
       {editing === 'new' ? (
@@ -39,8 +40,7 @@ export function DevicesPage({ state }: { state: AppState }) {
       <h2>つなぎ方</h2>
       <div className="card setup">
         <p>
-          機器には SSH サーバーと、iris の公開鍵が要る。Claude Code とトークンは、つながれば下のボタンで iris から入れられる（Claude Code は iris と同じ版
-          {key.data?.claudeVersion ? ` ${key.data.claudeVersion}` : ''}）。
+          機器には SSH サーバーと、iris の公開鍵が要る。頭（Claude Code など）とそのログインは、つながれば機器ごとのボタンで、プラグインごとに iris から入れられる。
         </p>
         <div className="field-row">
           <code className="pubkey">{key.data?.publicKey ?? (key.error ? (key.error as Error).message : '…')}</code>
@@ -73,13 +73,21 @@ icacls $env:ProgramData\\ssh\\administrators_authorized_keys /inheritance:r /gra
   );
 }
 
-function CheckLine({ device }: { device: Device }) {
+/** 確かめた結果：つながったか、そして頭（プラグイン）ごとに、この機器の上で動かせるか */
+function CheckLine({ device, plugins }: { device: Device; plugins: PluginInfo[] }) {
   const c = device.check;
   if (!c) return <div className="muted small">まだ確かめていない</div>;
   return (
-    <div className={cx('check', c.ok ? 'ok' : 'ng')}>
-      {c.ok ? <CircleCheck size={13} /> : <CircleAlert size={13} />} {c.message}（{ago(c.at)}）
-    </div>
+    <>
+      <div className={cx('check', c.ok ? 'ok' : 'ng')}>
+        {c.ok ? <CircleCheck size={13} /> : <CircleAlert size={13} />} {c.message}（{ago(c.at)}）
+      </div>
+      {Object.entries(c.heads ?? {}).map(([id, h]) => (
+        <div key={id} className={cx('check', h.ready ? 'ok' : 'ng')}>
+          {h.ready ? <CircleCheck size={13} /> : <CircleAlert size={13} />} {plugins.find((p) => p.id === id)?.label ?? id}: {h.message}
+        </div>
+      ))}
+    </>
   );
 }
 
@@ -99,7 +107,7 @@ function BuiltinCard({ device: d }: { device: Device }) {
   );
 }
 
-function DeviceCard({ device: d, onEdit }: { device: Device; onEdit: () => void }) {
+function DeviceCard({ device: d, plugins, onEdit }: { device: Device; plugins: PluginInfo[]; onEdit: () => void }) {
   const [busy, setBusy] = useState<string | null>(null);
   const [err, setErr] = useState('');
   const [log, setLog] = useState('');
@@ -139,24 +147,31 @@ function DeviceCard({ device: d, onEdit }: { device: Device; onEdit: () => void 
         </button>
       </div>
       {d.note && <div className="muted small">{d.note}</div>}
-      <CheckLine device={d} />
+      <CheckLine device={d} plugins={plugins} />
       <div className="field-row">
         <button type="button" disabled={!!busy} onClick={() => void act('check', () => api.checkDevice(d.id))}>
           {busy === 'check' && <Loader2 className="spin" size={13} />} 確かめる
         </button>
-        <button
-          type="button"
-          disabled={!!busy}
-          onClick={() =>
-            confirm('この機器に Claude Code を入れる？（数分かかる）') &&
-            void act('install', async () => setLog((await api.installClaude(d.id)).log))
-          }
-        >
-          {busy === 'install' && <Loader2 className="spin" size={13} />} Claude Code を入れる
-        </button>
-        <button type="button" disabled={!!busy} onClick={() => void act('token', () => api.pushToken(d.id))}>
-          {busy === 'token' && <Loader2 className="spin" size={13} />} トークンを配る
-        </button>
+        {/* 機器の上で動かせる頭（プラグイン）ごとに、入れる・ログインを配る */}
+        {plugins
+          .filter((p) => p.enabled && p.device)
+          .map((p) => (
+            <span key={p.id} className="head-actions">
+              <button
+                type="button"
+                disabled={!!busy}
+                onClick={() =>
+                  confirm(`この機器に ${p.label} を入れる？（数分かかる）`) &&
+                  void act(`install-${p.id}`, async () => setLog((await api.installHead(d.id, p.id)).log))
+                }
+              >
+                {busy === `install-${p.id}` && <Loader2 className="spin" size={13} />} {p.label} を入れる
+              </button>
+              <button type="button" disabled={!!busy} onClick={() => void act(`prepare-${p.id}`, () => api.prepareHead(d.id, p.id))}>
+                {busy === `prepare-${p.id}` && <Loader2 className="spin" size={13} />} {p.label} のログインを配る
+              </button>
+            </span>
+          ))}
       </div>
       {err && <div className="form-error">{err}</div>}
       {log && (

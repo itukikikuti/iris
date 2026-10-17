@@ -114,7 +114,7 @@ export function SessionView({ id, state, main = false }: { id: string; state: Ap
   const modelInfo = state.models.find((m) => m.id === meta.modelId);
   const model = modelInfo?.label ?? meta.modelId;
   // 考える量を選べるのは Claude と Codex のモデル（Ollama には無い）
-  const isClaude = (modelInfo?.claude ?? false) || modelInfo?.head === 'codex';
+  const isClaude = modelInfo?.effort ?? false;
   const fromMain = !main && meta.parentId !== undefined && meta.parentId === state.main?.id;
   const latest = state.results.find((r) => r.sessionId === meta.id);
   const waiting = latest && latest.kind === 'question' && !latest.seen && !running ? latest : undefined;

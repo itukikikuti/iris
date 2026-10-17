@@ -1,0 +1,173 @@
+// iris のプラグイン（頭）の約束。
+//
+// iris の本体は、メイン・セッション・結果・ToDo・機器・画面・中継を持ち、
+// 実際に考えて動く部分（頭）はプラグインが受け持つ。本体はどの頭かを知らない。
+//
+// プラグインは1つのパッケージ（plugins/<名前>/ か、あとで外から入れたもの）で、package.json に
+//   "iris": { "plugin": "index.ts" }
+// と書き、その入口が IrisPlugin を default export する。
+// プラグインは本体の中身には触らず、本体が渡すもの（IrisHost・PluginTurn）だけを使う。
+
+import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import type { CheckResult, Device, EffortLevel } from './types.ts';
+
+/** ログインの様子（画面に出す） */
+export interface LoginState {
+  status: 'idle' | 'starting' | 'waiting' | 'checking' | 'done' | 'error';
+  /** 開いて許可してもらう URL */
+  url?: string;
+  /** URL の先で入れてもらうコード */
+  code?: string;
+  /** 画面からコードを貼ってもらう必要があるか */
+  needsCode?: boolean;
+  message?: string;
+}
+
+/** プラグインが出すモデルの種類（設定画面の「種類」に並ぶ） */
+export interface ModelKind {
+  /** 設定に書く名前（例: claude・ollama・codex） */
+  key: string;
+  label: string;
+  /** モデル名の欄の例 */
+  placeholder: string;
+  /** モデル名を空にしてよいか（空なら頭の既定） */
+  nameOptional: boolean;
+  /** 考える量（エフォート）を選べるか */
+  effort: boolean;
+}
+
+/** 本体がプラグインに渡すもの */
+export interface IrisHost {
+  /** このプラグインが自分のもの（ログインなど）を置いてよい場所 */
+  home: string;
+  /** iris の本体（ソース）の場所 */
+  appDir: string;
+  /** Ollama の場所（設定） */
+  ollamaHost: string;
+  /** 本体へ「様子が変わった」と知らせる（画面の更新） */
+  changed(): void;
+  /** 機器（SSH）の道具 */
+  ssh: SshTools;
+}
+
+/** 本体が持つ、機器の上でものを動かす道具 */
+export interface SshTools {
+  /** 機器の上で1つのコマンドを動かし、終わるのを待つ */
+  run(device: Device, command: string, input?: string | Uint8Array, timeoutMs?: number): Promise<{ code: number; stdout: string; stderr: string }>;
+  /** Windows では PowerShell の処理を、そのまま渡せる形にする */
+  ps(script: string): string;
+  /**
+   * 機器の上でプログラムを起こし、標準入出力でつなぐ（Claude Code の spawnClaudeCodeProcess の形の戻り値）。
+   * 起こす前にスクリプトを置き、作業フォルダへ移り、環境変数を置いてから起こす
+   */
+  spawn(o: RemoteProgram): any;
+}
+
+export interface RemoteProgram {
+  device: Device;
+  /** プログラムの名前（PATH から探す）か、機器の上のパス */
+  program: string;
+  /** PATH に無いときに探す、ホームからの場所（例: .local/bin/claude） */
+  fallbacks: string[];
+  args: string[];
+  env: Record<string, string>;
+  /** 中身をそのまま環境変数にするファイル（ホームからの場所）。トークンなど、コマンドラインに載せたくないもの */
+  envFiles?: Record<string, string>;
+  cwd?: string;
+  /** 機器から iris 側へ届かせたい場所（ssh の逆向きの転送）。戻り値の env に、機器から見た URL が入る */
+  forward?: { env: string; url: string };
+  signal?: AbortSignal;
+  onStderr?: (text: string) => void;
+}
+
+/** 1ターン分の頼み */
+export interface PluginTurn {
+  session: {
+    id: string;
+    role: 'main' | 'work';
+    /** 作業フォルダ（機器の上ならその機器の上のパス。メインなら専用フォルダ） */
+    cwd: string;
+    effort?: EffortLevel;
+    /** 動かす機器（無ければ iris 自身） */
+    device?: Device;
+  };
+  model: { id: string; kind: string; name: string };
+  /** 頭に渡す文（頭を替えた直後は、これまでの会話の写しが前に付く） */
+  prompt: string;
+  /** この仕組みの約束（システムプロンプトに足す文） */
+  instructions: string;
+  /** iris の道具。SDK の中に渡せる頭は server()、URL で渡す頭は url を使う */
+  tools: { server: () => McpServer; url: string };
+  /** hook。頭はターンの終わりと道具を使う前に、これに聞く */
+  hooks: {
+    /** 結果を出さずに終えようとしたら、止めて渡す理由（無ければ止めない） */
+    stop(stopHookActive: boolean): string | undefined;
+    /** メインで、その道具を使ってよいか（理由を返したら断る） */
+    toolUse(tool: string, input: unknown): string | undefined;
+    /** hook を外のコマンドで動かす頭のための URL（name は stop か toolUse） */
+    url(name: 'stop' | 'toolUse'): string;
+  };
+  /** メインのとき：中継の入り口（送った中身を記憶画面で見せる） */
+  relayUrl?: string;
+  abort: AbortController;
+  /** 頭の stderr などを書き足す */
+  log(text: string): void;
+  /** 続ける会話の ID。無ければ新しく始める */
+  resumeId?: string;
+  /** 新しく始めるときに使う ID（頭が自分で決めるなら使わなくてよい） */
+  newSessionId: string;
+  /** 頭が会話の ID を決めた・分かったら知らせる */
+  onSessionId(id: string): void;
+  /** ターンの途中で考える量を変える窓口（できる頭だけ） */
+  onLive?(ctl: { setEffort(e: EffortLevel | null): void }): void;
+}
+
+/** 機器ごとの、このプラグインの様子（機器の画面に出す） */
+export interface DeviceStatus {
+  ready: boolean;
+  message: string;
+}
+
+export interface IrisPlugin {
+  id: string;
+  label: string;
+  /** このプラグインが出すモデルの種類 */
+  kinds: ModelKind[];
+  /** メインで、iris の専用フォルダの道具（読む・書く・探す）を要るか（自前のファイルの道具を使えない頭） */
+  mainFileTools: boolean;
+  /** 中継でこの頭の送信を通すときの、本来の送り先と、本会話の送信の道 */
+  relay?: {
+    upstream(model: { kind: string; name: string }, host: IrisHost): string;
+    /** 中身を残す送信の道（例: /v1/messages） */
+    record: RegExp;
+  };
+
+  /** 起こされたときに一度だけ呼ばれる */
+  setup?(host: IrisHost): void | Promise<void>;
+
+  login?: {
+    loggedIn(host: IrisHost): Promise<boolean>;
+    state(): LoginState;
+    start(host: IrisHost): Promise<LoginState>;
+    /** 画面から貼ってもらったコード */
+    submit?(code: string): LoginState;
+    cancel(): void;
+    /** 手でトークンなどを貼る（できるプラグインだけ） */
+    setSecret?(host: IrisHost, value: string): Promise<void>;
+  };
+
+  /** 1ターン動かし、出来事（Claude Code の stream-json の形）を順に返す。最後に type: 'result' を1つ出す */
+  run(turn: PluginTurn, host: IrisHost): AsyncGenerator<any>;
+
+  /** 設定画面の「確かめる」 */
+  checkModel?(model: { kind: string; name: string }, host: IrisHost): Promise<CheckResult>;
+
+  /** 機器の上で動かすための準備（できるプラグインだけ） */
+  device?: {
+    status(device: Device, host: IrisHost): Promise<DeviceStatus>;
+    /** 機器にこの頭を入れる */
+    install?(device: Device, host: IrisHost): Promise<string>;
+    /** 機器にログインを配る */
+    prepare?(device: Device, host: IrisHost): Promise<void>;
+  };
+}

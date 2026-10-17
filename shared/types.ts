@@ -13,10 +13,8 @@ export const EFFORT_LABEL: Record<EffortLevel, string> = {
   max: '最大',
 };
 
-/** 頭（セッションを考えて動かすもの）。claude=Claude Code（Claude・Ollama のモデル） / codex=Codex */
-export type HeadId = 'claude' | 'codex';
-
-export const HEAD_LABEL: Record<HeadId, string> = { claude: 'Claude', codex: 'Codex' };
+/** 頭（セッションを考えて動かすもの）。頭はプラグインが受け持ち、プラグインの名前で表す（例: claude・codex） */
+export type HeadId = string;
 
 /** main=記憶役のメインセッション（1つだけ） / work=メインが作ったセッション */
 export type SessionRole = 'main' | 'work';
@@ -115,10 +113,29 @@ export interface UploadedFile {
 export interface ModelOption {
   id: string;
   label: string;
-  /** Claude（Anthropic）のモデルか。Ollama のモデルでは エフォートは使えない */
-  claude: boolean;
-  /** このモデルで動かす頭 */
+  /** モデルの種類（プラグインが出す） */
+  kind: string;
+  /** このモデルで動かす頭（プラグイン）。その種類を出すプラグインが入っていなければ空 */
   head: HeadId;
+  /** 考える量（エフォート）を選べるか */
+  effort: boolean;
+  /** 今使えるか（プラグインが入っていて、ログインしてある） */
+  ready: boolean;
+}
+
+/** 画面に出す、プラグインの様子 */
+export interface PluginInfo {
+  id: string;
+  label: string;
+  /** 入れてあるか */
+  enabled: boolean;
+  /** ログインしてあるか（ログインの要らないプラグインは true） */
+  loggedIn: boolean;
+  /** ログインがあるか。needsCode なら、URL の先で出たコードを画面に貼る */
+  login?: { needsCode: boolean; secret: boolean };
+  kinds: { key: string; label: string; placeholder: string; nameOptional: boolean; effort: boolean }[];
+  /** 機器の上で動かせるか */
+  device: boolean;
 }
 
 /** 使用制限の1つの窓（5時間・7日など） */
@@ -170,12 +187,11 @@ export interface Device {
 
 export interface DeviceCheck {
   at: string;
+  /** SSH でつながったか */
   ok: boolean;
-  /** 機器の上の Claude Code の版（入っていれば） */
-  claudeVersion?: string;
-  /** iris が配ったトークンが置いてあるか */
-  tokenReady?: boolean;
   message: string;
+  /** 頭（プラグイン）ごとの様子（その機器の上で動かせるか） */
+  heads?: Record<string, { ready: boolean; message: string }>;
 }
 
 export interface AppState {
@@ -236,10 +252,10 @@ export type ServerEvent =
 export interface ModelSetting {
   id: string;
   label: string;
-  ollama?: string;
-  claude?: string;
-  /** Codex のモデル名（空なら Codex の既定） */
-  codex?: string;
+  /** 種類（プラグインが出す。例: claude・ollama・codex） */
+  kind: string;
+  /** その種類でのモデル名（空ならその頭の既定） */
+  name: string;
 }
 
 export interface Settings {

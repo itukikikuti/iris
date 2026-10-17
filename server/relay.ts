@@ -48,11 +48,6 @@ export function isMainConversation(body: any): boolean {
   return Array.isArray(body?.input) && body.input.some((i: any) => i?.role === 'developer' && JSON.stringify(i.content ?? '').includes('start_session'));
 }
 
-/** Codex（ChatGPT のログイン）の本来の送り先 */
-const CODEX_UPSTREAM = 'https://chatgpt.com/backend-api/codex';
-
-/** 中継の道の頭。これで送り先を分ける（無ければ Claude Code：Anthropic か Ollama） */
-export type RelayRoute = 'claude' | 'codex';
 
 export class Relay {
   app: App;
@@ -87,19 +82,21 @@ export class Relay {
     });
   }
 
-  /** メインの送り先として渡す値。Claude Code は ANTHROPIC_BASE_URL、Codex は openai_base_url */
-  baseUrl(route: RelayRoute = 'claude'): string {
+  /** メインの送り先として頭に渡す値（プラグインごとの道）。頭はこれを自分の送り先の設定に入れる */
+  baseUrl(plugin: string): string {
     if (!this.server) throw new Error('中継がまだ起きていない');
-    return `http://127.0.0.1:${this.port}/${this.secret}${route === 'codex' ? '/codex' : ''}`;
+    return `http://127.0.0.1:${this.port}/${this.secret}/${plugin}`;
   }
 
-  /** 本来の送り先。メインのモデルが Ollama なら Ollama、そうでなければ Anthropic（利用者が自分で別の所を指していればそこ） */
-  private upstream(): string {
-    const { config, store } = this.app;
+  /** そのプラグインの道の、本来の送り先と、中身を残す送信の道。送り先はメインのモデルで決まる（Ollama なら Ollama など） */
+  private route(pluginId: string): { upstream: string; record: RegExp } | undefined {
+    const { config, store, plugins } = this.app;
+    const relay = plugins.get(pluginId)?.relay;
+    if (!relay) return undefined;
     const main = store.main();
     const model = config.models.find((m) => m.id === main?.modelId) ?? config.models.find((m) => m.id === config.defaultModelId);
-    const base = model?.ollama ? config.ollamaHost : process.env.ANTHROPIC_BASE_URL || 'https://api.anthropic.com';
-    return (/^https?:\/\//.test(base) ? base : `http://${base}`).replace(/\/+$/, '');
+    const base = relay.upstream({ kind: model?.kind ?? '', name: model?.name ?? '' }, plugins.host(pluginId));
+    return { upstream: (/^https?:\/\//.test(base) ? base : `http://${base}`).replace(/\/+$/, ''), record: relay.record };
   }
 
   private handle(req: http.IncomingMessage, res: http.ServerResponse): void {
@@ -109,24 +106,25 @@ export class Relay {
       res.writeHead(404).end();
       return;
     }
-    let rest = url.slice(prefix.length) || '/';
-    // Codex の道は、ChatGPT の Codex の送り先へ
-    let upstream = this.upstream();
-    if (rest === '/codex' || rest.startsWith('/codex/') || rest.startsWith('/codex?')) {
-      upstream = CODEX_UPSTREAM;
-      rest = rest.slice('/codex'.length) || '/';
+    // 道の最初の区切りが、どのプラグイン（頭）の送信か
+    const m = url.slice(prefix.length).match(/^\/([\w-]+)(.*)$/);
+    const route = m ? this.route(m[1]) : undefined;
+    if (!m || !route) {
+      res.writeHead(404).end();
+      return;
     }
+    const rest = m[2] || '/';
     const chunks: Buffer[] = [];
     req.on('data', (c: Buffer) => chunks.push(c));
     req.on('end', () => {
       const body = Buffer.concat(chunks);
-      const target = new URL(upstream + rest);
+      const target = new URL(route.upstream + rest);
       const headers: http.OutgoingHttpHeaders = {};
       for (const [k, v] of Object.entries(req.headers)) if (!HOP_HEADERS.has(k) && v !== undefined) headers[k] = v;
       headers['content-length'] = body.length;
       headers.host = target.host;
 
-      const entry = this.record(req, rest, body);
+      const entry = this.record(req, rest, body, route.record);
       const lib = target.protocol === 'https:' ? https : http;
       const up = lib.request(target, { method: req.method, headers }, (ur) => {
         if (process.env.IRIS_RELAY_DEBUG) console.log(`[iris] 中継: ${req.method} ${target.origin}${target.pathname} → ${ur.statusCode}`);
@@ -147,10 +145,10 @@ export class Relay {
     });
   }
 
-  /** 送信の中身を残す。対象はモデルへの送信（Claude Code は /v1/messages、Codex は /responses）だけ */
-  private record(req: http.IncomingMessage, rest: string, body: Buffer): RelayEntry | undefined {
+  /** 送信の中身を残す。対象はモデルへの送信（どの道かはプラグインが決める。Claude Code は /v1/messages、Codex は /responses）だけ */
+  private record(req: http.IncomingMessage, rest: string, body: Buffer, recordPath: RegExp): RelayEntry | undefined {
     const p = rest.split('?')[0];
-    if (req.method !== 'POST' || !/(\/v1\/messages|\/responses)$/.test(p)) return undefined;
+    if (req.method !== 'POST' || !recordPath.test(p)) return undefined;
     const raw = decodeBody(body, req.headers['content-encoding'] as string | undefined);
     let parsed: any;
     try {

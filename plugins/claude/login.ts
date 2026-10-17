@@ -1,26 +1,16 @@
-// 画面から Claude にログインする（長期のトークンを作って預かる）。
+// Claude プラグインのログイン：画面から Claude にログインする（長期のトークンを作って預かる）。
 //
 // 同梱の Claude Code の `claude setup-token` を、擬似端末（script コマンド）の中で動かす。
 //   1. setup-token がサインインの URL を出して、コードの貼り付けを待つ → URL を画面に出す
 //   2. 人がその URL で許可し、出てきたコードを画面に貼る → setup-token に打ち込む
-//   3. setup-token が出したトークンを読み取り、秘密の置き場所に入れる（画面には返さない）
+//   3. setup-token が出したトークンを読み取り、プラグインの置き場所に入れる（画面には返さない）
 // 擬似端末が要るのは、setup-token が端末でないと動かない作りのため。script が無い環境（Windows など）では使えない。
 
 import { spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { APP_DIR } from './config.ts';
+import type { LoginState } from '../../shared/plugin.ts';
 
-export type LoginStatus = 'idle' | 'starting' | 'waiting' | 'checking' | 'done' | 'error';
-
-export interface LoginState {
-  status: LoginStatus;
-  /** 開いて許可してもらう URL */
-  url?: string;
-  /** URL の先で入れてもらうコード（Codex） */
-  code?: string;
-  message?: string;
-}
 
 /** 擬似端末の幅。狭いと URL が折り返されて読み取れない */
 const COLS = 2000;
@@ -61,8 +51,8 @@ const tail = (s: string) =>
     .join('\n');
 
 /** 同梱の Claude Code の場所 */
-function bundledClaude(): string | undefined {
-  const dir = path.join(APP_DIR, 'node_modules', '@anthropic-ai');
+export function bundledClaude(appDir: string): string | undefined {
+  const dir = path.join(appDir, 'node_modules', '@anthropic-ai');
   const arch = process.arch === 'arm64' ? 'arm64' : 'x64';
   const names = [`claude-agent-sdk-${process.platform}-${arch}`, `claude-agent-sdk-${process.platform}-${arch}-musl`];
   for (const n of names) {
@@ -83,7 +73,10 @@ export class ClaudeLogin {
   private onToken: (token: string) => void;
   private onChange: () => void;
 
-  constructor(onToken: (token: string) => void, onChange: () => void) {
+  private appDir: string;
+
+  constructor(appDir: string, onToken: (token: string) => void, onChange: () => void) {
+    this.appDir = appDir;
     this.onToken = onToken;
     this.onChange = onChange;
   }
@@ -96,7 +89,7 @@ export class ClaudeLogin {
   /** setup-token を起こし、URL が出るのを待つ */
   async start(): Promise<LoginState> {
     this.stop();
-    const claude = bundledClaude();
+    const claude = bundledClaude(this.appDir);
     if (!claude) throw new Error('同梱の Claude Code が見つからない');
     if (process.platform === 'win32' || !fs.existsSync('/usr/bin/script')) {
       throw new Error('この環境では画面からログインできない（script コマンドが無い）。Claude Code の入ったマシンで `claude setup-token` を実行し、出たトークンを貼る');
@@ -105,7 +98,7 @@ export class ClaudeLogin {
     this.set({ status: 'starting', message: 'Claude Code を起こしている…' });
     const cmd = `stty cols ${COLS} rows 50 2>/dev/null; exec '${claude.replace(/'/g, `'\\''`)}' setup-token`;
     const child = spawn('script', ['-qfec', cmd, '/dev/null'], {
-      cwd: APP_DIR,
+      cwd: this.appDir,
       env: { ...process.env, TERM: 'xterm-256color', COLUMNS: String(COLS), BROWSER: 'true' },
       stdio: ['pipe', 'pipe', 'pipe'],
     });
@@ -192,73 +185,3 @@ export class ClaudeLogin {
     child?.kill('SIGTERM');
   }
 }
-
-/**
- * Codex のログイン（ChatGPT のアカウント）。`codex login --device-auth` を動かす。
- * Codex は URL とコードを出して待ち、人がその URL でコードを入れて許可すると、ログインを書いて自分で終わる。
- * 端末は要らない。ログインは iris 専用の置き場所（CODEX_HOME）に書かれる
- */
-export class CodexLogin {
-  state: LoginState = { status: 'idle' };
-  private child: ChildProcess | undefined;
-  private out = '';
-  private codexHome: string;
-  private onDone: () => void;
-
-  constructor(codexHome: string, onDone: () => void) {
-    this.codexHome = codexHome;
-    this.onDone = onDone;
-  }
-
-  /** ログインしてあるか（`codex login status` に聞く） */
-  async loggedIn(): Promise<boolean> {
-    if (!fs.existsSync(path.join(this.codexHome, 'auth.json'))) return false;
-    return new Promise((resolve) => {
-      const c = spawn(process.execPath, [codexJs(), 'login', 'status'], { env: { ...process.env, CODEX_HOME: this.codexHome }, stdio: 'ignore' });
-      c.on('exit', (code) => resolve(code === 0));
-      c.on('error', () => resolve(false));
-    });
-  }
-
-  async start(): Promise<LoginState> {
-    this.stop();
-    fs.mkdirSync(this.codexHome, { recursive: true });
-    this.out = '';
-    this.state = { status: 'starting', message: 'Codex を起こしている…' };
-    const child = spawn(process.execPath, [codexJs(), 'login', '--device-auth'], {
-      env: { ...process.env, CODEX_HOME: this.codexHome, NO_COLOR: '1' },
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
-    this.child = child;
-    const read = (b: Buffer) => {
-      this.out += b.toString();
-      const s = plain(this.out);
-      const url = s.match(/https:\/\/\S+\/device\b\S*/)?.[0];
-      const code = s.match(/\b[A-Z0-9]{4}-[A-Z0-9]{4,6}\b/)?.[0];
-      if (this.state.status === 'starting' && url && code) this.state = { status: 'waiting', url, code, message: 'URL を開き、コードを入れて許可する（15分以内）' };
-    };
-    child.stdout!.on('data', read);
-    child.stderr!.on('data', read);
-    child.on('exit', (code) => {
-      if (this.child !== child) return;
-      this.child = undefined;
-      if (code === 0 && fs.existsSync(path.join(this.codexHome, 'auth.json'))) {
-        this.state = { status: 'done', message: 'ログインした' };
-        this.onDone();
-      } else {
-        this.state = { status: 'error', message: `ログインが終わらないまま止まった。\n${tail(plain(this.out))}`.trim() };
-      }
-    });
-    for (let i = 0; i < 60 && this.state.status === 'starting'; i++) await new Promise((r) => setTimeout(r, 250));
-    return this.state;
-  }
-
-  stop(): void {
-    const child = this.child;
-    this.child = undefined;
-    child?.kill('SIGTERM');
-  }
-}
-
-/** 同梱の Codex の入口 */
-const codexJs = () => path.join(APP_DIR, 'node_modules', '@openai', 'codex', 'bin', 'codex.js');

@@ -4,9 +4,9 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { createSdkMcpServer, tool } from '@anthropic-ai/claude-agent-sdk';
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
-import { IRIS_DEVICE_ID, RESULT_LABEL, type HeadId, type SessionResult, type Todo } from '../shared/types.ts';
+import { IRIS_DEVICE_ID, RESULT_LABEL, type SessionResult, type Todo } from '../shared/types.ts';
 import { irisDevice } from './devices.ts';
 import type { App } from './app.ts';
 import { listFolder, mainDir, relInside, resolveInside } from './folder.ts';
@@ -15,6 +15,28 @@ import { checkFiles, withAttachments } from './uploads.ts';
 import { nowIso, shortId } from './util.ts';
 
 type ToolResult = { content: { type: 'text'; text: string }[]; isError?: boolean };
+/** 道具1つ（名前・説明・入力の形・処理） */
+interface ToolDef {
+  name: string;
+  description: string;
+  shape: z.ZodRawShape;
+  handler: (args: any) => Promise<ToolResult>;
+}
+
+const tool = <S extends z.ZodRawShape>(name: string, description: string, shape: S, handler: (args: z.infer<z.ZodObject<S>>) => Promise<ToolResult>): ToolDef => ({
+  name,
+  description,
+  shape,
+  handler,
+});
+
+/** iris の道具の MCP サーバー。どの頭にも同じものを渡す（SDK の中に入れるか、HTTP で出すかは頭の側が決める） */
+function irisServer(tools: ToolDef[]): McpServer {
+  const server = new McpServer({ name: 'iris', version: '0.5.0' });
+  for (const t of tools) server.registerTool(t.name, { description: t.description, inputSchema: t.shape }, t.handler as any);
+  return server;
+}
+
 const text = (t: string): ToolResult => ({ content: [{ type: 'text', text: t }] });
 const fail = (t: string): ToolResult => ({ content: [{ type: 'text', text: t }], isError: true });
 
@@ -44,7 +66,7 @@ function parseTime(s: string | undefined): string | undefined {
  * Claude の頭では、読む・書く・探すは標準の道具（専用フォルダの中だけに絞る）を使うので、ここには消すだけを置く。
  * Codex の頭ではシェルを使わせないので、読む・書く・探すもここに置く
  */
-export function createMainTools(app: App, sessionId: string, head: HeadId = 'claude') {
+export function createMainTools(app: App, sessionId: string, withFileTools = false) {
   const { store, runner, config } = app;
   const root = mainDir(config);
   const at = (p: string) => resolveInside(root, p);
@@ -139,12 +161,9 @@ export function createMainTools(app: App, sessionId: string, head: HeadId = 'cla
     ),
   ];
 
-  return createSdkMcpServer({
-    name: 'iris',
-    version: '0.5.0',
-    tools: [
+  return irisServer([
       // ---- 専用フォルダ ----
-      ...(head === 'codex' ? fileTools() : []),
+      ...(withFileTools ? fileTools() : []),
       tool(
         'delete_file',
         '専用フォルダの中のファイルかフォルダを消す（フォルダは中身ごと）。',
@@ -187,8 +206,7 @@ export function createMainTools(app: App, sessionId: string, head: HeadId = 'cla
           return text(r === 'queued' ? '相手は作業中なので、区切りがついたら届く。' : '届けた（相手が動き出した）。');
         }),
       ),
-    ],
-  });
+  ]);
 }
 
 /** メインが作ったセッションの道具 */
@@ -209,10 +227,7 @@ export function createWorkTools(app: App, sessionId: string) {
     });
   };
 
-  return createSdkMcpServer({
-    name: 'iris',
-    version: '0.5.0',
-    tools: [
+  return irisServer([
       tool(
         'submit_result',
         'このターンの結果を出す。ターンを終える前に必ず1回呼ぶ（何回か呼んだら最後の1件だけが残る）。結果はタスク画面に載り、このセッションを作ったメインセッションにも届く。呼んだら、そのままターンを終える。',
@@ -248,8 +263,7 @@ export function createWorkTools(app: App, sessionId: string) {
           return text(`確認が通った。動いているセッションが区切りに来たら再起動する。\n${r.log}`);
         },
       ),
-    ],
-  });
+  ]);
 }
 
 /** メインに届ける、作ったセッションの結果の文 */

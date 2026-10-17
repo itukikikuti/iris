@@ -6,16 +6,12 @@ import { Hono } from 'hono';
 import { streamSSE } from 'hono/streaming';
 import { serve } from '@hono/node-server';
 import { serveStatic } from '@hono/node-server/serve-static';
-import { EFFORT_LEVELS, HEAD_LABEL, IRIS_DEVICE_ID, type Device, type EffortLevel } from '../shared/types.ts';
+import { EFFORT_LEVELS, IRIS_DEVICE_ID, type Device, type DeviceCheck, type EffortLevel } from '../shared/types.ts';
 import type { App } from './app.ts';
 import { APP_DIR, getSettings, saveSettings } from './config.ts';
-import { checkModel, checkOllama } from './providers.ts';
 import fs from 'node:fs';
-import { BUNDLED_CLAUDE_VERSION, DEVICE_ID, checkDevice, ensureKey, installClaude, pushToken } from './devices.ts';
+import { DEVICE_ID, checkConnection, ensureKey } from './devices.ts';
 import { listFolder, mainDir, resolveInside } from './folder.ts';
-import { ClaudeLogin, CodexLogin } from './login.ts';
-import { codexHome } from './heads/codex.ts';
-import { readSecrets, writeSecrets } from './secrets.ts';
 import { readTurns } from './transcript.ts';
 import { answerResult, finishTodo } from './tools.ts';
 import { checkFiles, saveUpload, withAttachments } from './uploads.ts';
@@ -59,19 +55,27 @@ const asEffort = (v: unknown): EffortLevel | undefined =>
 export function startHttp(app: App): void {
   const api = new Hono();
 
-  /** トークンを預かり、登録してある機器にも配る（配れたかは、機器ごとの確かめた結果に出る） */
-  const saveToken = (token: string) => {
-    writeSecrets(app.config.dataDir, { claudeToken: token || undefined });
-    if (!token) return;
-    for (const d of app.store.devices) {
-      void pushToken(app.config.dataDir, d, token)
-        .then(() => checkDevice(app.config.dataDir, d))
-        .catch((e: Error) => ({ at: new Date().toISOString(), ok: false, message: `トークンを配れなかった: ${e.message}` }))
-        .then((check) => app.store.device(d.id) && app.store.updateDevice(d.id, { check }));
+  /** 機器を確かめる：SSH でつながるか、入れている頭（プラグイン）ごとに、その機器の上で動かせるか */
+  const checkDevice = async (d: Device): Promise<DeviceCheck> => {
+    const check = await checkConnection(app.config.dataDir, d);
+    if (!check.ok) return check;
+    const heads: DeviceCheck['heads'] = {};
+    for (const p of app.plugins.enabled()) {
+      if (!p.device) continue;
+      heads[p.id] = await p.device.status(d, app.plugins.host(p.id)).catch((e: Error) => ({ ready: false, message: e.message }));
     }
+    return { ...check, heads };
   };
-  const login = new ClaudeLogin(saveToken, () => {});
-  const codexLogin = new CodexLogin(codexHome(app.config.dataDir), () => app.touch());
+  const deviceOf = (id: string) => {
+    const d = app.store.device(id);
+    if (!d) throw new Error('機器が見つからない');
+    return d;
+  };
+  const pluginOf = (id: string) => {
+    const p = app.plugins.get(id);
+    if (!p) throw new Error(`プラグインが無い: ${id}`);
+    return p;
+  };
 
   // 合言葉（設定されているときだけ）
   api.use('*', async (c, next) => {
@@ -183,7 +187,7 @@ export function startHttp(app: App): void {
   api.post('/todos/:id/done', async (c) => c.json(finishTodo(app, c.req.param('id'), await c.req.json())));
 
   // ---- 機器 ----
-  api.get('/devices/key', async (c) => c.json({ publicKey: await ensureKey(app.config.dataDir), claudeVersion: BUNDLED_CLAUDE_VERSION }));
+  api.get('/devices/key', async (c) => c.json({ publicKey: await ensureKey(app.config.dataDir) }));
   api.post('/devices', async (c) => {
     const d = toDevice(await c.req.json());
     return c.json(app.store.addDevice({ ...d, createdAt: new Date().toISOString() }));
@@ -197,59 +201,83 @@ export function startHttp(app: App): void {
   });
   api.delete('/devices/:id', (c) => c.json({ ok: app.store.removeDevice(c.req.param('id')) }));
   api.post('/devices/:id/check', async (c) => {
-    const d = app.store.device(c.req.param('id'));
-    if (!d) throw new Error('機器が見つからない');
-    const check = await checkDevice(app.config.dataDir, d);
-    return c.json(app.store.updateDevice(d.id, { check }));
+    const d = deviceOf(c.req.param('id'));
+    return c.json(app.store.updateDevice(d.id, { check: await checkDevice(d) }));
   });
-  // iris が預かっているトークンを機器に置く
-  api.post('/devices/:id/token', async (c) => {
-    const d = app.store.device(c.req.param('id'));
-    if (!d) throw new Error('機器が見つからない');
-    const token = readSecrets(app.config.dataDir).claudeToken;
-    if (!token) throw new Error('Claude のトークンがまだ登録されていない（設定で登録する）');
-    await pushToken(app.config.dataDir, d, token);
-    return c.json(app.store.updateDevice(d.id, { check: await checkDevice(app.config.dataDir, d) }));
+  // その頭（プラグイン）を機器に入れる（Claude なら Claude Code を iris と同じ版で）
+  api.post('/devices/:id/install/:plugin', async (c) => {
+    const d = deviceOf(c.req.param('id'));
+    const p = pluginOf(c.req.param('plugin'));
+    if (!p.device?.install) throw new Error(`${p.label} は機器に入れられない`);
+    const log = await p.device.install(d, app.plugins.host(p.id));
+    return c.json({ device: app.store.updateDevice(d.id, { check: await checkDevice(d) }), log });
   });
-  // 機器に Claude Code を入れる（iris と同じ版）
-  api.post('/devices/:id/install', async (c) => {
-    const d = app.store.device(c.req.param('id'));
-    if (!d) throw new Error('機器が見つからない');
-    const log = await installClaude(app.config.dataDir, d);
-    return c.json({ device: app.store.updateDevice(d.id, { check: await checkDevice(app.config.dataDir, d) }), log });
+  // その頭のログインを機器に配る（Claude ならトークン）
+  api.post('/devices/:id/prepare/:plugin', async (c) => {
+    const d = deviceOf(c.req.param('id'));
+    const p = pluginOf(c.req.param('plugin'));
+    if (!p.device?.prepare) throw new Error(`${p.label} には配るものが無い`);
+    await p.device.prepare(d, app.plugins.host(p.id));
+    return c.json(app.store.updateDevice(d.id, { check: await checkDevice(d) }));
   });
 
-  // ---- 秘密（書くだけ。中身は返さない） ----
-  api.get('/secrets', (c) => c.json({ claudeToken: !!readSecrets(app.config.dataDir).claudeToken }));
-  api.put('/secrets', async (c) => {
-    const b = await c.req.json();
-    if (typeof b.claudeToken === 'string') saveToken(b.claudeToken.trim());
-    return c.json({ claudeToken: !!readSecrets(app.config.dataDir).claudeToken });
+  // ---- プラグイン（頭）：入れる・外す・ログイン ----
+  api.get('/plugins', async (c) => c.json(await app.plugins.info()));
+  api.post('/plugins/:id/enable', async (c) => {
+    app.plugins.setEnabled(pluginOf(c.req.param('id')).id, true);
+    return c.json(await app.plugins.info());
   });
-
-  // ---- 頭（Claude・Codex）とログイン ----
-  // Claude は setup-token を擬似端末で動かし、トークンを預かる（画面には返さない）。Codex は device-auth で、ログインは iris 専用の置き場所に書かれる
-  const logins = { claude: login, codex: codexLogin };
-  const loginOf = (head: string) => {
-    if (head !== 'claude' && head !== 'codex') throw new Error('知らない頭');
-    return logins[head];
+  api.post('/plugins/:id/disable', async (c) => {
+    app.plugins.setEnabled(pluginOf(c.req.param('id')).id, false);
+    return c.json(await app.plugins.info());
+  });
+  const loginOf = (id: string) => {
+    const p = pluginOf(id);
+    if (!p.login) throw new Error(`${p.label} にはログインが無い`);
+    return { p, login: p.login, host: app.plugins.host(p.id) };
   };
-  api.get('/heads', async (c) =>
-    c.json([
-      { id: 'claude', label: HEAD_LABEL.claude, loggedIn: !!readSecrets(app.config.dataDir).claudeToken },
-      { id: 'codex', label: HEAD_LABEL.codex, loggedIn: await codexLogin.loggedIn() },
-    ]),
-  );
-  api.get('/login/:head', (c) => c.json(loginOf(c.req.param('head')).state));
-  api.post('/login/:head/start', async (c) => c.json(await loginOf(c.req.param('head')).start()));
-  api.post('/login/claude/code', async (c) => c.json(login.submit(String((await c.req.json()).code ?? ''))));
-  api.post('/login/:head/cancel', (c) => {
-    const l = loginOf(c.req.param('head'));
-    l.stop();
-    l.state = { status: 'idle' };
-    return c.json(l.state);
+  api.get('/plugins/:id/login', (c) => c.json(loginOf(c.req.param('id')).login.state()));
+  api.post('/plugins/:id/login/start', async (c) => {
+    const { login, host } = loginOf(c.req.param('id'));
+    return c.json(await login.start(host));
+  });
+  // 画面から貼ってもらったコード（Claude）。トークンを預かったら、登録してある機器にも配る
+  api.post('/plugins/:id/login/code', async (c) => {
+    const { p, login } = loginOf(c.req.param('id'));
+    if (!login.submit) throw new Error(`${p.label} ではコードを貼らない`);
+    return c.json(login.submit(String((await c.req.json()).code ?? '')));
+  });
+  api.post('/plugins/:id/login/cancel', (c) => {
+    const { login } = loginOf(c.req.param('id'));
+    login.cancel();
+    return c.json(login.state());
+  });
+  // 手でトークンなどを貼る（書くだけ。中身は返さない）
+  api.put('/plugins/:id/secret', async (c) => {
+    const { p, login, host } = loginOf(c.req.param('id'));
+    if (!login.setSecret) throw new Error(`${p.label} には手で貼るものが無い`);
+    await login.setSecret(host, String((await c.req.json()).value ?? ''));
+    app.touch();
+    return c.json(await app.plugins.info());
+  });
+  // 登録してある機器に、その頭のログインを配り直す（ログインし直したあとに）
+  api.post('/plugins/:id/prepare-devices', async (c) => {
+    const p = pluginOf(c.req.param('id'));
+    if (!p.device?.prepare) throw new Error(`${p.label} には配るものが無い`);
+    const results: Record<string, string> = {};
+    for (const d of app.store.devices) {
+      try {
+        await p.device.prepare(d, app.plugins.host(p.id));
+        results[d.id] = '配った';
+      } catch (e) {
+        results[d.id] = (e as Error).message;
+      }
+      app.store.updateDevice(d.id, { check: await checkDevice(d) });
+    }
+    return c.json(results);
   });
 
+  // 設定
   // 設定
   api.get('/settings', (c) => c.json(getSettings(app.config)));
   api.put('/settings', async (c) => {
@@ -257,13 +285,31 @@ export function startHttp(app: App): void {
     app.touch();
     return c.json(s);
   });
+  // Ollama につながるか
   api.post('/settings/check-ollama', async (c) => {
     const b = await c.req.json();
-    return c.json(await checkOllama(String(b.host ?? app.config.ollamaHost)));
+    const host = String(b.host ?? app.config.ollamaHost);
+    const base = (/^https?:\/\//.test(host) ? host : `http://${host}`).replace(/\/+$/, '');
+    try {
+      const res = await fetch(`${base}/api/version`, { signal: AbortSignal.timeout(5000) });
+      if (!res.ok) return c.json({ ok: false, message: `応答が変（HTTP ${res.status}）` });
+      const v = (await res.json()) as { version?: string };
+      return c.json({ ok: true, message: `つながった（Ollama ${v.version ?? '?'}）` });
+    } catch (e) {
+      return c.json({ ok: false, message: `つながらない: ${(e as Error).message}` });
+    }
   });
+  // モデルが実際に答えるか（そのモデルの頭のプラグインが確かめる）
   api.post('/settings/check-model', async (c) => {
     const b = await c.req.json();
-    return c.json(await checkModel(b.model ?? {}, String(b.host ?? app.config.ollamaHost), app.config.dataDir));
+    const m = { kind: String(b.model?.kind ?? ''), name: String(b.model?.name ?? '') };
+    const found = app.plugins.forKind(m.kind);
+    if (!found) return c.json({ ok: false, message: `種類「${m.kind}」を動かすプラグインを入れていない` });
+    if (!found.plugin.checkModel) return c.json({ ok: true, message: '確かめる方法が無い' });
+    const host = app.plugins.host(found.plugin.id);
+    // 設定画面でまだ保存していない Ollama の場所でも確かめられるように
+    const probe = b.host ? { ...host, ollamaHost: String(b.host) } : host;
+    return c.json(await found.plugin.checkModel(m, probe));
   });
 
   // ~/.iris/files に置いた画像を返す。画面の Markdown から、そのまま画像として読める
