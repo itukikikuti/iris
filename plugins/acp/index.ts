@@ -114,6 +114,9 @@ function mainReason(t: PluginTurn, tc: ToolCallInfo): string | undefined {
   }
 }
 
+/** 呼び出しの中身が届いているか（空のものは、まだ届いていないとみなす） */
+const hasInput = (v: unknown) => v !== undefined && v !== null && !(typeof v === 'object' && !Array.isArray(v) && Object.keys(v as object).length === 0);
+
 /** 道具の結果を文にする */
 function toolText(u: any): string {
   const parts: string[] = [];
@@ -184,7 +187,7 @@ const plugin: IrisPlugin = {
       thought = '';
     };
 
-    const calls = new Map<string, ToolCallInfo & { done?: boolean }>();
+    const calls = new Map<string, ToolCallInfo & { shown?: boolean; done?: boolean }>();
     const onUpdate = (n: acp.SessionNotification) => {
       if (loading || (sessionId && n.sessionId !== sessionId)) return;
       const u: Update = n.update;
@@ -195,24 +198,21 @@ const plugin: IrisPlugin = {
         case 'agent_thought_chunk':
           if (u.content.type === 'text') thought += u.content.text;
           return;
-        case 'tool_call': {
-          flush();
-          const tc = { ...u } as ToolCallInfo & { done?: boolean };
-          calls.set(u.toolCallId, tc);
-          events.push({ type: 'assistant', message: { content: [{ type: 'tool_use', id: u.toolCallId, name: toolName(tc), input: u.rawInput ?? {} }] } });
-          if (u.status === 'completed' || u.status === 'failed') {
-            tc.done = true;
-            events.push({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: u.toolCallId, content: toolText(u), is_error: u.status === 'failed' }] } });
-          }
-          return;
-        }
+        case 'tool_call':
         case 'tool_call_update': {
           flush();
-          const tc = calls.get(u.toolCallId);
-          if (tc) Object.assign(tc, Object.fromEntries(Object.entries(u).filter(([, v]) => v !== undefined && v !== null)));
-          if ((u.status === 'completed' || u.status === 'failed') && !tc?.done) {
-            if (tc) tc.done = true;
-            events.push({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: u.toolCallId, content: toolText(u), is_error: u.status === 'failed' }] } });
+          // 呼び出しの中身（rawInput）は、あとの tool_call_update で届くことがあるので、届くか終わるまで出すのを待つ
+          const tc = calls.get(u.toolCallId) ?? { toolCallId: u.toolCallId };
+          Object.assign(tc, Object.fromEntries(Object.entries(u).filter(([, v]) => v !== undefined && v !== null)));
+          calls.set(u.toolCallId, tc);
+          const finished = u.status === 'completed' || u.status === 'failed';
+          if (!tc.shown && (finished || hasInput(tc.rawInput))) {
+            tc.shown = true;
+            events.push({ type: 'assistant', message: { content: [{ type: 'tool_use', id: u.toolCallId, name: toolName(tc), input: tc.rawInput ?? {} }] } });
+          }
+          if (finished && !tc.done) {
+            tc.done = true;
+            events.push({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: u.toolCallId, content: toolText(tc), is_error: u.status === 'failed' }] } });
           }
           return;
         }
