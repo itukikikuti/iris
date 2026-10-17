@@ -50,7 +50,7 @@ export function WorkDefaultSection({ state }: { state: AppState }) {
           <option value="">選ぶ</option>
           {candidates.map((m) => (
             <option key={m.id} value={m.id}>
-              {m.label}
+              {m.name ? `${m.label}（${m.name}）` : m.label}
             </option>
           ))}
         </select>
