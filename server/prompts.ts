@@ -4,6 +4,7 @@
 import path from 'node:path';
 import type { Device } from '../shared/types.ts';
 import type { App } from './app.ts';
+import { APP_DIR } from './config.ts';
 import { mainDir } from './folder.ts';
 
 /** メインセッション */
@@ -20,7 +21,8 @@ export function mainAppend(app: App): string {
 export function workAppend(app: App, device?: Device): string {
   const where = device
     ? `- このセッションは、登録された機器「${device.label}」（${device.os === 'windows' ? 'Windows' : 'Linux'}、${device.user}@${device.host}）の上で動いている。iris 本体とは別の機械なので、iris の記録や画面から預かったファイルはここからは見えない。`
-    : `- 全セッションの記録は ${path.join(app.config.dataDir, 'sessions')}/<セッションID>/transcript.md にある。`;
+    : `- 全セッションの記録は ${path.join(app.config.dataDir, 'sessions')}/<セッションID>/transcript.md にある。
+- iris 自身のソースコードは ${APP_DIR}（git のリポジトリ）。直したら restart_self で反映する。GitHub へは git push や gh で送れる。`;
   return `# iris
 
 - このセッションは、iris のメインセッションに頼まれて動いている。
