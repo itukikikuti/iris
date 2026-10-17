@@ -12,7 +12,7 @@ export function EffortPicker({
 }) {
   return (
     <select
-      className="effort-select"
+      className="tool-select"
       value={value ?? ''}
       disabled={disabled}
       onChange={(e) => onChange((e.target.value || null) as EffortLevel | null)}

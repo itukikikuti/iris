@@ -311,7 +311,7 @@ function ReplyTools({
     <div className="reply-tools">
       {canPick && (
         <select
-          className="inline-select"
+          className="tool-select"
           value={current?.name ?? ""}
           onChange={(e) => {
             const o = e.target.selectedOptions[0];
