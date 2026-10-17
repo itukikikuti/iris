@@ -13,6 +13,7 @@ import { checkModel, checkOllama } from './providers.ts';
 import fs from 'node:fs';
 import { BUNDLED_CLAUDE_VERSION, DEVICE_ID, checkDevice, ensureKey, installClaude, pushToken } from './devices.ts';
 import { listFolder, mainDir, resolveInside } from './folder.ts';
+import { ClaudeLogin } from './login.ts';
 import { readSecrets, writeSecrets } from './secrets.ts';
 import { readTurns } from './transcript.ts';
 import { answerResult, finishTodo } from './tools.ts';
@@ -55,6 +56,19 @@ const asEffort = (v: unknown): EffortLevel | undefined =>
 
 export function startHttp(app: App): void {
   const api = new Hono();
+
+  /** トークンを預かり、登録してある機器にも配る（配れたかは、機器ごとの確かめた結果に出る） */
+  const saveToken = (token: string) => {
+    writeSecrets(app.config.dataDir, { claudeToken: token || undefined });
+    if (!token) return;
+    for (const d of app.store.devices) {
+      void pushToken(app.config.dataDir, d, token)
+        .then(() => checkDevice(app.config.dataDir, d))
+        .catch((e: Error) => ({ at: new Date().toISOString(), ok: false, message: `トークンを配れなかった: ${e.message}` }))
+        .then((check) => app.store.device(d.id) && app.store.updateDevice(d.id, { check }));
+    }
+  };
+  const login = new ClaudeLogin(saveToken, () => {});
 
   // 合言葉（設定されているときだけ）
   api.use('*', async (c, next) => {
@@ -206,8 +220,18 @@ export function startHttp(app: App): void {
   api.get('/secrets', (c) => c.json({ claudeToken: !!readSecrets(app.config.dataDir).claudeToken }));
   api.put('/secrets', async (c) => {
     const b = await c.req.json();
-    if (typeof b.claudeToken === 'string') writeSecrets(app.config.dataDir, { claudeToken: b.claudeToken.trim() || undefined });
+    if (typeof b.claudeToken === 'string') saveToken(b.claudeToken.trim());
     return c.json({ claudeToken: !!readSecrets(app.config.dataDir).claudeToken });
+  });
+
+  // 画面から Claude にログインする（setup-token を擬似端末で動かす）。トークンは画面に返さない
+  api.get('/claude-login', (c) => c.json(login.state));
+  api.post('/claude-login/start', async (c) => c.json(await login.start()));
+  api.post('/claude-login/code', async (c) => c.json(login.submit(String((await c.req.json()).code ?? ''))));
+  api.post('/claude-login/cancel', (c) => {
+    login.stop();
+    login.state = { status: 'idle' };
+    return c.json(login.state);
   });
 
   // 設定

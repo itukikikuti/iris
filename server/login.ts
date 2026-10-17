@@ -1,0 +1,145 @@
+// 画面から Claude にログインする（長期のトークンを作って預かる）。
+//
+// 同梱の Claude Code の `claude setup-token` を、擬似端末（script コマンド）の中で動かす。
+//   1. setup-token がサインインの URL を出して、コードの貼り付けを待つ → URL を画面に出す
+//   2. 人がその URL で許可し、出てきたコードを画面に貼る → setup-token に打ち込む
+//   3. setup-token が出したトークンを読み取り、秘密の置き場所に入れる（画面には返さない）
+// 擬似端末が要るのは、setup-token が端末でないと動かない作りのため。script が無い環境（Windows など）では使えない。
+
+import { spawn, type ChildProcess } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import { APP_DIR } from './config.ts';
+
+export type LoginStatus = 'idle' | 'starting' | 'waiting' | 'checking' | 'done' | 'error';
+
+export interface LoginState {
+  status: LoginStatus;
+  /** 開いて許可してもらう URL */
+  url?: string;
+  message?: string;
+}
+
+/** 擬似端末の幅。狭いと URL が折り返されて読み取れない */
+const COLS = 2000;
+/** 誰も貼らないまま放っておかれたら止める */
+const TIMEOUT_MS = 10 * 60_000;
+
+/** 端末の飾り（色・カーソル移動など）を落とす */
+const plain = (s: string) =>
+  s
+    .replace(/\x1b\][^\x07]*(\x07|\x1b\\)/g, '')
+    .replace(/\x1b\[[0-9;?>]*[ -/]*[@-~]/g, '')
+    .replace(/\x1b[78=>]/g, '')
+    .replace(/\r/g, '');
+
+/** 同梱の Claude Code の場所 */
+function bundledClaude(): string | undefined {
+  const dir = path.join(APP_DIR, 'node_modules', '@anthropic-ai');
+  const arch = process.arch === 'arm64' ? 'arm64' : 'x64';
+  const names = [`claude-agent-sdk-${process.platform}-${arch}`, `claude-agent-sdk-${process.platform}-${arch}-musl`];
+  for (const n of names) {
+    for (const exe of ['claude', 'claude.exe']) {
+      const p = path.join(dir, n, exe);
+      if (fs.existsSync(p)) return p;
+    }
+  }
+  return undefined;
+}
+
+export class ClaudeLogin {
+  state: LoginState = { status: 'idle' };
+  private child: ChildProcess | undefined;
+  private out = '';
+  private timer: NodeJS.Timeout | undefined;
+  /** トークンを読み取れたら呼ぶ */
+  private onToken: (token: string) => void;
+  private onChange: () => void;
+
+  constructor(onToken: (token: string) => void, onChange: () => void) {
+    this.onToken = onToken;
+    this.onChange = onChange;
+  }
+
+  private set(s: LoginState): void {
+    this.state = s;
+    this.onChange();
+  }
+
+  /** setup-token を起こし、URL が出るのを待つ */
+  async start(): Promise<LoginState> {
+    this.stop();
+    const claude = bundledClaude();
+    if (!claude) throw new Error('同梱の Claude Code が見つからない');
+    if (process.platform === 'win32' || !fs.existsSync('/usr/bin/script')) {
+      throw new Error('この環境では画面からログインできない（script コマンドが無い）。Claude Code の入ったマシンで `claude setup-token` を実行し、出たトークンを貼る');
+    }
+    this.out = '';
+    this.set({ status: 'starting', message: 'Claude Code を起こしている…' });
+    const cmd = `stty cols ${COLS} rows 50 2>/dev/null; exec '${claude.replace(/'/g, `'\\''`)}' setup-token`;
+    const child = spawn('script', ['-qfec', cmd, '/dev/null'], {
+      cwd: APP_DIR,
+      env: { ...process.env, TERM: 'xterm-256color', COLUMNS: String(COLS), BROWSER: 'true' },
+      stdio: ['pipe', 'pipe', 'pipe'],
+    });
+    this.child = child;
+    const read = (b: Buffer) => this.read(b.toString());
+    child.stdout!.on('data', read);
+    child.stderr!.on('data', read);
+    child.on('exit', () => {
+      if (this.child !== child) return;
+      this.child = undefined;
+      clearTimeout(this.timer);
+      if (this.state.status !== 'done') {
+        const tail = plain(this.out).trim().split('\n').slice(-6).join('\n');
+        this.set({ status: 'error', message: `ログインが終わらないまま止まった。\n${tail}`.trim() });
+      }
+    });
+    this.timer = setTimeout(() => {
+      this.stop();
+      this.set({ status: 'error', message: '時間切れ（10分）。もう一度始めて' });
+    }, TIMEOUT_MS);
+
+    // URL が出るまで少し待って返す（出なければ、そのときの様子を返す）
+    for (let i = 0; i < 60 && this.state.status === 'starting'; i++) await new Promise((r) => setTimeout(r, 250));
+    return this.state;
+  }
+
+  private read(text: string): void {
+    this.out += text;
+    const s = plain(this.out);
+    if (this.state.status === 'starting') {
+      const url = s.match(/https:\/\/\S+\/oauth\/authorize\?\S+/)?.[0];
+      if (url && /Paste code/i.test(s)) this.set({ status: 'waiting', url, message: 'URL を開いて許可し、表示されたコードを貼る' });
+    }
+    if (this.state.status === 'checking') {
+      const token = s.match(/sk-ant-oat\d*-[A-Za-z0-9_-]{20,}/)?.[0];
+      if (token) {
+        this.onToken(token);
+        this.set({ status: 'done', message: 'ログインした。トークンを預かった' });
+        this.stop();
+      } else if (/error|invalid|failed/i.test(s.slice(-400))) {
+        this.set({ status: 'error', message: `うまくいかなかった。\n${s.trim().split('\n').slice(-4).join('\n')}` });
+        this.stop();
+      }
+    }
+  }
+
+  /** 人が貼ったコードを setup-token に打ち込む */
+  submit(code: string): LoginState {
+    const c = code.trim();
+    if (this.state.status !== 'waiting' || !this.child) throw new Error('ログインを始めていない（もう一度始めて）');
+    if (!c || /[\r\n]/.test(c)) throw new Error('コードが空か、形が変');
+    this.out = '';
+    this.set({ status: 'checking', message: '確かめている…' });
+    this.child.stdin!.write(`${c}\r`);
+    return this.state;
+  }
+
+  stop(): void {
+    clearTimeout(this.timer);
+    const child = this.child;
+    this.child = undefined;
+    child?.kill('SIGTERM');
+  }
+}

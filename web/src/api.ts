@@ -19,6 +19,13 @@ import { loadPref, savePref } from './util.ts';
 
 export class UnauthorizedError extends Error {}
 
+/** 画面からの Claude のログインの様子 */
+export interface LoginState {
+  status: 'idle' | 'starting' | 'waiting' | 'checking' | 'done' | 'error';
+  url?: string;
+  message?: string;
+}
+
 export const getToken = () => loadPref('token');
 export const setToken = (t: string) => savePref('token', t);
 
@@ -81,6 +88,10 @@ export const api = {
   installClaude: (id: string) => req<{ device: Device; log: string }>('POST', `/api/devices/${id}/install`),
   secrets: () => req<{ claudeToken: boolean }>('GET', '/api/secrets'),
   setClaudeToken: (claudeToken: string) => req<{ claudeToken: boolean }>('PUT', '/api/secrets', { claudeToken }),
+  loginState: () => req<LoginState>('GET', '/api/claude-login'),
+  loginStart: () => req<LoginState>('POST', '/api/claude-login/start'),
+  loginCode: (code: string) => req<LoginState>('POST', '/api/claude-login/code', { code }),
+  loginCancel: () => req<LoginState>('POST', '/api/claude-login/cancel'),
   settings: () => req<Settings>('GET', '/api/settings'),
   saveSettings: (s: Settings) => req<Settings>('PUT', '/api/settings', s),
   checkOllama: (host: string) => req<CheckResult>('POST', '/api/settings/check-ollama', { host }),

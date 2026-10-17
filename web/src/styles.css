@@ -2032,3 +2032,21 @@ pre.json {
   padding: 6px 8px;
   flex: 1;
 }
+
+.login {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 8px 0;
+  align-items: flex-start;
+}
+
+.login .field-row {
+  width: 100%;
+}
+
+.login-error {
+  white-space: pre-wrap;
+  font-family: inherit;
+  margin: 0;
+}

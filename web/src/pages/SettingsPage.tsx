@@ -1,8 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { CircleAlert, CircleCheck, Loader2, Plus, Trash2 } from 'lucide-react';
 import type { CheckResult, ModelSetting, Settings } from '../../../shared/types.ts';
-import { api } from '../api.ts';
+import { api, type LoginState } from '../api.ts';
 import { cx } from '../util.ts';
 
 type Kind = 'ollama' | 'claude';
@@ -156,12 +156,17 @@ function ClaudeToken() {
     },
   });
   const isSet = secrets.data?.claudeToken;
+  const refresh = useCallback(() => void qc.invalidateQueries({ queryKey: ['secrets'] }), [qc]);
   return (
     <>
-      <h2>Claude のトークン</h2>
+      <h2>Claude のログイン</h2>
       <div className="card">
-        <label className="field">
-          <span>{isSet ? '登録してある（変えるときだけ入れ直す）' : 'まだ無い'}</span>
+        <div className={cx('check', isSet ? 'ok' : 'ng')}>
+          {isSet ? <CircleCheck size={13} /> : <CircleAlert size={13} />} {isSet ? 'ログインしてある（トークンを預かっている）' : 'まだログインしていない'}
+        </div>
+        <ClaudeLogin onDone={refresh} />
+        <details>
+          <summary className="muted small">トークンを手で貼る</summary>
           <div className="field-row">
             <input type="password" value={token} onChange={(e) => setToken(e.target.value)} placeholder="sk-ant-oat01-…" autoComplete="off" />
             <button type="button" className="primary" disabled={!token.trim() || save.isPending} onClick={() => save.mutate(token)}>
@@ -173,13 +178,80 @@ function ClaudeToken() {
               </button>
             )}
           </div>
-        </label>
+          <p className="muted small">Claude Code の入ったマシンで <code>claude setup-token</code> を実行すると出る（1年もつ）。</p>
+        </details>
         {save.isError && <span className="check ng">{save.error.message}</span>}
-        <p className="muted small">
-          Claude Code の入ったマシンで一度 <code>claude setup-token</code> を実行すると作れる（1年もつ）。iris の中で動くセッションがこれを使い、機器には「機器」の画面の「トークンを配る」で置く。
-          変えたら、機器にも配り直す。
-        </p>
+        <p className="muted small">預かったトークンは、iris の中で動くセッションが使い、登録してある機器にも配る（本人だけが読める所に置く）。</p>
       </div>
     </>
+  );
+}
+
+/** 画面からのログイン：URL を開いて許可 → 出たコードを貼る */
+function ClaudeLogin({ onDone }: { onDone: () => void }) {
+  const [state, setState] = useState<LoginState>({ status: 'idle' });
+  const [code, setCode] = useState('');
+  const [err, setErr] = useState('');
+  const active = state.status === 'starting' || state.status === 'waiting' || state.status === 'checking';
+
+  // 動いている間は様子を見に行く（コードを確かめ終わるのを待つ）
+  useEffect(() => {
+    if (!active) return;
+    const t = setInterval(() => {
+      void api.loginState().then((s) => {
+        setState(s);
+        if (s.status === 'done') onDone();
+      });
+    }, 1500);
+    return () => clearInterval(t);
+  }, [active, onDone]);
+
+  const run = async (fn: () => Promise<LoginState>) => {
+    setErr('');
+    try {
+      setState(await fn());
+    } catch (e) {
+      setErr((e as Error).message);
+    }
+  };
+
+  return (
+    <div className="login">
+      {!active && (
+        <button type="button" className="primary" onClick={() => void run(api.loginStart)}>
+          Claude にログインする
+        </button>
+      )}
+      {state.status === 'starting' && (
+        <span className="check busy">
+          <Loader2 className="spin" size={13} /> {state.message}
+        </span>
+      )}
+      {(state.status === 'waiting' || state.status === 'checking') && state.url && (
+        <>
+          <p className="small">
+            1. <a href={state.url} target="_blank" rel="noreferrer">この URL を開いて</a>、Claude のアカウントで許可する
+          </p>
+          <p className="small">2. 表示されたコードを貼る</p>
+          <div className="field-row">
+            <input value={code} onChange={(e) => setCode(e.target.value)} placeholder="コード" autoComplete="off" />
+            <button
+              type="button"
+              className="primary"
+              disabled={!code.trim() || state.status === 'checking'}
+              onClick={() => void run(() => api.loginCode(code)).then(() => setCode(''))}
+            >
+              {state.status === 'checking' ? <Loader2 className="spin" size={13} /> : '送る'}
+            </button>
+            <button type="button" onClick={() => void run(api.loginCancel)}>
+              やめる
+            </button>
+          </div>
+        </>
+      )}
+      {state.status === 'done' && <span className="check ok"><CircleCheck size={13} /> {state.message}</span>}
+      {state.status === 'error' && <pre className="check ng login-error">{state.message}</pre>}
+      {err && <span className="check ng">{err}</span>}
+    </div>
   );
 }
