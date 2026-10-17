@@ -8,19 +8,34 @@ import { EffortPicker } from '../components/EffortPicker.tsx';
 export function WorkDefaultSection({ state }: { state: AppState }) {
   const qc = useQueryClient();
   const settings = useQuery({ queryKey: ['settings'], queryFn: api.settings });
+  const plugins = useQuery({ queryKey: ['plugins'], queryFn: api.plugins });
   const [error, setError] = useState('');
+  const [picked, setPicked] = useState<string | null>(null);
   const wd = settings.data?.workDefault ?? {};
-  const model = state.models.find((m) => m.id === wd.modelId);
-  const [head, setHead] = useState<string | null>(null);
-  const curHead = head ?? model?.head ?? '';
-  const heads = [...new Set(state.models.map((m) => m.head).filter(Boolean))];
-  const candidates = state.models.filter((m) => m.head === curHead);
+  const current = state.models.find((m) => m.id === wd.modelId);
+  const heads = (plugins.data ?? []).filter((p) => p.enabled && p.kinds.length);
+  const head = heads.find((p) => p.id === (picked ?? current?.head));
+  const kind = current && head?.kinds.some((k) => k.key === current.kind) ? current.kind : head?.kinds[0]?.key;
+  const kindInfo = head?.kinds.find((k) => k.key === kind);
 
-  const save = async (next: { modelId?: string; effort?: EffortLevel }) => {
+  // そのプラグインで選べるモデル。一覧を出せないプラグインは、設定にあるモデルだけ
+  const list = useQuery({
+    queryKey: ['work-default-models', kind],
+    queryFn: () => api.listModels(kind!),
+    enabled: !!head && !!kind && head.listModels,
+    staleTime: 60_000,
+  });
+  const configured = (settings.data?.models ?? []).filter((m) => m.kind === kind).map((m) => ({ name: m.name, label: m.label }));
+  const choices = list.data?.ok && list.data.models.length ? list.data.models : configured;
+  const curName = current && current.kind === kind ? current.name : undefined;
+  const options = curName !== undefined && !choices.some((c) => c.name === curName) ? [...choices, { name: curName, label: current!.label }] : choices;
+
+  const save = async (next: { kind?: string; name?: string; label?: string; effort?: EffortLevel; modelId?: string }) => {
     setError('');
     try {
       await api.saveWorkDefault(next);
       await qc.invalidateQueries({ queryKey: ['settings'] });
+      await qc.invalidateQueries({ queryKey: ['state'] });
     } catch (e) {
       setError((e as Error).message);
     }
@@ -33,28 +48,36 @@ export function WorkDefaultSection({ state }: { state: AppState }) {
       <div className="add-row">
         <select
           aria-label="プラグイン"
-          value={curHead}
+          value={head?.id ?? ''}
           onChange={(e) => {
-            setHead(e.target.value);
+            setPicked(e.target.value || null);
             void save({});
           }}
         >
           <option value="">未設定</option>
-          {heads.map((h) => (
-            <option key={h} value={h}>
-              {h}
+          {heads.map((p) => (
+            <option key={p.id} value={p.id}>
+              {p.label}
             </option>
           ))}
         </select>
-        <select aria-label="モデル" value={wd.modelId ?? ''} disabled={!curHead} onChange={(e) => void save({ modelId: e.target.value || undefined })}>
-          <option value="">選ぶ</option>
-          {candidates.map((m) => (
-            <option key={m.id} value={m.id}>
-              {m.name ? `${m.label}（${m.name}）` : m.label}
+        <select
+          aria-label="モデル"
+          disabled={!head}
+          value={curName ?? ''}
+          onChange={(e) => {
+            const c = options.find((o) => o.name === e.target.value);
+            if (c && kind) void save({ kind, name: c.name, label: c.label, effort: wd.effort });
+          }}
+        >
+          {curName === undefined && <option value="">{list.isLoading ? '読み込み中…' : '選ぶ'}</option>}
+          {options.map((o) => (
+            <option key={o.name} value={o.name}>
+              {o.label || '（頭の既定）'}
             </option>
           ))}
         </select>
-        {model?.effort && <EffortPicker value={wd.effort} onChange={(v) => void save({ modelId: wd.modelId, effort: v ?? undefined })} />}
+        {kindInfo?.effort && curName !== undefined && <EffortPicker value={wd.effort} onChange={(v) => void save({ modelId: wd.modelId, effort: v ?? undefined })} />}
       </div>
       {error && <p className="error small">{error}</p>}
     </div>

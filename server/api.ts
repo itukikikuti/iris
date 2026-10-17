@@ -316,7 +316,21 @@ export function startHttp(app: App): void {
     return c.json(s);
   });
   api.put('/settings/work-default', async (c) => {
-    saveWorkDefault(app.config, await c.req.json());
+    const b = await c.req.json();
+    // モデルは種類と名前で指せる。設定に無ければ足す
+    if (b.kind && b.modelId === undefined) {
+      const kind = String(b.kind);
+      const name = String(b.name ?? '').trim();
+      let m = app.config.models.find((x) => x.kind === kind && x.name === name);
+      if (!m) {
+        const id = `${kind}-${name.replace(/[^\w.-]+/g, '-') || 'default'}`;
+        const label = String(b.label ?? '').trim() || name || kind;
+        saveSettings(app.config, { models: [...app.config.models, { id, label, kind, name }], defaultModelId: app.config.defaultModelId });
+        m = app.config.models.find((x) => x.id === id)!;
+      }
+      b.modelId = m.id;
+    }
+    saveWorkDefault(app.config, b);
     app.touch();
     return c.json(getSettings(app.config));
   });
