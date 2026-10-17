@@ -22,6 +22,8 @@ services:
       # Claude Code の設定と記録も ~/.iris の中に置く（入れ物を作り直しても、メインが続きから再開できるように）
       CLAUDE_CONFIG_DIR: /home/node/.iris/.claude
       TZ: Asia/Tokyo
+      # 調べるときだけ: IRIS_RELAY_DEBUG=1 docker compose up -d で、中継の通り道をログに出す
+      IRIS_RELAY_DEBUG: ${IRIS_RELAY_DEBUG:-}
     volumes:
       # このリポジトリそのもの。セッションが iris 自身を直せるように、焼き込まずに差し込む
       - .:/app
