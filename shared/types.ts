@@ -282,6 +282,8 @@ export interface ModelSetting {
 export interface Settings {
   models: ModelSetting[];
   defaultModelId: string;
+  /** 作業セッションの既定（start_session でモデルを指さなかったとき） */
+  workDefault?: { modelId?: string; effort?: EffortLevel };
 }
 
 export interface CheckResult {

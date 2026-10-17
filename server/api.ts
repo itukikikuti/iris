@@ -8,7 +8,7 @@ import { serve } from '@hono/node-server';
 import { serveStatic } from '@hono/node-server/serve-static';
 import { EFFORT_LEVELS, IRIS_DEVICE_ID, type Device, type DeviceCheck, type EffortLevel } from '../shared/types.ts';
 import type { App } from './app.ts';
-import { APP_DIR, getSettings, saveSettings } from './config.ts';
+import { APP_DIR, getSettings, saveSettings, saveWorkDefault } from './config.ts';
 import fs from 'node:fs';
 import { DEVICE_ID, checkConnection, ensureKey } from './devices.ts';
 import { listFolder, mainDir, resolveInside } from './folder.ts';
@@ -314,6 +314,11 @@ export function startHttp(app: App): void {
     const s = saveSettings(app.config, await c.req.json());
     app.touch();
     return c.json(s);
+  });
+  api.put('/settings/work-default', async (c) => {
+    saveWorkDefault(app.config, await c.req.json());
+    app.touch();
+    return c.json(getSettings(app.config));
   });
   // モデルが実際に答えるか（そのモデルの頭のプラグインが確かめる）
   api.post('/settings/check-model', async (c) => {

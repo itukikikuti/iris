@@ -103,6 +103,7 @@ export const api = {
   savePluginSettings: (plugin: string, values: Record<string, string>) => req<PluginInfo[]>('PUT', `/api/plugins/${plugin}/settings`, values),
   settings: () => req<Settings>('GET', '/api/settings'),
   saveSettings: (s: Settings) => req<Settings>('PUT', '/api/settings', s),
+  saveWorkDefault: (w: NonNullable<Settings['workDefault']>) => req<Settings>('PUT', '/api/settings/work-default', w),
   checkModel: (model: ModelSetting) => req<CheckResult>('POST', '/api/settings/check-model', { model }),
   listModels: (kind: string) => req<{ ok: boolean; models: ModelChoice[]; message?: string }>('GET', `/api/settings/models/${encodeURIComponent(kind)}`),
 };

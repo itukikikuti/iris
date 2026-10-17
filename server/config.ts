@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
+import { EFFORT_LEVELS } from '../shared/types.ts';
 import { HOME_DIR, LEGACY_HOME_DIR, moveLegacyHome } from './migrate.ts';
 
 /** この仕組みのソースコードの場所 */
@@ -19,6 +20,11 @@ const ModelSchema = z.object({
   name: z.string().trim().default(''),
 });
 
+const WorkDefaultSchema = z.object({
+  modelId: z.string().optional(),
+  effort: z.enum(EFFORT_LEVELS).optional(),
+});
+
 const SettingsSchema = z
   .object({
     models: z.array(ModelSchema).min(1, 'モデルが1つも無い'),
@@ -27,11 +33,14 @@ const SettingsSchema = z
     plugins: z.array(z.string()).optional(),
     /** プラグインごとの設定（プラグインの画面で決める） */
     pluginSettings: z.record(z.string(), z.record(z.string(), z.string())).default({}),
+    /** start_session の既定（モデルを指さなかったときのモデルと、エフォート）。無ければ今まで通り */
+    workDefault: WorkDefaultSchema.optional(),
   })
   .refine((s) => s.models.some((m) => m.id === s.defaultModelId), { message: '既定のモデルが一覧に無い' })
   .refine((s) => new Set(s.models.map((m) => m.id)).size === s.models.length, { message: 'モデルのIDが重複している' });
 
 export type ModelConfig = z.infer<typeof ModelSchema>;
+export type WorkDefault = z.infer<typeof WorkDefaultSchema>;
 export type Settings = z.infer<typeof SettingsSchema>;
 
 export interface Config extends Settings {
@@ -127,6 +136,7 @@ export function loadConfig(): Config {
     defaultModelId: raw.defaultModelId ?? models[0].id,
     plugins: Array.isArray(raw.plugins) ? raw.plugins : undefined,
     pluginSettings,
+    workDefault: raw.workDefault,
   });
   return {
     ...settings,
@@ -141,8 +151,8 @@ export function loadConfig(): Config {
 }
 
 /** 設定画面で扱う分（モデルの一覧と既定） */
-export function getSettings(cfg: Config): { models: ModelConfig[]; defaultModelId: string } {
-  return { models: cfg.models, defaultModelId: cfg.defaultModelId };
+export function getSettings(cfg: Config): { models: ModelConfig[]; defaultModelId: string; workDefault: WorkDefault } {
+  return { models: cfg.models, defaultModelId: cfg.defaultModelId, workDefault: cfg.workDefault ?? {} };
 }
 
 /** config.json の一部を書き換える（もう使わない項目は書き戻さない） */
@@ -170,10 +180,22 @@ export function savePluginSettings(cfg: Config, id: string, values: Record<strin
 /** 設定画面からの変更を確かめて config.json に書き、動いている設定にもすぐ反映する */
 export function saveSettings(cfg: Config, input: unknown): ReturnType<typeof getSettings> {
   // 入れているプラグインとその設定は、設定画面からは変えない（プラグインの画面で変える）
-  const r = SettingsSchema.safeParse({ ...(input as object), plugins: cfg.plugins, pluginSettings: cfg.pluginSettings });
+  const r = SettingsSchema.safeParse({ ...(input as object), plugins: cfg.plugins, pluginSettings: cfg.pluginSettings, workDefault: cfg.workDefault });
   if (!r.success) throw new Error(r.error.issues.map((i) => i.message).join('、'));
   const { models, defaultModelId } = r.data;
   writeRaw({ models, defaultModelId });
   Object.assign(cfg, { models, defaultModelId });
   return getSettings(cfg);
+}
+
+/** 作業セッションの既定を変えて config.json に書く（空なら未設定に戻す） */
+export function saveWorkDefault(cfg: Config, input: unknown): WorkDefault {
+  const r = WorkDefaultSchema.safeParse(input);
+  if (!r.success) throw new Error(r.error.issues.map((i) => i.message).join('、'));
+  const { modelId, effort } = r.data;
+  if (modelId && !cfg.models.some((m) => m.id === modelId)) throw new Error(`知らないモデル: ${modelId}`);
+  const wd: WorkDefault = { ...(modelId ? { modelId } : {}), ...(effort ? { effort } : {}) };
+  cfg.workDefault = Object.keys(wd).length ? wd : undefined;
+  writeRaw({ workDefault: cfg.workDefault });
+  return wd;
 }
