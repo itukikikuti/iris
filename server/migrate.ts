@@ -26,39 +26,6 @@ export function moveLegacyHome(): string {
   }
 }
 
-/** Claude Code がセッションの記録を置く場所 */
-const claudeProjects = (): string => path.join(process.env.CLAUDE_CONFIG_DIR ?? path.join(os.homedir(), '.claude'), 'projects');
-
-/** 作業フォルダごとの記録の置き場所の名前（Claude Code と同じ決め方） */
-const projectName = (cwd: string): string => cwd.replace(/[^a-zA-Z0-9]/g, '-');
-
-/**
- * セッションの作業フォルダが変わったときに、Claude Code の記録（<ID>.jsonl と <ID>/）を新しい作業フォルダの側へ写す。
- * Claude Code は作業フォルダごとに記録を分けて持つので、写さないと続きから再開できない。
- */
-export function carrySessionRecord(sessionId: string, newCwd: string): boolean {
-  const root = claudeProjects();
-  const dest = path.join(root, projectName(newCwd));
-  if (fs.existsSync(path.join(dest, `${sessionId}.jsonl`))) return true;
-  let dirs: string[];
-  try {
-    dirs = fs.readdirSync(root);
-  } catch {
-    return false;
-  }
-  for (const d of dirs) {
-    const file = path.join(root, d, `${sessionId}.jsonl`);
-    if (!fs.existsSync(file)) continue;
-    fs.mkdirSync(dest, { recursive: true });
-    fs.copyFileSync(file, path.join(dest, `${sessionId}.jsonl`));
-    const sub = path.join(root, d, sessionId);
-    if (fs.existsSync(sub)) fs.cpSync(sub, path.join(dest, sessionId), { recursive: true });
-    console.log(`[iris] セッションの記録を新しい作業フォルダの側へ写した: ${sessionId}`);
-    return true;
-  }
-  return false;
-}
-
 /**
  * 頭をプラグインに分ける前のログインの置き場所から、プラグインの置き場所へ移す。
  *   Claude のトークン: <データ>/secrets.json の claudeToken → <データ>/plugins/claude/token

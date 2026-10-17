@@ -11,7 +11,6 @@ import { mainDir, resolveInside } from './folder.ts';
 import { mainToolReason, stopReason } from './hooks.ts';
 import { mainAppend, workAppend } from './prompts.ts';
 import { createMainTools, createWorkTools } from './tools.ts';
-import { carrySessionRecord } from './migrate.ts';
 import { projection } from './mirror.ts';
 import { resultMessage } from './tools.ts';
 import { readTurns, sessionDir, turnFile, turnsToText } from './transcript.ts';
@@ -61,7 +60,7 @@ export class Runner {
   start(): void {
     const { store, config } = this.app;
     // データの置き場所が移っていたら（~/.allama → ~/.iris）、メインの作業フォルダも移った先に合わせる。
-    // Claude Code の記録は作業フォルダごとに分かれているので、新しい側へ写してから切り替える（写せないと続きから再開できない）
+    // （Claude Code は作業フォルダが変わっても、同じ ID の会話を探して続きから再開できる）
     // 頭の欄が無い（頭を分ける前の）セッションは、Claude Code で、セッションと同じ ID の会話を続けていた
     for (const s of store.sessions) {
       if (!s.head && s.turns > 0) store.updateSession(s.id, { head: 'claude', headSessionId: s.headSessionId ?? s.id }, false);
@@ -70,8 +69,7 @@ export class Runner {
     const dir = mainDir(config);
     if (main && path.resolve(main.cwd) !== path.resolve(dir)) {
       fs.mkdirSync(dir, { recursive: true });
-      if (main.turns === 0 || (main.head ?? 'claude') !== 'claude' || carrySessionRecord(main.headSessionId ?? main.id, dir)) store.updateSession(main.id, { cwd: dir }, false);
-      else console.error(`[iris] メインの記録が見つからないので、作業フォルダは ${main.cwd} のままにする`);
+      store.updateSession(main.id, { cwd: dir }, false);
     }
     for (const s of store.sessions) {
       // 読みやすい記録が無い分を作っておく
