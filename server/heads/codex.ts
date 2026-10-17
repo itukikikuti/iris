@@ -83,7 +83,8 @@ function* toEvents(item: ThreadItem, phase: 'started' | 'completed'): Generator<
         yield use('TodoWrite', { todos: item.items.map((i) => ({ content: i.text, status: i.completed ? 'completed' : 'pending' })) });
       return;
     case 'error':
-      if (phase === 'completed') yield { type: 'system', subtype: 'notice', uuid: item.id, text: item.message };
+      // hook の信頼を飛ばしたことの知らせは、iris が自分で付けた指定なので出さない
+      if (phase === 'completed' && !item.message.includes('--dangerously-bypass-hook-trust')) yield { type: 'system', subtype: 'notice', uuid: item.id, text: item.message };
       return;
   }
 }
@@ -131,7 +132,8 @@ export const codexHead: Head = {
         env: { ...handEnv(process.env), CODEX_HOME: codexHome(config.dataDir) },
         config: {
           developer_instructions: isMain ? mainAppend(app) : workAppend(app, t.device),
-          mcp_servers: { iris: { url: ends.mcpUrl } },
+          // iris の道具は確認なしで使わせる（確認なし（approval never）のままだと、MCP の道具は呼ぶたびに断られる）
+          mcp_servers: { iris: { url: ends.mcpUrl, default_tools_approval_mode: process.env.IRIS_CODEX_MCP_APPROVAL ?? 'approve' } },
           ...(hooks ? { hooks } : {}),
           // メインには作業フォルダの AGENTS.md などを読ませない（利用者の設定を読ませないのと同じ）
           ...(isMain ? { project_doc_max_bytes: 0 } : {}),
