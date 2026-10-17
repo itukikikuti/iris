@@ -175,9 +175,12 @@ export const codexHead: Head = {
           } else if (ev.type === 'turn.completed') {
             usage = ev.usage;
           } else if (ev.type === 'turn.failed') {
-            throw new Error(ev.error.message);
+            // 理由が空のこともあるので、そのときは出来事を丸ごと出す
+            throw new Error(ev.error?.message || `ターンが失敗した: ${JSON.stringify(ev)}`);
           } else if (ev.type === 'error') {
-            throw new Error(ev.message);
+            // 「つなぎ直している」などの途中の知らせ。これだけでは失敗ではない（失敗なら turn.failed か、codex が終わる）
+            fs.appendFileSync(t.errFile, `${ev.message}\n`);
+            yield { type: 'system', subtype: 'notice', text: ev.message };
           }
         }
       };
@@ -188,7 +191,9 @@ export const codexHead: Head = {
       yield { type: 'result', subtype: 'success', is_error: false, result: lastText, num_turns: 1, duration_ms: Date.now() - started, usage };
     } catch (e) {
       if (t.abort.signal.aborted) throw e;
-      yield { type: 'result', subtype: 'error', is_error: true, result: (e as Error).message, duration_ms: Date.now() - started };
+      const msg = (e as Error).message || String(e) || '（理由が分からない）';
+      fs.appendFileSync(t.errFile, `${(e as Error).stack ?? msg}\n`);
+      yield { type: 'result', subtype: 'error', is_error: true, result: msg, duration_ms: Date.now() - started };
     } finally {
       ends.close();
     }
