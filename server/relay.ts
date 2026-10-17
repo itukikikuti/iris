@@ -43,7 +43,9 @@ function decodeBody(buf: Buffer, encoding: string | undefined): string {
 /** 本会話の送信か。題名づけなどの付随する送信には、メインの道具が載っていない（Codex は道具の名前の形が違うことがあるので、iris の start_session があるかでも見る） */
 export function isMainConversation(body: any): boolean {
   const names: string[] = Array.isArray(body?.tools) ? body.tools.map((t: any) => String(t?.name ?? t?.function?.name ?? '')) : [];
-  return names.some((n) => n.startsWith(MAIN_TOOL_PREFIX) || (/iris/.test(n) && /start_session/.test(n)));
+  if (names.some((n) => n.startsWith(MAIN_TOOL_PREFIX) || (/iris/.test(n) && /start_session/.test(n)))) return true;
+  // Codex は tools を送らず、約束（developer のメッセージ）を input の中に入れて送る。メインの約束には start_session が書いてある
+  return Array.isArray(body?.input) && body.input.some((i: any) => i?.role === 'developer' && JSON.stringify(i.content ?? '').includes('start_session'));
 }
 
 /** Codex（ChatGPT のログイン）の本来の送り先 */
