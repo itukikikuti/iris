@@ -69,10 +69,11 @@ export class Relay {
     fs.mkdirSync(path.join(this.dir, 'recent'), { recursive: true });
     return new Promise((resolve, reject) => {
       const server = http.createServer((req, res) => this.handle(req, res));
-      // Codex はまず WebSocket でつなごうとする。断ると普通の HTTP で送り直すので、中身を残せる HTTP の方に寄せる
+      // Codex はまず WebSocket でつなごうとする（設定で切っても試す）。断れば普通の HTTP で送り直すので、中身を残せる HTTP の方に寄せる
+      // 400 などで答えると Codex はそのターンをあきらめるが、つながらなかった（切られた）ときは HTTP で送り直す。なので黙って切る
       server.on('upgrade', (req, socket) => {
         if (process.env.IRIS_RELAY_DEBUG) console.log(`[iris] 中継: WebSocket を断った ${(req.url ?? '').replace(/^\/[0-9a-f]+/, '')}`);
-        socket.end('HTTP/1.1 400 Bad Request\r\nconnection: close\r\n\r\n');
+        socket.destroy();
       });
       server.on('error', reject);
       server.listen(0, '127.0.0.1', () => {
