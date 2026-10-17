@@ -1,64 +1,109 @@
-# allama
+# iris
 
-**記憶を作る。**
+**あなたのことを覚えている、1人の秘書。**
 
-LLM は知能、Claude Code はその知能をループさせて手を動かす仕組み。人間に近づけるためにいちばん足りないものが「記憶」だと考えて、allama はそれを作る。
+名前は、ギリシャ神話で女神ヘラのそばに仕え、言葉を届けて返事を持ち帰った虹の女神イリスから。
 
-最初はモデルの知識があるだけで、自分が誰か・相手が誰か・何をするかは何も知らない。体験したことが記憶になり、教えられたことが残り、そこから少しずつ育っていく。
+秘書（メインセッション）はあなたと話し、仕事を作業役（セッション）に振り、結果をまとめて返す。あなたにも決めてほしいことを回す。優秀に振る舞えるのは、あなたとのやり取りを覚えているから。
 
-## 記憶の働き
+記憶＝そのとき秘書に見えているもの。別の記憶の仕組み（データベース・埋め込み・整理）は持たない。メインセッションを1つだけ持ち、同じセッションをずっと再開し続ける。古いやり取りの要約は Claude Code の自動圧縮に任せる（標準の挙動のまま。iris からは指示を足さない）。
 
-| 働き | 人間なら | allama では |
-|---|---|---|
-| **覚える** | 体験は勝手に記憶される | ターンが終わるたびに、そのやり取りから「出来事」「知ったこと」「やり方」を取り出して保存する（自動） |
-| **思い出す** | きっかけがあると連想で浮かぶ | 新しいメッセージを手がかりに、意味の近い記憶を選んでプロンプトに添える（自動）。わざと思い出したいときは `remember` |
-| **整理する** | 眠っている間に整理される | 暇なときに、最近の記憶から傾向や気づきをまとめ、古くなった知識を置き換え、「記憶の核」（自分・相手・今大事なこと）を書き直す |
-| **薄れる** | 使わない記憶は薄れ、よく思い出すものは強くなる | 「覚えている度合い」が時間とともに下がり、自然には浮かびにくくなる。重要なもの・よく思い出すものほど下がりにくい。消えはしないので、探せば見つかる |
+## 役割
 
-- 保存先は SQLite の1ファイル（`~/.allama/memory.sqlite`）。全文検索（FTS5）と、意味で探すための埋め込み（Ollama の埋め込みモデル）を持つ。毎日1つ写しを取り、7日分残す。
-- 覚える・整理するのに使うモデルと、埋め込みモデルは設定画面で選ぶ。
-- 記憶の種類：出来事（episode）・知ったこと（fact）・やり方（procedure）・気づき（reflection）。
-- Claude Code 自身の自動メモリ（Markdown のメモ）は使わない。
-- 全セッションの記録そのものも `~/.allama/sessions/<ID>/transcript.md` に残る。
-- 画面から添えたファイルは `~/.allama/uploads/<日付>/` に置かれ、その絶対パスがそのままセッションへのメッセージに添えられる（セッションは Read で開ける）。1つ32MBまで。置いたファイルは自動では消えない。
+- **メインセッション**（記憶役）：ふだん人とやり取りするのはこれ。できることは2つだけ。
+  1. 新しいセッションを作って指示を渡す（必要ならあとから追加で送る）
+  2. 専用フォルダ（`~/.iris/main/`）の中のファイルを読み書きする。何に使うかは決めず、「自由に使ってよい」とだけ伝えている
+  - そのほかに Web の検索と取得ができる
+  - 渡す標準の道具は WebSearch・WebFetch・Read・Write・Edit・Grep・Glob だけ（シェルは渡さない）。ファイルの道具は、PreToolUse hook で専用フォルダの外を指したら断る（たどった先も確かめる）
+  - 利用者の Claude Code の設定（CLAUDE.md・プラグイン・hook）は何も読ませない
+- **作ったセッション**：実際の作業をする。制限はかけない（標準の道具も利用者の設定も使える）。
+  - 1ターンの終わりに必ず「結果」を1件だけ出す。種類は 完了／質問／途中 のどれかで、中身は1つの欄
+  - 結果はタスク画面に載り、メインにもメッセージとして届く
+  - 登録した**機器**（Ubuntu サーバーや Windows PC）の上で動かせる。メインが `start_session` で機器を指すと、そのセッションは SSH 越しにその機器の上で動き、その機器を操作する
+
+### 機器の上で動かすしくみ（[server/devices.ts](server/devices.ts)）
+
+```
+[iris] ─ start_session(device="winpc") ─▶ ssh winpc ─▶ Claude Code（Windows の上：PowerShell・ファイル・アプリ）
+   ▲                                                         │
+   └──── 結果（submit_result）・Stop hook・ToDo は標準入出力のやり取りで戻る ───┘
+```
+
+- Agent SDK の `spawnClaudeCodeProcess` で、Claude Code を「ssh で機器の上に起こす」に差し替えている。システムプロンプト・iris の道具・hook は標準入出力のやり取りで渡るので、SSH の上でもそのまま届く
+- 毎ターン、起こすための小さなスクリプト（Linux は sh、Windows は cmd）を機器に置いて実行する。Windows で PowerShell を通さないのは、標準出力を書き換えて流れを壊すため
+- 機器に要るもの：SSH サーバー・iris の公開鍵・Claude Code（iris と同じ版）・トークン。後ろの2つは、つながれば「機器」の画面のボタンで iris から入れられる
+- **トークン**は「設定」に一度登録し（`claude setup-token` で作る）、「トークンを配る」で機器の本人だけが読める所（`~/.config/iris/token`）に置く。毎回のスクリプトやコマンドラインには載せない
+- **Ollama のモデル**のときは、ssh の逆向きの転送（`-R`）で、機器から iris 側の Ollama に届くようにする（Ollama を外に出さなくてよい）
+- 機器の上のセッションからは、iris の記録や画面から預かったファイルは見えない（別の機械なので）
+- 画面を見てクリックする操作（GUI）はまだできない。SSH の中には画面が無いので、コマンド・ファイル・スクリプトでの操作になる
+
+### 結果が必ず1件になるしくみ
+
+1. 作ったセッションには `submit_result` という道具を渡す。1ターンに何回呼んでも、残るのは最後の1件
+2. ターンを終えようとしたとき（Stop hook）、このターンに `submit_result` が呼ばれたかをサーバーが確かめる。呼ばれていなければ一度だけ止めて呼ばせる（中身で判定はしない）
+3. それでも呼ばれなかったときや、エラー・中断で終わったときは、仕組みが最後の返答から「途中」の結果を作る（タスク画面ではそう分かるように出る）
 
 ## 画面
 
-- **タスク**：頼みごとを書いて新しいセッションを始める。質問・提案・報告・あなたのToDoに返事をする。どの欄にもファイルを添えられる（紙クリップのボタン）。
-- **セッション**：セッションの一覧と中身（思考・ツール・差分・サブエージェント）。下の欄から返信できる（ここにもファイルを添えられる）。
-- **記憶**：記憶の核、記憶の一覧と検索（覚えている度合い・思い出した回数・もとになった記憶）、処理の記録。今すぐ整理することもできる。
-- **設定**（右上の歯車）：Ollama の接続先、セッションのモデル（Ollama / Claude）、記憶に使うモデルと埋め込みモデル。
-- **Claude のとき**：セッションごとに考える量（エフォート：低い〜最大）を選べる。動いている最中でも切り替えられる。契約で使える量の残り（5時間・7日）が分かると、ヘッダーに出る。
+- **メイン**：メインセッションとのやり取り。モデルもここで切り替える（次のターンから）。
+- **タスク**：作ったセッションごとに、最新の結果を1件ずつ並べる。質問を上に。返事を書くとそのセッションに届く。「確認した」で下へ片づく。あなたのToDo（`add_user_todo`）もここ。
+- **セッション**：メインが作ったセッションの一覧と中身（思考・ツール・差分・サブエージェント）。下の欄から送れる。
+- **記憶**：
+  - **送られている中身**：メインに実際に送られている内容を、加工せずにそのまま見せる（整形・区切って見ることもできる）。メインの本会話の最新の送信で、題名づけなどの付随する送信は除く（「最近の送信」から見られる）
+  - **専用フォルダ**：ファイルの一覧と中身（Markdown は表示する）
+- **機器**：iris 自身（最初からあって既定。docker ならその入れ物）と、登録した機器。登録・確かめる・Claude Code を入れる・トークンを配る。iris の公開鍵と、Ubuntu／Windows のつなぎ方もここに出る。
+- **設定**（右上の歯車）：Claude のトークン、Ollama の接続先、モデルの一覧（Ollama / Claude）と既定のモデル。
+- **Claude のとき**：セッションごとに考える量（エフォート）を選べる。契約で使える量の残り（5時間・7日）が分かると、ヘッダーに出る。
+
+画面から添えたファイルは `~/.iris/uploads/<日付>/` に置かれ、その絶対パスがそのままセッションへのメッセージに添えられる。1つ32MBまで。
 
 ## しくみ
 
 ```
-画面 ─頼む/返事/返信─▶ サーバー ─ターンごとに─▶ Claude Code（Agent SDK）
-                         │    ▲                   │  ▲
-                         │    └── 道具（MCP）───────┘  │ システムプロンプト：
-                         │                              │  この仕組みの約束・記憶の核・思い出したこと
-                         ▼                              │
-                       記憶 ◀──── ターンが終わったら覚える ─┘
-                     （SQLite）── 暇なときに整理する
+画面 ─話す─▶ サーバー ─▶ メイン（Claude Code）─ANTHROPIC_BASE_URL─▶ 中継（127.0.0.1）─▶ Anthropic / Ollama
+                │              │  道具：専用フォルダ・セッションを作る/送る          │
+                │              ▼                                                    └ 送った中身を残す → 記憶画面
+                │        作ったセッション（Claude Code）─ 1ターンに1件の結果 ─▶ タスク画面・メイン
+                └─ 返事・送る ─┘
 ```
 
 - セッションは Claude Agent SDK の `query()` で動かす。1ターンごとに呼び、同じセッションIDで続きを再開する。
-- システムプロンプトは、調べても分からないこの仕組みの約束（数行）と、記憶の核、このメッセージをきっかけに思い出したことだけ（[server/head.ts](server/head.ts)）。人格や振る舞いの指示は含めない。
-- 道具は、Claude Code の標準にできないことだけ（[server/tools.ts](server/tools.ts)）：人に届ける（`ask_user`・`propose`・`report`・`add_user_todo`）、思い出す（`remember`）、残り続けるセッション（`start_session`・`send_to_session`）、目覚まし、仕組みの再起動（`restart_self`）。
-- 記憶の中身は [server/memory/](server/memory/)。
+- **中継**（[server/relay.ts](server/relay.ts)）：メインを起こすとき、`ANTHROPIC_BASE_URL` をサーバーの中の中継に向ける。中継は本来の送り先（メインのモデルが Ollama なら Ollama、そうでなければ Anthropic）へそのまま転送し、返答もストリームのまま素通しする。送った本文だけを `~/.iris/relay/` に残す（認証情報は残さない）。本会話かどうかは、送信にメインの道具（`mcp__iris__…`）が載っているかで見分ける。JSONL から組み立て直さないのは、圧縮で消えた分まで見えてしまうから。
+- システムプロンプトは Claude Code の標準に、この仕組みの約束を数行だけ足す（[server/prompts.ts](server/prompts.ts)）。人格や振る舞い、何を覚えるかの指示は含めない。
+- 道具は [server/tools.ts](server/tools.ts)。メイン：`delete_file`・`start_session`（機器を指せる。既定は iris 自身）・`send_to_session`（読む・書く・探すは標準の道具）。作ったセッション：`submit_result`・`add_user_todo`・`restart_self`。
+- 全セッションの記録は `~/.iris/sessions/<ID>/` に残る（`transcript.md` が読みやすい形）。Claude Code 自身の自動メモリ（Markdown のメモ）は使わない。
 
-## 入れ方（Ubuntu・sudo 不要）
+## 入れ方（docker）
+
+iris と Ollama を docker で動かす。リポジトリは入れ物に焼き込まず差し込むので、セッションが iris 自身を直して `restart_self` すると、入れ物が起き直して反映される。
 
 ```bash
-git clone https://github.com/itukikikuti/allama.git ~/allama
-cd ~/allama
-./deploy/install.sh        # Node.js 24・Claude Code・Ollama・埋め込みモデルを入れ、systemd で常駐させる
+git clone https://github.com/itukikikuti/iris.git ~/iris
+cd ~/iris
+mkdir -p ~/.iris                            # 先に作る（無いと docker が root の持ち物で作ってしまう）
+docker compose up -d --build
+docker compose exec ollama ollama signin    # Ollama のクラウドモデルを使うなら、初回だけ
+```
+
+`http://<マシンのIP>:3170` を開き、「設定」で Claude のトークンを登録する。機器は「機器」の画面で登録する（このマシン自身は、ホストを `host.docker.internal` にすれば登録できる）。
+
+- データ（設定・記録・メインの専用フォルダ・SSH 鍵・Claude Code の記録）はホストの `~/.iris` に置く。入れ物を作り直しても残る
+- ログ：`docker compose logs -f iris`
+- 入れ物の中は uid 1000 で動く（Claude Code は root では許可なしに動かせない）。ホストの `~/iris` と `~/.iris` も uid 1000 の持ち物にしておく
+- 同じネットワークの誰でも開けるので、家の外には出さない。合言葉をかけるなら `~/.iris/config.json` の `authToken`
+
+## 入れ方（Ubuntu・docker を使わない・sudo 不要）
+
+```bash
+git clone https://github.com/itukikikuti/iris.git ~/iris
+cd ~/iris
+./deploy/install.sh        # Node.js 24・Claude Code・Ollama を入れ、systemd で常駐させる
 ollama signin              # Ollama のクラウドモデルを使うなら、初回だけ
 ```
 
 `http://<マシンのIP>:3170` を開く（外から開くには `config.json` の `host` を `0.0.0.0` に）。モデルなどは画面の設定から変えられる。
 
-- ログ：`journalctl --user -u allama -f`
+- ログ：`journalctl --user -u iris -f`
 - ログアウト中も動かす：`sudo loginctl enable-linger "$USER"`（一度だけ）
 - Claude（Anthropic）のモデルを使うなら、一度 `claude` を起動してログインしておく
 - セッションは許可を求めずに動く。**root では動かさない**。
@@ -66,48 +111,47 @@ ollama signin              # Ollama のクラウドモデルを使うなら、�
 
 ## 入れ方（Windows・管理者不要）
 
-[リリース](https://github.com/itukikikuti/allama/releases/latest) から取ってくる。PowerShell は要らない。
+[リリース](https://github.com/itukikikuti/iris/releases/latest) から取ってくる。PowerShell は要らない。
 
-- **インストーラ**: `allama-<版>-win-x64-setup.exe` をダブルクリック
-- **持ち運びたいとき**: `allama-<版>-win-x64.zip` を書き込める場所に解凍して、`allama.exe` を叩く（インストール不要）
+- **インストーラ**: `iris-<版>-win-x64-setup.exe` をダブルクリック
+- **持ち運びたいとき**: `iris-<版>-win-x64.zip` を書き込める場所に解凍して、`iris.exe` を叩く（インストール不要）
 
 どちらも**初回の起動で、本体の依存（1GBほど）を自分で取ってくる**。窓に「初回の準備をしています…」と出て、5〜10分かかる。2回目からはすぐ開く。
 
-- 画面は `allama.exe` の窓に出る。トレイに常駐し、閉じても裏で動き続ける（終了はトレイの「終了」から）
+- 画面は `iris.exe` の窓に出る。トレイに常駐し、閉じても裏で動き続ける（終了はトレイの「終了」から）
 - **Linux の systemd がやっていたことは、この窓がやる**：落ちたら起こし直す、`restart_self` の受け皿になる、すぐ落ちる失敗が続いたら間隔を空ける
 - Node.js はアプリに同梱のものを使う（本体は Node 24 で動く）。Claude Code も本体の依存として、win32 版の `claude.exe` ごと入る
-- Git for Windows と Ollama は入っていないと働かない所がある（Git が無いと Bash 道具、Ollama が無いと記憶の埋め込み）。手で入れるなら公式のインストーラ、winget なら `winget install Git.Git Ollama.Ollama` のあと `ollama pull qwen3-embedding:0.6b`
-- ログ：`%APPDATA%\allama\allama.log`、記憶と設定：`%USERPROFILE%\.allama`（`config.json` もここ。だから新しい版に入れ替えても、モデルの設定は残る）
+- Git for Windows と Ollama は入っていないと働かない所がある（Git が無いと Bash 道具、Ollama が無いと Ollama のモデル）。手で入れるなら公式のインストーラ、winget なら `winget install Git.Git Ollama.Ollama`
+- ログ：`%APPDATA%\iris\iris.log`、データと設定：`%USERPROFILE%\.iris`（`config.json` もここ。だから新しい版に入れ替えても、モデルの設定は残る）
 - 窓は [desktop/](desktop/)。組むのは `desktop/` で `npm run build`（中身は [desktop/tools/build.mjs](desktop/tools/build.mjs) が決める）。**インストーラ（setup.exe）は本物の Windows でしか組めない**ので、配る物は GitHub Actions の `windows` ワークフローが組む。手元が Windows でなければ zip だけを組む（wine が無いと、中身の入っていない setup.exe が黙って出来るため）
 
 ### まとめて入れたいとき（PowerShell）
 
-`deploy/install.ps1` は、リリースの zip を `%LOCALAPPDATA%\allama` に置き、Git for Windows と Ollama を winget で入れ、依存も先に入れて、スタートメニューに登録する道具。窓が自分でやれるようになったので、もう必須ではない。
+`deploy/install.ps1` は、リリースの zip を `%LOCALAPPDATA%\iris` に置き、Git for Windows と Ollama を winget で入れ、依存も先に入れて、スタートメニューに登録する道具。窓が自分でやれるようになったので、もう必須ではない。
 
 ```powershell
-git clone https://github.com/itukikikuti/allama.git $env:USERPROFILE\allama
-cd $env:USERPROFILE\allama
+git clone https://github.com/itukikikuti/iris.git $env:USERPROFILE\iris
+cd $env:USERPROFILE\iris
 .\deploy\install.ps1
 ```
 
 ### 自分を改良させるには
 
-セッションは `~/allama` のソースを書き換え、`restart_self` で反映する。型チェック・画面のビルド・読み込みの確認が通ったときだけ、動いているセッションが区切りに来たところで再起動する。人が手で反映するときは `npm run restart`。
+セッションは `~/iris` のソースを書き換え、`restart_self` で反映する。型チェック・画面のビルド・読み込みの確認が通ったときだけ、動いているセッションが区切りに来たところで再起動する。人が手で反映するときは `npm run restart`。
 
 ## 設定（config.json）
 
-置き場所は `~/.allama/config.json`（記憶と同じ所。版のフォルダの外なので、入れ替えても残る）。環境変数 `ALLAMA_CONFIG` で別の場所を指せる。以前の版の `config.json`（本体のフォルダ）があれば、起動時に新しい場所へ移す。
+置き場所は `~/.iris/config.json`（データと同じ所。版のフォルダの外なので、入れ替えても残る）。環境変数 `IRIS_CONFIG` で別の場所を指せる。以前の版の `config.json`（本体のフォルダ）があれば、起動時に新しい場所へ移す。
 
 画面から変えられないもの：
 
 | 項目 | 意味 |
 | --- | --- |
 | `host` / `port` | 画面を開く場所（既定 `127.0.0.1:3170`） |
-| `dataDir` | 記憶とデータの置き場所（既定 `~/.allama`） |
-| `defaultCwd` | セッションの既定の作業フォルダ |
+| `dataDir` | データの置き場所（既定 `~/.iris`） |
+| `defaultCwd` | 作ったセッションの既定の作業フォルダ |
 | `timezone` | 時刻の表示に使う地域 |
 | `authToken` | 画面の合言葉（空なら無し） |
-| `fallbackPatrolHours` | 目覚ましが1つも無いとき、この時間後に起こす |
 
 ## 開発
 
@@ -128,7 +172,14 @@ MIT（[LICENSE](LICENSE)）。
 
 本体の依存（hono、Claude Code など）は配布物には入っていない。初回の起動で npm から取ってくるので、ライセンス文もそのときについてくる。
 
-## 以前の allama
+## 以前の名前（allama）
 
-このリポジトリには、以前の allama（あなたとAIの仕事を1つのタスクリストに集める Windows 向けの仕事管理 CLI、v0.2.1）の履歴も残っている。
-その最後の状態はコミット `3a22da1` で見られる。
+v0.4 までは allama という名前だった。
+
+- データの置き場所は `~/.allama` だった。起動したとき（窓・導入スクリプトも）、`~/.iris` が無ければ丸ごと `~/.iris` へ移す。`config.json` の `dataDir` が `~/.allama` のままなら `~/.iris` に直す。メインの作業フォルダが移った分、Claude Code の記録も新しい側へ写すので、メインは続きから再開できる。
+- Linux では `deploy/install.sh` をもう一度実行すると、`allama.service` を止めて外し、`iris.service` に入れ替える。
+- Windows の窓は別のアプリ（`%LOCALAPPDATA%\iris`）として入る。古い `%LOCALAPPDATA%\allama` とスタートメニューの allama は、要らなければ手で消してよい。
+
+記憶の仕組みがあった頃（v0.4 まで）のデータは、この版では使わない。起動したとき `~/.iris/state/` のセッション・タスク・目覚ましは `legacy-*.json` に退ける（セッションごとの記録 `sessions/<ID>/` はそのまま残る）。`memory.sqlite` と `backups/` も、もう読まない。
+
+さらに前の allama（あなたとAIの仕事を1つのタスクリストに集める Windows 向けの仕事管理 CLI、v0.2.1）の履歴も、このリポジトリに残っている。その最後の状態はコミット `3a22da1` で見られる。

@@ -1,17 +1,23 @@
 import type { AppState, ServerEvent } from '../shared/types.ts';
 import type { Config } from './config.ts';
-import { Memory } from './memory/index.ts';
+import { mainDir } from './folder.ts';
+import { irisDevice } from './devices.ts';
+import { McpHttp } from './mcp-http.ts';
+import { Plugins } from './plugins.ts';
+import { Relay } from './relay.ts';
 import { Runner } from './runner.ts';
-import { Scheduler } from './scheduler.ts';
 import { Store } from './store.ts';
 
 /** 体の部品をまとめたもの */
 export class App {
   config: Config;
   store: Store;
-  memory: Memory;
   runner: Runner;
-  scheduler: Scheduler;
+  relay: Relay;
+  /** iris の道具と hook を HTTP で出す入り口（Codex の頭が使う） */
+  mcpHttp = new McpHttp();
+  /** プラグイン（頭） */
+  plugins: Plugins;
   /** 画面（SSE）への送り口。接続ごとに1つ */
   clients = new Set<(data: string) => void>();
   private stateTimer: NodeJS.Timeout | undefined;
@@ -19,29 +25,31 @@ export class App {
   constructor(config: Config) {
     this.config = config;
     this.store = new Store(config.dataDir);
-    this.memory = new Memory(this);
+    this.plugins = new Plugins(this);
     this.runner = new Runner(this);
-    this.scheduler = new Scheduler(this);
+    this.relay = new Relay(this);
     this.store.on('change', () => this.touch());
   }
 
   state(): AppState {
     const { store, config } = this;
-    const sessions = [...store.sessions]
+    const sessions = store.sessions
+      .filter((s) => s.role === 'work')
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
       .filter((s, i) => i < 300 || s.status === 'running');
-    const closed = store.tasks
+    const closed = store.todos
       .filter((t) => t.status === 'done')
       .sort((a, b) => (b.closedAt ?? '').localeCompare(a.closedAt ?? ''))
       .slice(0, 100);
     return {
+      main: store.main(),
+      mainDir: mainDir(config),
       sessions,
-      tasks: [...store.tasks.filter((t) => t.status === 'open'), ...closed],
-      wakeups: [...store.wakeups].sort((a, b) => a.at.localeCompare(b.at)),
-      models: config.models.map(({ id, label, claude }) => ({ id, label, claude: claude !== undefined })),
+      devices: [irisDevice(config), ...store.devices],
+      results: store.results,
+      todos: [...store.todos.filter((t) => t.status === 'open'), ...closed],
+      models: this.plugins.models(),
       defaultModelId: config.defaultModelId,
-      defaultCwd: config.defaultCwd,
-      memory: this.memory.status(),
       rateLimits: store.rateLimits,
     };
   }

@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const vendor = path.resolve(here, '..', '..', 'vendor', 'node');
-const version = process.env.ALLAMA_NODE_VERSION ?? 'v24.21.0';
+const version = process.env.IRIS_NODE_VERSION ?? 'v24.21.0';
 const name = `node-${version}-win-x64`;
 
 if (fs.existsSync(path.join(vendor, 'node.exe'))) {
@@ -24,7 +24,7 @@ const res = await fetch(url);
 if (!res.ok) throw new Error(`取れなかった（HTTP ${res.status}）: ${url}`);
 const zip = Buffer.from(await res.arrayBuffer());
 
-const work = fs.mkdtempSync(path.join(os.tmpdir(), 'allama-node-'));
+const work = fs.mkdtempSync(path.join(os.tmpdir(), 'iris-node-'));
 const zipFile = path.join(work, `${name}.zip`);
 fs.writeFileSync(zipFile, zip);
 

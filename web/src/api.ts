@@ -1,20 +1,33 @@
 import type {
   AppState,
   CheckResult,
+  Device,
   EffortLevel,
-  MemoryItem,
-  MemoryLog,
+  FolderEntry,
   ModelSetting,
+  PluginInfo,
+  RelayEntry,
+  RelaySummary,
   ServerEvent,
   SessionMeta,
+  SessionResult,
   Settings,
-  Task,
+  Todo,
   TurnData,
   UploadedFile,
 } from '../../shared/types.ts';
 import { loadPref, savePref } from './util.ts';
 
 export class UnauthorizedError extends Error {}
+
+/** 画面からの Claude のログインの様子 */
+export interface LoginState {
+  status: 'idle' | 'starting' | 'waiting' | 'checking' | 'done' | 'error';
+  url?: string;
+  /** URL の先で入れるコード（Codex のように、iris が出したコードを URL の先で入れる頭） */
+  code?: string;
+  message?: string;
+}
 
 export const getToken = () => loadPref('token');
 export const setToken = (t: string) => savePref('token', t);
@@ -23,7 +36,7 @@ async function req<T>(method: string, url: string, body?: unknown): Promise<T> {
   const token = getToken();
   const res = await fetch(url, {
     method,
-    headers: { 'content-type': 'application/json', ...(token ? { 'x-allama-token': token } : {}) },
+    headers: { 'content-type': 'application/json', ...(token ? { 'x-iris-token': token } : {}) },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   if (res.status === 401) throw new UnauthorizedError('合言葉が必要');
@@ -39,7 +52,7 @@ export async function uploadFile(file: File): Promise<UploadedFile> {
   body.append('file', file, file.name);
   const res = await fetch('/api/uploads', {
     method: 'POST',
-    headers: token ? { 'x-allama-token': token } : {},
+    headers: token ? { 'x-iris-token': token } : {},
     body,
   });
   if (res.status === 401) throw new UnauthorizedError('合言葉が必要');
@@ -51,26 +64,43 @@ export async function uploadFile(file: File): Promise<UploadedFile> {
 export const api = {
   state: () => req<AppState>('GET', '/api/state'),
   transcript: (id: string) => req<{ session: SessionMeta; turns: TurnData[] }>('GET', `/api/sessions/${id}/transcript`),
-  startSession: (b: { message: string; modelId?: string; cwd?: string; files?: string[]; effort?: EffortLevel }) =>
-    req<SessionMeta>('POST', '/api/sessions', b),
+  sendMain: (text: string, files?: string[]) =>
+    req<{ result: 'started' | 'queued' }>('POST', '/api/main/message', { text, files }),
+  setMainModel: (modelId: string) => req<SessionMeta>('POST', '/api/main/model', { modelId }),
   setEffort: (id: string, effort: EffortLevel | null) => req<SessionMeta>('POST', `/api/sessions/${id}/effort`, { effort }),
-  answer: (taskId: string, b: { action?: string; text?: string; files?: string[] }) =>
-    req<Task>('POST', `/api/tasks/${taskId}/answer`, b),
   stop: (id: string) => req<{ ok: boolean }>('POST', `/api/sessions/${id}/stop`),
   sendMessage: (id: string, text: string, files?: string[]) =>
     req<{ result: 'started' | 'queued' }>('POST', `/api/sessions/${id}/message`, { text, files }),
+  answerResult: (sessionId: string, text: string, files?: string[]) =>
+    req<SessionResult>('POST', `/api/results/${sessionId}/answer`, { text, files }),
+  seenResult: (sessionId: string) => req<{ ok: boolean }>('POST', `/api/results/${sessionId}/seen`),
+  finishTodo: (id: string, text: string, files?: string[]) => req<Todo>('POST', `/api/todos/${id}/done`, { text, files }),
   upload: uploadFile,
-  memoryList: (q: string, kind: string) =>
-    req<MemoryItem[]>('GET', `/api/memory/list?limit=100&q=${encodeURIComponent(q)}&kind=${encodeURIComponent(kind)}`),
-  memoryItem: (id: string) => req<MemoryItem & { sourceItems: MemoryItem[] }>('GET', `/api/memory/item/${id}`),
-  memoryLogs: () => req<MemoryLog[]>('GET', '/api/memory/logs'),
-  consolidate: () => req<{ ok: boolean }>('POST', '/api/memory/consolidate'),
+  relayLatest: () => req<RelayEntry | null>('GET', '/api/relay/latest'),
+  relayRecent: () => req<RelaySummary[]>('GET', '/api/relay/recent'),
+  relayEntry: (id: string) => req<RelayEntry>('GET', `/api/relay/entry/${id}`),
+  mainFiles: () => req<FolderEntry[]>('GET', '/api/main/files'),
+  mainFile: (path: string) =>
+    req<{ path: string; size: number; mtime: string; text: string }>('GET', `/api/main/file?path=${encodeURIComponent(path)}`),
+  deviceKey: () => req<{ publicKey: string }>('GET', '/api/devices/key'),
+  addDevice: (d: Partial<Device>) => req<Device>('POST', '/api/devices', d),
+  updateDevice: (id: string, d: Partial<Device>) => req<Device>('PUT', `/api/devices/${id}`, d),
+  removeDevice: (id: string) => req<{ ok: boolean }>('DELETE', `/api/devices/${id}`),
+  checkDevice: (id: string) => req<Device>('POST', `/api/devices/${id}/check`),
+  installHead: (id: string, plugin: string) => req<{ device: Device; log: string }>('POST', `/api/devices/${id}/install/${plugin}`),
+  prepareHead: (id: string, plugin: string) => req<Device>('POST', `/api/devices/${id}/prepare/${plugin}`),
+  plugins: () => req<PluginInfo[]>('GET', '/api/plugins'),
+  setPlugin: (id: string, on: boolean) => req<PluginInfo[]>('POST', `/api/plugins/${id}/${on ? 'enable' : 'disable'}`),
+  loginState: (plugin: string) => req<LoginState>('GET', `/api/plugins/${plugin}/login`),
+  loginStart: (plugin: string) => req<LoginState>('POST', `/api/plugins/${plugin}/login/start`),
+  loginCode: (plugin: string, code: string) => req<LoginState>('POST', `/api/plugins/${plugin}/login/code`, { code }),
+  loginCancel: (plugin: string) => req<LoginState>('POST', `/api/plugins/${plugin}/login/cancel`),
+  setSecret: (plugin: string, value: string) => req<PluginInfo[]>('PUT', `/api/plugins/${plugin}/secret`, { value }),
+  prepareDevices: (plugin: string) => req<Record<string, string>>('POST', `/api/plugins/${plugin}/prepare-devices`),
   settings: () => req<Settings>('GET', '/api/settings'),
   saveSettings: (s: Settings) => req<Settings>('PUT', '/api/settings', s),
   checkOllama: (host: string) => req<CheckResult>('POST', '/api/settings/check-ollama', { host }),
   checkModel: (model: ModelSetting, host: string) => req<CheckResult>('POST', '/api/settings/check-model', { model, host }),
-  checkEmbed: (model: string, host: string) => req<CheckResult>('POST', '/api/settings/check-embed', { model, host }),
-  pull: (model: string, host: string) => req<CheckResult>('POST', '/api/settings/pull', { model, host }),
 };
 
 type Listener = (ev: ServerEvent) => void;

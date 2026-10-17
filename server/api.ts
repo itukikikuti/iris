@@ -6,17 +6,47 @@ import { Hono } from 'hono';
 import { streamSSE } from 'hono/streaming';
 import { serve } from '@hono/node-server';
 import { serveStatic } from '@hono/node-server/serve-static';
-import { EFFORT_LEVELS, type EffortLevel } from '../shared/types.ts';
+import { EFFORT_LEVELS, IRIS_DEVICE_ID, type Device, type DeviceCheck, type EffortLevel } from '../shared/types.ts';
 import type { App } from './app.ts';
 import { APP_DIR, getSettings, saveSettings } from './config.ts';
-import { checkModel, checkOllama } from './providers.ts';
+import fs from 'node:fs';
+import { DEVICE_ID, checkConnection, ensureKey } from './devices.ts';
+import { listFolder, mainDir, resolveInside } from './folder.ts';
 import { readTurns } from './transcript.ts';
-import { answerTask } from './tools.ts';
-import { attachmentNames, checkFiles, saveUpload, withAttachments } from './uploads.ts';
-import { retention } from './memory/index.ts';
-import { embed, pull } from './memory/ollama.ts';
+import { answerResult, finishTodo } from './tools.ts';
+import { checkFiles, saveUpload, withAttachments } from './uploads.ts';
+
+/** 記憶画面で開けるファイルの大きさ */
+const VIEW_LIMIT = 2 * 1024 * 1024;
 
 const WEB_DIST = path.relative(process.cwd(), path.join(APP_DIR, 'web', 'dist')) || '.';
+
+/** 画面から来た機器の登録を確かめて、保存する形にする */
+function toDevice(b: any): Omit<Device, 'createdAt'> {
+  const str = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
+  const id = str(b.id).toLowerCase();
+  if (!DEVICE_ID.test(id)) throw new Error('名前は英小文字・数字・- で（先頭は英数字、32文字まで）');
+  if (id === IRIS_DEVICE_ID) throw new Error(`「${IRIS_DEVICE_ID}」は iris 自身の名前なので使えない`);
+  const os = b.os === 'windows' ? 'windows' : b.os === 'linux' ? 'linux' : null;
+  if (!os) throw new Error('OS は linux か windows');
+  const host = str(b.host);
+  const user = str(b.user);
+  if (!/^[\w.:-]+$/.test(host)) throw new Error('ホストが空か、使えない文字がある');
+  if (!/^[\w.$-]+$/.test(user)) throw new Error('ユーザーが空か、使えない文字がある');
+  const port = b.port ? Number(b.port) : undefined;
+  if (port !== undefined && !(Number.isInteger(port) && port > 0 && port < 65536)) throw new Error('ポートが不正');
+  return {
+    id,
+    label: str(b.label) || id,
+    os,
+    host,
+    port,
+    user,
+    claudePath: str(b.claudePath) || undefined,
+    defaultCwd: str(b.defaultCwd) || undefined,
+    note: str(b.note) || undefined,
+  };
+}
 
 /** 知らないエフォートは受け付けない */
 const asEffort = (v: unknown): EffortLevel | undefined =>
@@ -25,10 +55,32 @@ const asEffort = (v: unknown): EffortLevel | undefined =>
 export function startHttp(app: App): void {
   const api = new Hono();
 
+  /** 機器を確かめる：SSH でつながるか、入れている頭（プラグイン）ごとに、その機器の上で動かせるか */
+  const checkDevice = async (d: Device): Promise<DeviceCheck> => {
+    const check = await checkConnection(app.config.dataDir, d);
+    if (!check.ok) return check;
+    const heads: DeviceCheck['heads'] = {};
+    for (const p of app.plugins.enabled()) {
+      if (!p.device) continue;
+      heads[p.id] = await p.device.status(d, app.plugins.host(p.id)).catch((e: Error) => ({ ready: false, message: e.message }));
+    }
+    return { ...check, heads };
+  };
+  const deviceOf = (id: string) => {
+    const d = app.store.device(id);
+    if (!d) throw new Error('機器が見つからない');
+    return d;
+  };
+  const pluginOf = (id: string) => {
+    const p = app.plugins.get(id);
+    if (!p) throw new Error(`プラグインが無い: ${id}`);
+    return p;
+  };
+
   // 合言葉（設定されているときだけ）
   api.use('*', async (c, next) => {
     const token = app.config.authToken;
-    if (token && c.req.header('x-allama-token') !== token && c.req.query('token') !== token) {
+    if (token && c.req.header('x-iris-token') !== token && c.req.query('token') !== token) {
       return c.json({ error: '合言葉が違う' }, 401);
     }
     await next();
@@ -58,21 +110,38 @@ export function startHttp(app: App): void {
     return c.json(await saveUpload(app.config, file));
   });
 
-  api.post('/sessions', async (c) => {
+  // ---- メイン ----
+  // メインへのメッセージ。メインがまだ無ければ作る。作業中なら区切りがついたときに届く
+  api.post('/main/message', async (c) => {
     const b = await c.req.json();
     const files = checkFiles(app.config, b.files);
-    const text = String(b.message ?? '').trim();
-    if (!text && !files.length) throw new Error('頼みたいことを書いて');
-    return c.json(
-      app.runner.createSession({
-        message: withAttachments(text, files),
-        title: text ? undefined : `添付: ${attachmentNames(files)}`,
-        modelId: b.modelId,
-        cwd: b.cwd,
-        effort: asEffort(b.effort),
-        trigger: 'user',
-      }),
-    );
+    const text = String(b.text ?? '').trim();
+    if (!text && !files.length) throw new Error('メッセージを書いて');
+    const main = app.runner.ensureMain();
+    return c.json({ result: app.runner.send(main.id, { text: withAttachments(text, files), source: 'user', at: new Date().toISOString() }) });
+  });
+
+  api.post('/main/model', async (c) => {
+    const b = await c.req.json();
+    return c.json(app.runner.setMainModel(String(b.modelId ?? '')));
+  });
+
+  // メインに実際に送られた中身（中継が残したもの）
+  api.get('/relay/latest', (c) => c.json(app.relay.latestMain() ?? null));
+  api.get('/relay/recent', (c) => c.json(app.relay.recent()));
+  api.get('/relay/entry/:id', (c) => {
+    const e = app.relay.entry(c.req.param('id'));
+    return e ? c.json(e) : c.json({ error: '無い' }, 404);
+  });
+
+  // メインの専用フォルダ（見るだけ）
+  api.get('/main/files', (c) => c.json(listFolder(mainDir(app.config))));
+  api.get('/main/file', (c) => {
+    const file = resolveInside(mainDir(app.config), c.req.query('path') ?? '');
+    const st = fs.statSync(file);
+    if (st.isDirectory()) throw new Error('フォルダは開けない');
+    if (st.size > VIEW_LIMIT) throw new Error(`大きすぎて開けない（${st.size}バイト）`);
+    return c.json({ path: c.req.query('path'), size: st.size, mtime: st.mtime.toISOString(), text: fs.readFileSync(file, 'utf8') });
   });
 
   api.get('/sessions/:id/transcript', (c) => {
@@ -109,8 +178,106 @@ export function startHttp(app: App): void {
     return c.json(app.runner.setEffort(c.req.param('id'), effort));
   });
 
-  api.post('/tasks/:id/answer', async (c) => c.json(answerTask(app, c.req.param('id'), await c.req.json())));
+  // タスク画面：結果への返事・確認、ToDo を済ませる
+  api.post('/results/:sessionId/answer', async (c) => c.json(answerResult(app, c.req.param('sessionId'), await c.req.json())));
+  api.post('/results/:sessionId/seen', (c) => {
+    app.store.updateResult(c.req.param('sessionId'), { seen: true });
+    return c.json({ ok: true });
+  });
+  api.post('/todos/:id/done', async (c) => c.json(finishTodo(app, c.req.param('id'), await c.req.json())));
 
+  // ---- 機器 ----
+  api.get('/devices/key', async (c) => c.json({ publicKey: await ensureKey(app.config.dataDir) }));
+  api.post('/devices', async (c) => {
+    const d = toDevice(await c.req.json());
+    return c.json(app.store.addDevice({ ...d, createdAt: new Date().toISOString() }));
+  });
+  api.put('/devices/:id', async (c) => {
+    const cur = app.store.device(c.req.param('id'));
+    if (!cur) throw new Error('機器が見つからない');
+    const d = toDevice({ ...(await c.req.json()), id: cur.id });
+    // つなぎ方が変わったら、前に確かめた結果は当てにならない
+    return c.json(app.store.updateDevice(cur.id, { ...d, check: undefined }));
+  });
+  api.delete('/devices/:id', (c) => c.json({ ok: app.store.removeDevice(c.req.param('id')) }));
+  api.post('/devices/:id/check', async (c) => {
+    const d = deviceOf(c.req.param('id'));
+    return c.json(app.store.updateDevice(d.id, { check: await checkDevice(d) }));
+  });
+  // その頭（プラグイン）を機器に入れる（Claude なら Claude Code を iris と同じ版で）
+  api.post('/devices/:id/install/:plugin', async (c) => {
+    const d = deviceOf(c.req.param('id'));
+    const p = pluginOf(c.req.param('plugin'));
+    if (!p.device?.install) throw new Error(`${p.label} は機器に入れられない`);
+    const log = await p.device.install(d, app.plugins.host(p.id));
+    return c.json({ device: app.store.updateDevice(d.id, { check: await checkDevice(d) }), log });
+  });
+  // その頭のログインを機器に配る（Claude ならトークン）
+  api.post('/devices/:id/prepare/:plugin', async (c) => {
+    const d = deviceOf(c.req.param('id'));
+    const p = pluginOf(c.req.param('plugin'));
+    if (!p.device?.prepare) throw new Error(`${p.label} には配るものが無い`);
+    await p.device.prepare(d, app.plugins.host(p.id));
+    return c.json(app.store.updateDevice(d.id, { check: await checkDevice(d) }));
+  });
+
+  // ---- プラグイン（頭）：入れる・外す・ログイン ----
+  api.get('/plugins', async (c) => c.json(await app.plugins.info()));
+  api.post('/plugins/:id/enable', async (c) => {
+    app.plugins.setEnabled(pluginOf(c.req.param('id')).id, true);
+    return c.json(await app.plugins.info());
+  });
+  api.post('/plugins/:id/disable', async (c) => {
+    app.plugins.setEnabled(pluginOf(c.req.param('id')).id, false);
+    return c.json(await app.plugins.info());
+  });
+  const loginOf = (id: string) => {
+    const p = pluginOf(id);
+    if (!p.login) throw new Error(`${p.label} にはログインが無い`);
+    return { p, login: p.login, host: app.plugins.host(p.id) };
+  };
+  api.get('/plugins/:id/login', (c) => c.json(loginOf(c.req.param('id')).login.state()));
+  api.post('/plugins/:id/login/start', async (c) => {
+    const { login, host } = loginOf(c.req.param('id'));
+    return c.json(await login.start(host));
+  });
+  // 画面から貼ってもらったコード（Claude）。トークンを預かったら、登録してある機器にも配る
+  api.post('/plugins/:id/login/code', async (c) => {
+    const { p, login } = loginOf(c.req.param('id'));
+    if (!login.submit) throw new Error(`${p.label} ではコードを貼らない`);
+    return c.json(login.submit(String((await c.req.json()).code ?? '')));
+  });
+  api.post('/plugins/:id/login/cancel', (c) => {
+    const { login } = loginOf(c.req.param('id'));
+    login.cancel();
+    return c.json(login.state());
+  });
+  // 手でトークンなどを貼る（書くだけ。中身は返さない）
+  api.put('/plugins/:id/secret', async (c) => {
+    const { p, login, host } = loginOf(c.req.param('id'));
+    if (!login.setSecret) throw new Error(`${p.label} には手で貼るものが無い`);
+    await login.setSecret(host, String((await c.req.json()).value ?? ''));
+    app.touch();
+    return c.json(await app.plugins.info());
+  });
+  // 登録してある機器に、その頭のログインを配り直す（ログインし直したあとに）
+  api.post('/plugins/:id/prepare-devices', async (c) => {
+    const p = pluginOf(c.req.param('id'));
+    if (!p.device?.prepare) throw new Error(`${p.label} には配るものが無い`);
+    const results: Record<string, string> = {};
+    for (const d of app.store.devices) {
+      try {
+        await p.device.prepare(d, app.plugins.host(p.id));
+        results[d.id] = '配った';
+      } catch (e) {
+        results[d.id] = (e as Error).message;
+      }
+      app.store.updateDevice(d.id, { check: await checkDevice(d) });
+    }
+    return c.json(results);
+  });
+
+  // 設定
   // 設定
   api.get('/settings', (c) => c.json(getSettings(app.config)));
   api.put('/settings', async (c) => {
@@ -118,54 +285,34 @@ export function startHttp(app: App): void {
     app.touch();
     return c.json(s);
   });
+  // Ollama につながるか
   api.post('/settings/check-ollama', async (c) => {
     const b = await c.req.json();
-    return c.json(await checkOllama(String(b.host ?? app.config.ollamaHost)));
-  });
-  api.post('/settings/check-model', async (c) => {
-    const b = await c.req.json();
-    return c.json(await checkModel(b.model ?? {}, String(b.host ?? app.config.ollamaHost)));
-  });
-
-  api.post('/settings/check-embed', async (c) => {
-    const b = await c.req.json();
+    const host = String(b.host ?? app.config.ollamaHost);
+    const base = (/^https?:\/\//.test(host) ? host : `http://${host}`).replace(/\/+$/, '');
     try {
-      const [v] = await embed(String(b.host ?? app.config.ollamaHost), String(b.model), ['テスト']);
-      return c.json({ ok: true, message: `使える（${v.length}次元）` });
+      const res = await fetch(`${base}/api/version`, { signal: AbortSignal.timeout(5000) });
+      if (!res.ok) return c.json({ ok: false, message: `応答が変（HTTP ${res.status}）` });
+      const v = (await res.json()) as { version?: string };
+      return c.json({ ok: true, message: `つながった（Ollama ${v.version ?? '?'}）` });
     } catch (e) {
-      const msg = (e as Error).message;
-      return c.json({ ok: false, message: /model .*not found/i.test(msg) ? 'まだ取ってきていない（「取得する」を押す）' : `使えない: ${msg}` });
+      return c.json({ ok: false, message: `つながらない: ${(e as Error).message}` });
     }
   });
-  api.post('/settings/pull', async (c) => {
+  // モデルが実際に答えるか（そのモデルの頭のプラグインが確かめる）
+  api.post('/settings/check-model', async (c) => {
     const b = await c.req.json();
-    await pull(String(b.host ?? app.config.ollamaHost), String(b.model));
-    return c.json({ ok: true, message: '取ってきた' });
+    const m = { kind: String(b.model?.kind ?? ''), name: String(b.model?.name ?? '') };
+    const found = app.plugins.forKind(m.kind);
+    if (!found) return c.json({ ok: false, message: `種類「${m.kind}」を動かすプラグインを入れていない` });
+    if (!found.plugin.checkModel) return c.json({ ok: true, message: '確かめる方法が無い' });
+    const host = app.plugins.host(found.plugin.id);
+    // 設定画面でまだ保存していない Ollama の場所でも確かめられるように
+    const probe = b.host ? { ...host, ollamaHost: String(b.host) } : host;
+    return c.json(await found.plugin.checkModel(m, probe));
   });
 
-  // 記憶（見るだけ。整理は今すぐ走らせられる）
-  api.get('/memory/status', (c) => c.json(app.memory.status()));
-  api.get('/memory/list', async (c) => {
-    const q = c.req.query('q')?.trim();
-    const kind = c.req.query('kind') || undefined;
-    const limit = Math.min(Number(c.req.query('limit')) || 50, 200);
-    if (q) return c.json(await app.memory.search(q, { limit, kind }));
-    const now = Date.now();
-    const items = app.memory.db.list({ kind, limit, offset: Number(c.req.query('offset')) || 0 });
-    return c.json(items.map((m) => ({ ...m, retention: retention(m, now) })));
-  });
-  api.get('/memory/logs', (c) => c.json(app.memory.db.logs(50)));
-  api.get('/memory/item/:id', (c) => {
-    const m = app.memory.db.get(c.req.param('id'));
-    if (!m) return c.json({ error: 'その記憶は無い' }, 404);
-    return c.json({ ...m, retention: retention(m), sourceItems: app.memory.db.getMany(m.sources ?? []) });
-  });
-  api.post('/memory/consolidate', (c) => {
-    void app.memory.consolidate();
-    return c.json({ ok: true });
-  });
-
-  // ~/.allama/files に置いた画像を返す。タスク画面の Markdown から、そのまま画像として読める
+  // ~/.iris/files に置いた画像を返す。画面の Markdown から、そのまま画像として読める
   api.get('/files/:name', async (c) => {
     const name = c.req.param('name');
     const ext = name.split('.').pop()?.toLowerCase() ?? '';

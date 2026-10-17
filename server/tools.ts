@@ -1,17 +1,58 @@
-// セッションから使う、この仕組みの道具（サーバーの中に置く MCP サーバー）と、タスク画面からの返事の処理。
-// Claude Code の標準の道具ではできないことだけを置く：人に届ける・残り続けるセッション・目覚まし・思い出す・仕組みの再起動。
+// セッションに渡す、この仕組みの道具（サーバーの中に置く MCP サーバー）と、タスク画面からの返事の処理。
+//   メイン … 専用フォルダの読み書きと、セッションを作る・送ることだけ（標準の道具は渡さない）
+//   作ったセッション … 結果を出す・あなたのToDo・仕組みの再起動（標準の道具はすべて使える）
 
-import { createSdkMcpServer, tool } from '@anthropic-ai/claude-agent-sdk';
+import fs from 'node:fs';
+import path from 'node:path';
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
-import type { Task, TaskKind } from '../shared/types.ts';
+import { IRIS_DEVICE_ID, RESULT_LABEL, type SessionResult, type Todo } from '../shared/types.ts';
+import { irisDevice } from './devices.ts';
 import type { App } from './app.ts';
-import { Memory } from './memory/index.ts';
+import { listFolder, mainDir, relInside, resolveInside } from './folder.ts';
 import { checkBody } from './self.ts';
-import { attachmentNames, checkFiles, withAttachments } from './uploads.ts';
-import { formatTime, nowIso, shortId } from './util.ts';
+import { checkFiles, withAttachments } from './uploads.ts';
+import { nowIso, shortId } from './util.ts';
 
-const text = (t: string) => ({ content: [{ type: 'text' as const, text: t }] });
-const fail = (t: string) => ({ content: [{ type: 'text' as const, text: t }], isError: true });
+type ToolResult = { content: { type: 'text'; text: string }[]; isError?: boolean };
+/** 道具1つ（名前・説明・入力の形・処理） */
+interface ToolDef {
+  name: string;
+  description: string;
+  shape: z.ZodRawShape;
+  handler: (args: any) => Promise<ToolResult>;
+}
+
+const tool = <S extends z.ZodRawShape>(name: string, description: string, shape: S, handler: (args: z.infer<z.ZodObject<S>>) => Promise<ToolResult>): ToolDef => ({
+  name,
+  description,
+  shape,
+  handler,
+});
+
+/** iris の道具の MCP サーバー。どの頭にも同じものを渡す（SDK の中に入れるか、HTTP で出すかは頭の側が決める） */
+function irisServer(tools: ToolDef[]): McpServer {
+  const server = new McpServer({ name: 'iris', version: '0.5.0' });
+  for (const t of tools) server.registerTool(t.name, { description: t.description, inputSchema: t.shape }, t.handler as any);
+  return server;
+}
+
+const text = (t: string): ToolResult => ({ content: [{ type: 'text', text: t }] });
+const fail = (t: string): ToolResult => ({ content: [{ type: 'text', text: t }], isError: true });
+
+/** 一度に読めるファイルの大きさ */
+const READ_LIMIT = 512 * 1024;
+
+/** 道具の中で投げられたものは、道具のエラーとして返す */
+const guard =
+  <A,>(fn: (a: A) => ToolResult | Promise<ToolResult>) =>
+  async (a: A) => {
+    try {
+      return await fn(a);
+    } catch (e) {
+      return fail((e as Error).message);
+    }
+  };
 
 function parseTime(s: string | undefined): string | undefined {
   if (!s) return undefined;
@@ -20,56 +61,186 @@ function parseTime(s: string | undefined): string | undefined {
   return new Date(ms).toISOString();
 }
 
-/** あるセッションのための道具一式 */
-export function createTools(app: App, sessionId: string) {
-  const { store, runner, config, memory } = app;
-  const me = () => store.session(sessionId)!;
-  const t = (iso: string) => formatTime(iso, config.timezone);
+/**
+ * メインセッションの道具。
+ * Claude の頭では、読む・書く・探すは標準の道具（専用フォルダの中だけに絞る）を使うので、ここには消すだけを置く。
+ * Codex の頭ではシェルを使わせないので、読む・書く・探すもここに置く
+ */
+export function createMainTools(app: App, sessionId: string, withFileTools = false) {
+  const { store, runner, config } = app;
+  const root = mainDir(config);
+  const at = (p: string) => resolveInside(root, p);
+  const models = config.models.map((m) => `${m.id}（${m.label}）`).join('、');
+  // 登録した機器。セッションをその機器の上で動かせる
+  // 使える機器。最初にあるのが iris 自身（既定）
+  const devices = [irisDevice(config), ...store.devices]
+    .map((d) => `- ${d.id}: ${d.label}（${d.os === 'windows' ? 'Windows' : 'Linux'}、作業フォルダの既定 ${d.defaultCwd || 'ホーム'}）${d.note ? ` … ${d.note}` : ''}`)
+    .join('\n');
 
-  const addTask = (kind: TaskKind, title: string, body?: string, extra: Partial<Task> = {}) => {
+  /** 専用フォルダの中を読む・書く・探す道具（Codex の頭のときだけ） */
+  const fileTools = () => [
+      tool(
+        'list_files',
+        `専用フォルダ（${root}）の中身を、下の階層まで並べる。`,
+        { path: z.string().optional().describe('並べるフォルダ（専用フォルダからの相対パス。省略で全体）') },
+        guard(async (a) => {
+          const items = listFolder(root, a.path ?? '');
+          if (!items.length) return text('（空）');
+          return text(items.map((e) => (e.dir ? `${e.path}/` : `${e.path}（${e.size}バイト）`)).join('\n'));
+        }),
+      ),
+      tool(
+        'read_file',
+        '専用フォルダの中のファイルを読む。',
+        {
+          path: z.string().describe('ファイル（専用フォルダからの相対パス）'),
+          offset: z.number().int().min(1).optional().describe('読み始める行（1から）'),
+          limit: z.number().int().min(1).optional().describe('読む行数'),
+        },
+        guard(async (a) => {
+          const file = at(a.path);
+          const st = fs.statSync(file);
+          if (st.isDirectory()) return fail('フォルダは読めない（list_files を使う）');
+          if (st.size > READ_LIMIT && !a.offset && !a.limit) return fail(`大きすぎる（${st.size}バイト）。offset と limit で分けて読む`);
+          const lines = fs.readFileSync(file, 'utf8').split('\n');
+          const from = (a.offset ?? 1) - 1;
+          const part = lines.slice(from, a.limit ? from + a.limit : undefined);
+          return text(part.join('\n') || '（空のファイル）');
+        }),
+      ),
+      tool(
+        'write_file',
+        '専用フォルダの中にファイルを書く（無ければ作り、あれば丸ごと置き換える）。途中のフォルダも作る。',
+        { path: z.string().describe('ファイル（専用フォルダからの相対パス）'), content: z.string().describe('中身') },
+        guard(async (a) => {
+          const file = at(a.path);
+          fs.mkdirSync(path.dirname(file), { recursive: true });
+          fs.writeFileSync(file, a.content);
+          return text(`書いた: ${relInside(root, file)}`);
+        }),
+      ),
+      tool(
+        'edit_file',
+        '専用フォルダの中のファイルの一部を置き換える。old_string はファイルの中でちょうど1か所に当たる必要がある（replace_all なら全部）。',
+        {
+          path: z.string().describe('ファイル（専用フォルダからの相対パス）'),
+          old_string: z.string().describe('置き換える前の文字列'),
+          new_string: z.string().describe('置き換えた後の文字列'),
+          replace_all: z.boolean().optional().describe('当たる所をすべて置き換える'),
+        },
+        guard(async (a) => {
+          const file = at(a.path);
+          const before = fs.readFileSync(file, 'utf8');
+          const count = before.split(a.old_string).length - 1;
+          if (!a.old_string || count === 0) return fail('old_string がファイルの中に無い');
+          if (count > 1 && !a.replace_all) return fail(`old_string が${count}か所に当たる。広げて1か所にするか、replace_all にする`);
+          const after = a.replace_all ? before.split(a.old_string).join(a.new_string) : before.replace(a.old_string, () => a.new_string);
+          fs.writeFileSync(file, after);
+          return text(`置き換えた（${a.replace_all ? count : 1}か所）: ${relInside(root, file)}`);
+        }),
+      ),
+    tool(
+      'search_files',
+      '専用フォルダの中のファイルから、文字列（正規表現）を探す。',
+      {
+        pattern: z.string().describe('探す正規表現'),
+        path: z.string().optional().describe('探すフォルダ（専用フォルダからの相対パス。省略で全体）'),
+      },
+      guard(async (a) => {
+        const re = new RegExp(a.pattern);
+        const hits: string[] = [];
+        for (const e of listFolder(root, a.path ?? '')) {
+          if (e.dir || e.size > READ_LIMIT) continue;
+          const lines = fs.readFileSync(at(e.path), 'utf8').split('\n');
+          lines.forEach((l, i) => {
+            if (hits.length < 200 && re.test(l)) hits.push(`${e.path}:${i + 1}: ${l.slice(0, 300)}`);
+          });
+        }
+        return text(hits.join('\n') || '見つからなかった');
+      }),
+    ),
+  ];
+
+  return irisServer([
+      // ---- 専用フォルダ ----
+      ...(withFileTools ? fileTools() : []),
+      tool(
+        'delete_file',
+        '専用フォルダの中のファイルかフォルダを消す（フォルダは中身ごと）。',
+        { path: z.string().describe('ファイルかフォルダ（専用フォルダからの相対パス）') },
+        guard(async (a) => {
+          const file = at(a.path);
+          if (file === fs.realpathSync(root)) return fail('専用フォルダそのものは消せない');
+          if (!fs.existsSync(file)) return fail('無い');
+          fs.rmSync(file, { recursive: true, force: true });
+          return text(`消した: ${relInside(root, file)}`);
+        }),
+      ),
+
+      // ---- セッション ----
+      tool(
+        'start_session',
+        `新しいセッションを作って、指示を渡して動かす。セッションは専用フォルダの外でも、標準の道具（シェル・ファイル・Web など）で何でもできる。セッションがターンを終えるたびに、その結果（完了・質問・途中のどれか）がこの会話に届く。使えるモデル: ${models}\n\n` +
+          `セッションは device で指した機器の上で動き、その機器を操作する。使える機器:\n${devices}`,
+        {
+          prompt: z.string().describe('そのセッションに渡す指示'),
+          title: z.string().optional().describe('題名'),
+          device: z.string().optional().describe(`動かす機器の名前（省略すると ${IRIS_DEVICE_ID}）`),
+          cwd: z.string().optional().describe(`作業フォルダ（絶対パス。機器を指したときはその機器の上のパス。省略時は機器の既定、iris 自身なら ${config.defaultCwd}）`),
+          model_id: z.string().optional().describe(`モデルID（省略時は ${config.defaultModelId}）`),
+        },
+        guard(async (a) => {
+          const s = runner.createSession({ message: a.prompt, title: a.title, cwd: a.cwd, modelId: a.model_id, deviceId: a.device, parentId: sessionId });
+          const where = s.deviceId ? `、機器「${store.device(s.deviceId)?.label ?? s.deviceId}」の上` : '';
+          return text(`セッションを作った（session_id=${s.id}、題名「${s.title}」${where}）。結果はこの会話に届く。`);
+        }),
+      ),
+      tool(
+        'send_to_session',
+        '作ったセッションにメッセージを送る。相手が作業中なら、区切りがついたときに届く。',
+        { session_id: z.string().describe('セッションID'), message: z.string().describe('メッセージ') },
+        guard(async (a) => {
+          const target = store.session(a.session_id);
+          if (!target || target.role === 'main') return fail(`セッションが見つからない: ${a.session_id}`);
+          const r = runner.send(target.id, { text: a.message, source: 'session', at: nowIso(), fromSessionId: sessionId });
+          return text(r === 'queued' ? '相手は作業中なので、区切りがついたら届く。' : '届けた（相手が動き出した）。');
+        }),
+      ),
+  ]);
+}
+
+/** メインが作ったセッションの道具 */
+export function createWorkTools(app: App, sessionId: string) {
+  const { store, runner } = app;
+
+  const addTodo = (title: string, body?: string, due?: string): Todo => {
     const now = nowIso();
-    return store.addTask({
+    return store.addTodo({
       id: shortId(),
       sessionId,
-      kind,
       title: title.trim(),
       body: body?.trim() || undefined,
+      due,
       status: 'open',
       createdAt: now,
       updatedAt: now,
-      ...extra,
     });
   };
 
-  return createSdkMcpServer({
-    name: 'allama',
-    version: '0.2.0',
-    tools: [
-      // ---- 人に届ける（タスク画面に載る） ----
+  return irisServer([
       tool(
-        'ask_user',
-        '画面の向こうの人に質問する。タスク画面に載り、その人がこのセッションを見ていなくても届く。返事はこのセッションへのメッセージとして届く。',
+        'submit_result',
+        'このターンの結果を出す。ターンを終える前に必ず1回呼ぶ（何回か呼んだら最後の1件だけが残る）。結果はタスク画面に載り、このセッションを作ったメインセッションにも届く。呼んだら、そのままターンを終える。',
         {
-          question: z.string().describe('質問（短く）'),
-          detail: z.string().optional().describe('補足。Markdown可'),
-          options: z.array(z.string()).optional().describe('選択肢（任意）。自由回答もできる'),
+          kind: z
+            .enum(['done', 'question', 'progress'])
+            .describe('done=頼まれたことが済んだ / question=返事が無いと進めない / progress=途中（区切りの報告）'),
+          body: z.string().describe('中身。Markdown可。これだけ読んで分かるように書く'),
         },
-        async (a) => {
-          const task = addTask('question', a.question, a.detail, { options: a.options?.length ? a.options : undefined });
-          return text(`タスク画面に質問を載せた（task_id=${task.id}）。返事はこのセッションへのメッセージとして届く。`);
-        },
-      ),
-      tool(
-        'propose',
-        '「これをやろうか？」という提案をタスク画面に載せる。「やって／やめて」とコメントが、このセッションに届く。',
-        { title: z.string().describe('提案（短く）'), detail: z.string().optional().describe('中身。Markdown可') },
-        async (a) => text(`タスク画面に提案を載せた（task_id=${addTask('proposal', a.title, a.detail).id}）。`),
-      ),
-      tool(
-        'report',
-        '報告をタスク画面に載せる。その人がコメントを書いたときだけ、このセッションに届く。',
-        { title: z.string().describe('報告（短く）'), detail: z.string().optional().describe('詳細。Markdown可') },
-        async (a) => text(`タスク画面に報告を載せた（task_id=${addTask('report', a.title, a.detail).id}）。`),
+        guard(async (a) => {
+          runner.submitResult(sessionId, a.kind, a.body);
+          return text(`結果（${RESULT_LABEL[a.kind]}）を出した。このままターンを終えてよい。`);
+        }),
       ),
       tool(
         'add_user_todo',
@@ -79,114 +250,8 @@ export function createTools(app: App, sessionId: string) {
           detail: z.string().optional().describe('補足'),
           due: z.string().optional().describe('期限（ISO 8601。例: 2026-10-01T18:00:00+09:00）'),
         },
-        async (a) => text(`ToDoを載せた（task_id=${addTask('todo', a.title, a.detail, { due: parseTime(a.due) }).id}）。`),
+        guard(async (a) => text(`ToDoを載せた（todo_id=${addTodo(a.title, a.detail, parseTime(a.due)).id}）。`)),
       ),
-
-      // ---- 思い出す ----
-      tool(
-        'remember',
-        '記憶をわざと探して思い出す。意味の近さと言葉の一致で探す。自然には浮かばなくなった薄れた記憶や、新しいことに置き換えられた古い記憶も見つかる。',
-        {
-          query: z.string().describe('思い出したいこと'),
-          kind: z.enum(['episode', 'fact', 'procedure', 'reflection']).optional().describe('記憶の種類で絞る（任意）'),
-          limit: z.number().optional().describe('最大件数（既定15）'),
-        },
-        async (a) => {
-          const items = await memory.search(a.query, { limit: a.limit ?? 15, kind: a.kind, touch: true });
-          if (!items.length) return text('思い出せなかった。');
-          return text(
-            items
-              .map((m) => `${Memory.format([m], config.timezone)}${m.supersededBy ? '（以前のこと。今は置き換えられている）' : ''}`)
-              .join('\n'),
-          );
-        },
-      ),
-
-      // ---- 残り続けるセッション ----
-      tool(
-        'start_session',
-        '新しいセッションを始めて、並行して進める。Agent（サブエージェント）と違い、このターンが終わっても残り続け、セッション画面に並び、あとから続きを頼める。',
-        {
-          prompt: z.string().describe('そのセッションに渡すメッセージ'),
-          title: z.string().optional().describe('題名'),
-          cwd: z.string().optional().describe('作業フォルダ（絶対パス。省略時は既定）'),
-          model_id: z.string().optional().describe('モデルID（省略時は既定）'),
-        },
-        async (a) => {
-          const s = runner.createSession({
-            message: `【セッション「${me().title}」（id=${sessionId}）から】\n${a.prompt}`,
-            title: a.title,
-            cwd: a.cwd,
-            modelId: a.model_id,
-            trigger: 'session',
-            parentId: sessionId,
-          });
-          return text(`新しいセッションを始めた（session_id=${s.id}、題名「${s.title}」）。`);
-        },
-      ),
-      tool(
-        'send_to_session',
-        'この仕組みの別のセッションにメッセージを送る（SendMessage はサブエージェント用で、こちらとは別物）。相手が作業中なら、区切りがついたときに届く。',
-        { session_id: z.string().describe('セッションID'), message: z.string().describe('メッセージ') },
-        async (a) => {
-          const target = store.session(a.session_id);
-          if (!target) return fail(`セッションが見つからない: ${a.session_id}`);
-          if (target.id === sessionId) return fail('自分自身には送れない');
-          const r = runner.send(target.id, {
-            text: `【別のセッション「${me().title}」（id=${sessionId}）から】\n${a.message}`,
-            source: 'session',
-            at: nowIso(),
-            fromSessionId: sessionId,
-          });
-          return text(r === 'queued' ? '相手は作業中なので、区切りがついたら届く。' : '届けた（相手が動き出した）。');
-        },
-      ),
-
-      // ---- 時間 ----
-      tool(
-        'schedule_wakeup',
-        '指定の時刻に起こしてもらう。このセッションが終わっていても鳴る。session_id を指定するとそのセッションの続きとして、省略すると新しいセッションとして起きる。',
-        {
-          prompt: z.string().describe('起きたときに届くメッセージ'),
-          at: z.string().optional().describe('時刻（ISO 8601）'),
-          in_minutes: z.number().optional().describe('今から何分後か（at の代わり）'),
-          every_minutes: z.number().min(5).optional().describe('繰り返す間隔（分、5以上）。省略すると1回きり'),
-          session_id: z.string().optional().describe('続きとして起こすセッション（任意）'),
-          model_id: z.string().optional().describe('新しいセッションのモデル（任意）'),
-        },
-        async (a) => {
-          if (!a.at === !a.in_minutes) return fail('at か in_minutes のどちらか一方だけを指定する');
-          if (a.session_id && !store.session(a.session_id)) return fail(`セッションが見つからない: ${a.session_id}`);
-          const at = a.at ? parseTime(a.at)! : new Date(Date.now() + a.in_minutes! * 60_000).toISOString();
-          // 過去の時刻だとすぐに鳴ってしまう。時刻の計算違いのことが多いので、今の時刻を添えて返す
-          if (Date.parse(at) < Date.now() - 60_000) return fail(`過去の時刻になっている: ${t(at)}（今は ${t(nowIso())}）`);
-          const w = store.addWakeup({
-            id: shortId(),
-            at,
-            prompt: a.prompt,
-            everyMinutes: a.every_minutes,
-            sessionId: a.session_id ? store.session(a.session_id)!.id : undefined,
-            modelId: a.model_id,
-            createdBy: sessionId,
-            createdAt: nowIso(),
-          });
-          return text(`目覚ましを予定した: ${t(w.at)}${w.everyMinutes ? `（${w.everyMinutes}分ごと）` : ''}（wakeup_id=${w.id}）`);
-        },
-      ),
-      tool('list_wakeups', '予定している目覚ましの一覧を見る。', {}, async () => {
-        const ws = [...store.wakeups].sort((x, y) => x.at.localeCompare(y.at));
-        if (!ws.length) return text('予定している目覚ましは無い。');
-        return text(
-          ws
-            .map((w) => `- ${t(w.at)}${w.everyMinutes ? `（${w.everyMinutes}分ごと）` : ''} ／ wakeup_id=${w.id}\n  ${w.prompt.replace(/\n/g, '\n  ')}`)
-            .join('\n'),
-        );
-      }),
-      tool('cancel_wakeup', '目覚ましを取り消す。', { wakeup_id: z.string().describe('目覚ましID') }, async (a) =>
-        text(store.removeWakeup(a.wakeup_id) ? '取り消した。' : 'その目覚ましは無い。'),
-      ),
-
-      // ---- 仕組み ----
       tool(
         'restart_self',
         'この仕組みのソースコードを書き換えたあと、変更を反映するために仕組みを再起動する。型チェック・画面のビルド・読み込みの確認がすべて通ったときだけ、動いているすべてのセッションが区切りに来たところで再起動する（このセッションもこのターンを終えてから）。',
@@ -198,58 +263,49 @@ export function createTools(app: App, sessionId: string) {
           return text(`確認が通った。動いているセッションが区切りに来たら再起動する。\n${r.log}`);
         },
       ),
-    ],
-  });
+  ]);
 }
 
-export interface AnswerBody {
-  action?: 'answer' | 'approve' | 'reject' | 'ack' | 'done';
-  text?: string;
-  /** 画面から預かったファイルのパス */
-  files?: string[];
+/** メインに届ける、作ったセッションの結果の文 */
+export function resultMessage(app: App, r: SessionResult): string {
+  const s = app.store.session(r.sessionId);
+  const note = r.auto ? '（セッションが結果を出さなかったので、仕組みが代わりに作った）' : '';
+  return `【セッション「${s?.title ?? ''}」（session_id=${r.sessionId}）の結果：${RESULT_LABEL[r.kind]}】${note}\n${r.body}`;
 }
 
-/** タスク画面からの返事。必要ならタスクに紐づくセッションへメッセージを送る */
-export function answerTask(app: App, taskId: string, body: AnswerBody): Task {
-  const { store, runner } = app;
-  const task = store.task(taskId);
-  if (!task) throw new Error('タスクが見つからない');
-  if (task.status === 'done') throw new Error('このタスクはもう閉じている');
+/** タスク画面から、結果への返事をそのセッションに送る */
+export function answerResult(app: App, sessionId: string, body: { text?: string; files?: string[] }): SessionResult {
+  const { store, runner, config } = app;
+  const r = store.result(sessionId);
+  if (!r) throw new Error('結果が見つからない');
   const t = body.text?.trim() ?? '';
-  const files = checkFiles(app.config, body.files);
-  const names = attachmentNames(files);
-  let answer: string;
-  let message: string | undefined;
+  const files = checkFiles(config, body.files);
+  if (!t && !files.length) throw new Error('返事を入力して');
+  runner.send(sessionId, {
+    text: withAttachments(`【タスク画面からの返事】（${RESULT_LABEL[r.kind]}「${r.body.split('\n')[0].slice(0, 60)}」に）\n${t}`, files),
+    source: 'answer',
+    at: nowIso(),
+  });
+  store.updateResult(sessionId, { seen: true });
+  return store.result(sessionId)!;
+}
 
-  switch (task.kind) {
-    case 'question':
-      if (!t && !files.length) throw new Error('返事を入力して');
-      answer = t || `添付: ${names}`;
-      message = withAttachments(`【タスク画面からの返事】\n質問: ${task.title}\n返事: ${answer}`, files);
-      break;
-    case 'proposal': {
-      const verdict = body.action === 'reject' ? 'やめておいて' : 'やって';
-      answer = verdict + (t ? `（${t}）` : '');
-      message = withAttachments(
-        `【提案への返事】\n提案: ${task.title}\n返事: ${verdict}${t ? `\nコメント: ${t}` : ''}`,
-        files,
-      );
-      break;
-    }
-    case 'report':
-      answer = t || '確認した';
-      if (t || files.length) message = withAttachments(`【報告への返事】\n報告: ${task.title}\n返事: ${answer}`, files);
-      break;
-    case 'todo':
-      answer = t || '完了';
-      if (t || files.length)
-        message = withAttachments(`【ToDoについて】\nToDo: ${task.title}\n完了した。${t ? `コメント: ${t}` : ''}`, files);
-      break;
-  }
-
-  const updated = store.updateTask(task.id, { status: 'done', answer, closedAt: nowIso() });
-  if (message && store.session(task.sessionId)) {
-    runner.send(task.sessionId, { text: `${message}\n（task_id=${task.id}）`, source: 'answer', at: nowIso() });
+/** あなたのToDoを済ませる。ひとこと添えたら、そのセッションに届ける */
+export function finishTodo(app: App, id: string, body: { text?: string; files?: string[] }): Todo {
+  const { store, runner, config } = app;
+  const todo = store.todo(id);
+  if (!todo) throw new Error('ToDoが見つからない');
+  if (todo.status === 'done') throw new Error('このToDoはもう済んでいる');
+  const t = body.text?.trim() ?? '';
+  const files = checkFiles(config, body.files);
+  const updated = store.updateTodo(id, { status: 'done', answer: t || '完了', closedAt: nowIso() });
+  if ((t || files.length) && store.session(todo.sessionId)) {
+    runner.send(todo.sessionId, {
+      text: withAttachments(`【ToDoについて】\nToDo: ${todo.title}\n完了した。${t ? `コメント: ${t}` : ''}\n（todo_id=${todo.id}）`, files),
+      source: 'answer',
+      at: nowIso(),
+    });
   }
   return updated;
 }
+

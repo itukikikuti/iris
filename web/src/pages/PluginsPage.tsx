@@ -1,0 +1,215 @@
+import { useCallback, useEffect, useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { CircleAlert, CircleCheck, Loader2, Puzzle } from 'lucide-react';
+import type { PluginInfo } from '../../../shared/types.ts';
+import { api, type LoginState } from '../api.ts';
+import { cx } from '../util.ts';
+
+/** プラグイン（頭）。入れてログインすると、そのプラグインのモデルでメインやセッションが動く */
+export function PluginsPage() {
+  const plugins = useQuery({ queryKey: ['plugins'], queryFn: api.plugins });
+  return (
+    <div className="page settings plugins">
+      <h2>プラグイン</h2>
+      <p className="muted small">
+        メインや作ったセッションを、実際に考えて動かす「頭」。入れてログインすると、設定でそのプラグインのモデルを選べるようになる。メインの頭を替えると、これまでの会話の写しを新しい頭に渡して続ける。
+      </p>
+      {plugins.error && <div className="error-box">{(plugins.error as Error).message}</div>}
+      {plugins.data?.map((p) => <PluginCard key={p.id} plugin={p} />)}
+    </div>
+  );
+}
+
+function PluginCard({ plugin: p }: { plugin: PluginInfo }) {
+  const qc = useQueryClient();
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const [note, setNote] = useState('');
+  const refresh = useCallback(() => void qc.invalidateQueries({ queryKey: ['plugins'] }), [qc]);
+  const act = async (fn: () => Promise<unknown>) => {
+    setBusy(true);
+    setErr('');
+    setNote('');
+    try {
+      await fn();
+      refresh();
+    } catch (e) {
+      setErr((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className={cx('card plugin', !p.enabled && 'off')}>
+      <div className="device-head">
+        <Puzzle size={16} />
+        <strong>{p.label}</strong>
+        <code className="muted small">{p.id}</code>
+        <span className="muted small">モデルの種類: {p.kinds.map((k) => k.label).join('・')}</span>
+        <span className="spacer" />
+        <button type="button" className={cx(!p.enabled && 'primary')} disabled={busy} onClick={() => void act(() => api.setPlugin(p.id, !p.enabled))}>
+          {p.enabled ? '外す' : '入れる'}
+        </button>
+      </div>
+      {p.enabled && (
+        <>
+          <div className={cx('check', p.loggedIn ? 'ok' : 'ng')}>
+            {p.loggedIn ? <CircleCheck size={13} /> : <CircleAlert size={13} />} {p.login ? (p.loggedIn ? 'ログインしてある' : 'まだログインしていない') : 'ログインは要らない'}
+          </div>
+          {p.login && <PluginLogin plugin={p} onDone={refresh} />}
+          {p.login?.secret && <SecretField plugin={p} onDone={refresh} />}
+          {p.device && p.loggedIn && (
+            <div className="field-row">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() =>
+                  void act(async () => {
+                    const r = await api.prepareDevices(p.id);
+                    const lines = Object.entries(r).map(([d, m]) => `${d}: ${m}`);
+                    setNote(lines.length ? lines.join('\n') : '登録してある機器が無い');
+                  })
+                }
+              >
+                {busy && <Loader2 className="spin" size={13} />} 登録してある機器にログインを配り直す
+              </button>
+            </div>
+          )}
+          {note && <pre className="check ok login-error">{note}</pre>}
+        </>
+      )}
+      {err && <div className="form-error">{err}</div>}
+    </div>
+  );
+}
+
+/**
+ * ログインの流れ。プラグインによって2通り:
+ *   needsCode … URL を開いて許可し、出たコードをここに貼る（Claude）
+ *   それ以外  … URL を開き、ここに出たコードをその先で入れる。許可されたら自分で終わる（Codex）
+ */
+function PluginLogin({ plugin: p, onDone }: { plugin: PluginInfo; onDone: () => void }) {
+  const [state, setState] = useState<LoginState>({ status: 'idle' });
+  const [code, setCode] = useState('');
+  const [err, setErr] = useState('');
+  const active = state.status === 'starting' || state.status === 'waiting' || state.status === 'checking';
+  const needsCode = !!p.login?.needsCode;
+
+  // 動いている間は様子を見に行く（許可されるのを・コードを確かめ終わるのを待つ）
+  useEffect(() => {
+    if (!active) return;
+    const t = setInterval(() => {
+      void api.loginState(p.id).then((s) => {
+        setState(s);
+        if (s.status === 'done') onDone();
+      });
+    }, 1500);
+    return () => clearInterval(t);
+  }, [active, p.id, onDone]);
+
+  const run = async (fn: () => Promise<LoginState>) => {
+    setErr('');
+    try {
+      setState(await fn());
+    } catch (e) {
+      setErr((e as Error).message);
+    }
+  };
+
+  return (
+    <div className="login">
+      {!active && (
+        <button type="button" className={cx(!p.loggedIn && 'primary')} onClick={() => void run(() => api.loginStart(p.id))}>
+          {p.loggedIn ? 'ログインし直す' : `${p.label} にログインする`}
+        </button>
+      )}
+      {state.status === 'starting' && (
+        <span className="check busy">
+          <Loader2 className="spin" size={13} /> {state.message}
+        </span>
+      )}
+      {(state.status === 'waiting' || state.status === 'checking') && state.url && (
+        <>
+          <p className="small">
+            1. <a href={state.url} target="_blank" rel="noreferrer">この URL を開いて</a>、アカウントで入る
+          </p>
+          {needsCode ? (
+            <>
+              <p className="small">2. 許可したあとに出たコードを貼る</p>
+              <div className="field-row">
+                <input value={code} onChange={(e) => setCode(e.target.value)} placeholder="コード" autoComplete="off" />
+                <button
+                  type="button"
+                  className="primary"
+                  disabled={!code.trim() || state.status === 'checking'}
+                  onClick={() => void run(() => api.loginCode(p.id, code)).then(() => setCode(''))}
+                >
+                  {state.status === 'checking' ? <Loader2 className="spin" size={13} /> : '送る'}
+                </button>
+              </div>
+            </>
+          ) : (
+            <>
+              <p className="small">
+                2. このコードを入れて許可する：<code className="login-code">{state.code}</code>
+              </p>
+              <span className="check busy">
+                <Loader2 className="spin" size={13} /> 許可されるのを待っている…
+              </span>
+            </>
+          )}
+          <div className="field-row">
+            <button type="button" onClick={() => void run(() => api.loginCancel(p.id))}>
+              やめる
+            </button>
+          </div>
+        </>
+      )}
+      {state.status === 'done' && (
+        <span className="check ok">
+          <CircleCheck size={13} /> {state.message}
+        </span>
+      )}
+      {state.status === 'error' && <pre className="check ng login-error">{state.message}</pre>}
+      {err && <span className="check ng">{err}</span>}
+    </div>
+  );
+}
+
+/** 手でトークンなどを貼る（書くだけ。中身は画面に戻らない） */
+function SecretField({ plugin: p, onDone }: { plugin: PluginInfo; onDone: () => void }) {
+  const [value, setValue] = useState('');
+  const [err, setErr] = useState('');
+  const [busy, setBusy] = useState(false);
+  const save = async (v: string) => {
+    setBusy(true);
+    setErr('');
+    try {
+      await api.setSecret(p.id, v);
+      setValue('');
+      onDone();
+    } catch (e) {
+      setErr((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <details>
+      <summary className="muted small">トークンを手で貼る</summary>
+      <div className="field-row">
+        <input type="password" value={value} onChange={(e) => setValue(e.target.value)} placeholder="トークン" autoComplete="off" />
+        <button type="button" className="primary" disabled={!value.trim() || busy} onClick={() => void save(value)}>
+          登録する
+        </button>
+        {p.loggedIn && (
+          <button type="button" disabled={busy} onClick={() => confirm('ログインを消す？') && void save('')}>
+            消す
+          </button>
+        )}
+      </div>
+      {err && <span className="check ng">{err}</span>}
+    </details>
+  );
+}

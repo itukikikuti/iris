@@ -13,17 +13,23 @@ export const EFFORT_LABEL: Record<EffortLevel, string> = {
   max: '最大',
 };
 
-/** セッションを始めたきっかけ */
-export type Trigger = 'user' | 'wakeup' | 'session';
+/** 頭（セッションを考えて動かすもの）。頭はプラグインが受け持ち、プラグインの名前で表す（例: claude・codex） */
+export type HeadId = string;
+
+/** main=記憶役のメインセッション（1つだけ） / work=メインが作ったセッション */
+export type SessionRole = 'main' | 'work';
 
 export interface SessionMeta {
   /** Claude CodeのセッションIDと同じ */
   id: string;
+  role: SessionRole;
   title: string;
   modelId: string;
+  /** 作業フォルダ（機器の上で動くときは、その機器の上のパス。空なら機器のホーム） */
   cwd: string;
-  trigger: Trigger;
-  /** このセッションを立ち上げた別のセッション */
+  /** 動かす機器。無ければ iris 自身（コンテナの中） */
+  deviceId?: string;
+  /** このセッションを作ったセッション（メイン） */
   parentId?: string;
   createdAt: string;
   updatedAt: string;
@@ -38,19 +44,39 @@ export interface SessionMeta {
   queue: TurnInput[];
   lastError?: string;
   lastCostUsd?: number;
+  /** 今の頭（無ければ claude） */
+  head?: HeadId;
+  /** 頭の側の会話の ID（Claude はセッション ID、Codex はスレッド ID）。無ければ次のターンで新しく始める */
+  headSessionId?: string;
+  /** 頭を替えたので、次のターンでこれまでの会話の写しを流し込む（メインだけ） */
+  projectNext?: boolean;
 }
 
-export type TaskKind = 'question' | 'proposal' | 'report' | 'todo';
+/** 結果の種類。done=完了 / question=質問（返事が要る） / progress=途中 */
+export type ResultKind = 'done' | 'question' | 'progress';
 
-export interface Task {
+export const RESULT_LABEL: Record<ResultKind, string> = { done: '完了', question: '質問', progress: '途中' };
+
+/** 作ったセッションが1ターンの終わりに必ず1件だけ出すもの。セッションごとに最新の1件だけを持つ */
+export interface SessionResult {
+  sessionId: string;
+  turn: number;
+  kind: ResultKind;
+  body: string;
+  at: string;
+  /** セッション自身が出さず、仕組みが代わりに作ったもの（出し忘れ・エラー・中断） */
+  auto?: boolean;
+  /** 人が見て片づけた（返事をした・確認した） */
+  seen?: boolean;
+}
+
+/** あなたのToDo */
+export interface Todo {
   id: string;
   sessionId: string;
-  kind: TaskKind;
   title: string;
   body?: string;
-  /** question の選択肢 */
-  options?: string[];
-  /** todo の期限 */
+  /** 期限 */
   due?: string;
   status: 'open' | 'done';
   answer?: string;
@@ -59,20 +85,8 @@ export interface Task {
   closedAt?: string;
 }
 
-export interface Wakeup {
-  id: string;
-  at: string;
-  prompt: string;
-  /** 繰り返し間隔（分） */
-  everyMinutes?: number;
-  /** 指定があれば、新しいセッションではなくこのセッションに届ける */
-  sessionId?: string;
-  modelId?: string;
-  createdBy?: string;
-  createdAt: string;
-}
-
-export type InputSource = 'user' | 'answer' | 'wakeup' | 'session' | 'system';
+/** user=人 / answer=タスク画面からの返事 / session=別のセッションから / result=作ったセッションの結果 / system=まとめて届いた */
+export type InputSource = 'user' | 'answer' | 'session' | 'result' | 'system';
 
 export interface TurnInput {
   text: string;
@@ -99,8 +113,29 @@ export interface UploadedFile {
 export interface ModelOption {
   id: string;
   label: string;
-  /** Claude（Anthropic）のモデルか。Ollama のモデルでは エフォートは使えない */
-  claude: boolean;
+  /** モデルの種類（プラグインが出す） */
+  kind: string;
+  /** このモデルで動かす頭（プラグイン）。その種類を出すプラグインが入っていなければ空 */
+  head: HeadId;
+  /** 考える量（エフォート）を選べるか */
+  effort: boolean;
+  /** 今使えるか（プラグインが入っていて、ログインしてある） */
+  ready: boolean;
+}
+
+/** 画面に出す、プラグインの様子 */
+export interface PluginInfo {
+  id: string;
+  label: string;
+  /** 入れてあるか */
+  enabled: boolean;
+  /** ログインしてあるか（ログインの要らないプラグインは true） */
+  loggedIn: boolean;
+  /** ログインがあるか。needsCode なら、URL の先で出たコードを画面に貼る */
+  login?: { needsCode: boolean; secret: boolean };
+  kinds: { key: string; label: string; placeholder: string; nameOptional: boolean; effort: boolean }[];
+  /** 機器の上で動かせるか */
+  device: boolean;
 }
 
 /** 使用制限の1つの窓（5時間・7日など） */
@@ -123,83 +158,113 @@ export interface RateLimits {
   updatedAt: string;
 }
 
+export type DeviceOs = 'linux' | 'windows';
+
+/** iris 自身（docker ならその入れ物）を表す、最初からある機器の名前 */
+export const IRIS_DEVICE_ID = 'iris';
+
+/** 登録した機器。作ったセッションを、SSH 越しにこの機器の上で動かす */
+export interface Device {
+  /** 英数字と - だけ（メインが start_session で指す名前） */
+  id: string;
+  label: string;
+  os: DeviceOs;
+  host: string;
+  port?: number;
+  user: string;
+  /** 機器の上の claude（空なら PATH、無ければ標準の入れ場所） */
+  claudePath?: string;
+  /** 作業フォルダの既定（空なら機器のホーム） */
+  defaultCwd?: string;
+  /** メモ（何に使う機器か）。メインにもそのまま見せる */
+  note?: string;
+  createdAt: string;
+  /** 最後に確かめた結果 */
+  check?: DeviceCheck;
+  /** 最初からある機器（iris 自身）。消したり直したりできない */
+  builtin?: boolean;
+}
+
+export interface DeviceCheck {
+  at: string;
+  /** SSH でつながったか */
+  ok: boolean;
+  message: string;
+  /** 頭（プラグイン）ごとの様子（その機器の上で動かせるか） */
+  heads?: Record<string, { ready: boolean; message: string }>;
+}
+
 export interface AppState {
+  /** メインセッション。まだ一度も話していなければ無い */
+  main?: SessionMeta;
+  /** メインの専用フォルダ */
+  mainDir: string;
+  /** メインが作ったセッション */
   sessions: SessionMeta[];
-  tasks: Task[];
-  wakeups: Wakeup[];
+  devices: Device[];
+  results: SessionResult[];
+  todos: Todo[];
   models: ModelOption[];
   defaultModelId: string;
-  defaultCwd: string;
-  memory: MemoryStatus;
   /** 分かっているときだけ入る */
   rateLimits?: RateLimits;
+}
+
+/** 中継が残した、メインセッションの1回の送信 */
+export interface RelayEntry {
+  id: string;
+  at: string;
+  path: string;
+  /** 本会話の送信か（題名づけなどの付随する送信なら false） */
+  main: boolean;
+  model?: string;
+  /** messages の件数 */
+  messages?: number;
+  /** 送った本文の大きさ（バイト） */
+  bytes: number;
+  /** 送信のヘッダー（鍵・トークンの類は除いてある） */
+  headers: Record<string, string>;
+  /** 送った本文。そのまま */
+  body: string;
+  /** 送り先の返事の HTTP ステータス */
+  status?: number;
+  error?: string;
+}
+
+export type RelaySummary = Omit<RelayEntry, 'body'>;
+
+/** 専用フォルダの1件 */
+export interface FolderEntry {
+  /** 専用フォルダからの相対パス（区切りは /） */
+  path: string;
+  dir: boolean;
+  size: number;
+  mtime: string;
 }
 
 export type ServerEvent =
   | { type: 'state'; state: AppState }
   | { type: 'turn-start'; sessionId: string; turn: number; input: TurnInput }
-  | { type: 'session-event'; sessionId: string; turn: number; event: any };
-
-
+  | { type: 'session-event'; sessionId: string; turn: number; event: any }
+  | { type: 'relay'; entry: RelaySummary };
 
 /** 設定画面で扱うモデル（config.json の models の1件）。ollama か claude のどちらか */
 export interface ModelSetting {
   id: string;
   label: string;
-  ollama?: string;
-  claude?: string;
+  /** 種類（プラグインが出す。例: claude・ollama・codex） */
+  kind: string;
+  /** その種類でのモデル名（空ならその頭の既定） */
+  name: string;
 }
 
 export interface Settings {
   ollamaHost: string;
   models: ModelSetting[];
   defaultModelId: string;
-  memory: { model: string; embedModel: string };
 }
 
 export interface CheckResult {
   ok: boolean;
   message: string;
-}
-
-// ---- 記憶 ----
-
-/** episode=出来事 / fact=知ったこと / procedure=やり方 / reflection=気づき */
-export type MemoryKind = 'episode' | 'fact' | 'procedure' | 'reflection';
-
-export interface MemoryItem {
-  id: string;
-  kind: MemoryKind;
-  content: string;
-  /** 0〜1 */
-  importance: number;
-  /** 出来事が起きた時刻 */
-  happenedAt?: string;
-  createdAt: string;
-  lastRecalledAt?: string;
-  recallCount: number;
-  /** 新しい記憶に置き換えられた */
-  supersededBy?: string;
-  /** 整理（睡眠）で扱い済み */
-  consolidated: boolean;
-  sourceSession?: string;
-  /** 整理で作られた記憶の、もとになった記憶 */
-  sources?: string[];
-  /** 検索のときだけ付く：今の覚えている度合い（0〜1）と、その検索での点数 */
-  retention?: number;
-  score?: number;
-}
-
-export interface MemoryLog {
-  at: string;
-  kind: string;
-  message: string;
-}
-
-export interface MemoryStatus {
-  counts: Record<string, number>;
-  unconsolidated: number;
-  lastConsolidatedAt?: string;
-  core?: { content: string; createdAt: string; version: number };
-  busy: string | null;
 }

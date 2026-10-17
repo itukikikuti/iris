@@ -1,7 +1,7 @@
-# allama が使う Ollama（このユーザーで動かす）。deploy/install.sh が ~/.config/systemd/user/ に置く。
+# iris が使う Ollama（このユーザーで動かす）。deploy/install.sh が ~/.config/systemd/user/ に置く。
 
 [Unit]
-Description=Ollama (allama 用)
+Description=Ollama (iris 用)
 After=network-online.target
 
 [Service]

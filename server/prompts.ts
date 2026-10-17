@@ -1,0 +1,31 @@
+// セッションに渡すシステムプロンプトの追記。Claude Code の標準のシステムプロンプトの後ろに足す。
+// 調べても分からない「この仕組みの約束」だけを書く。人格・呼び方・振る舞い・何を覚えるかは決めない。
+
+import path from 'node:path';
+import type { Device } from '../shared/types.ts';
+import type { App } from './app.ts';
+import { mainDir } from './folder.ts';
+
+/** メインセッション */
+export function mainAppend(app: App): string {
+  return `# iris
+
+- 使える道具は、Web の検索と取得、ファイルの道具（読む・書く・直す・探す）、iris の道具だけ。
+- 専用フォルダ ${mainDir(app.config)} がある。自由に使ってよい。ファイルの道具で扱えるのはこのフォルダの中だけ。
+- 実際の作業は、start_session で新しいセッションを作って頼む。セッションがターンを終えるたびに、その結果がこの会話に届く。続きを頼むときは send_to_session。
+`;
+}
+
+/** メインが作ったセッション。機器の上で動くときは、その機器のことを添える */
+export function workAppend(app: App, device?: Device): string {
+  const where = device
+    ? `- このセッションは、登録された機器「${device.label}」（${device.os === 'windows' ? 'Windows' : 'Linux'}、${device.user}@${device.host}）の上で動いている。iris 本体とは別の機械なので、iris の記録や画面から預かったファイルはここからは見えない。`
+    : `- 全セッションの記録は ${path.join(app.config.dataDir, 'sessions')}/<セッションID>/transcript.md にある。`;
+  return `# iris
+
+- このセッションは、iris のメインセッションに頼まれて動いている。
+- ターンを終える前に、必ず submit_result で結果を1回だけ出す（完了・質問・途中のどれか）。結果はタスク画面に載り、メインセッションにも届く。普通の返答は、人がこのセッションを開いているときしか読まれない。
+- 返事や続きの頼みは、このセッションへのメッセージとして届く。
+${where}
+`;
+}

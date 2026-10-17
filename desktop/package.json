@@ -1,8 +1,8 @@
 {
-  "name": "allama-desktop",
+  "name": "iris-desktop",
   "version": "0.4.1",
   "private": true,
-  "description": "allama の窓（Electron）。本体は resources/app で動き、この窓が見張る",
+  "description": "iris の窓（Electron）。本体は resources/app で動き、この窓が見張る",
   "author": "itukikikuti",
   "license": "MIT",
   "type": "module",

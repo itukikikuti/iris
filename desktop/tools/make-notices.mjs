@@ -136,10 +136,10 @@ if (missing.length) {
   process.exit(1);
 }
 
-const header = `allama ${appVersion} に同梱している third-party の表示
+const header = `iris ${appVersion} に同梱している third-party の表示
 ================================================================================
 
-このファイルは、allama の配布物（allama-${appVersion}-win-x64 など）に混ざっている
+このファイルは、iris の配布物（iris-${appVersion}-win-x64 など）に混ざっている
 third-party のコードの著作権表示とライセンス文をまとめたものです。
 作る仕組み: desktop/tools/make-notices.mjs（ビルドの記録から、画面に束ねられた package を拾う）
 

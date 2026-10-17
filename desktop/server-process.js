@@ -1,4 +1,4 @@
-// allama の本体（server/main.ts）を、同梱の node で起こして見張る。
+// iris の本体（server/main.ts）を、同梱の node で起こして見張る。
 //
 // Linux では systemd がやっていたことを、このアプリが代わりにやる：
 //  - 落ちたら起こし直す（Restart=always の代わり）
@@ -55,7 +55,7 @@ export function createServerProcess({ appRoot, nodeExe, logFile, onLog = () => {
     startedAt = Date.now();
     const dir = path.dirname(nodeExe);
     const childEnv = { ...env, PATH: `${dir}${path.delimiter}${env.PATH ?? ''}` };
-    say(`[allama] 起こす: ${nodeExe} server/main.ts（${appRoot}）\n`);
+    say(`[iris] 起こす: ${nodeExe} server/main.ts（${appRoot}）\n`);
     child = spawn(nodeExe, ['--no-warnings', 'server/main.ts'], {
       cwd: appRoot,
       env: childEnv,
@@ -64,7 +64,7 @@ export function createServerProcess({ appRoot, nodeExe, logFile, onLog = () => {
     });
     child.stdout.on('data', (d) => say(String(d)));
     child.stderr.on('data', (d) => say(String(d)));
-    child.on('error', (e) => say(`[allama] 起こせなかった: ${e.message}\n`));
+    child.on('error', (e) => say(`[iris] 起こせなかった: ${e.message}\n`));
     child.on('exit', (code, signal) => {
       child = null;
       if (mode === 'stopping') return;
@@ -76,7 +76,7 @@ export function createServerProcess({ appRoot, nodeExe, logFile, onLog = () => {
       const alive = Date.now() - startedAt;
       failures = alive < FAST_EXIT_MS ? failures + 1 : 0;
       const wait = backoffMs(failures);
-      say(`[allama] 本体が終わった（code=${code} signal=${signal}／${Math.round(alive / 1000)}秒動いた）。${wait / 1000}秒後に起こし直す\n`);
+      say(`[iris] 本体が終わった（code=${code} signal=${signal}／${Math.round(alive / 1000)}秒動いた）。${wait / 1000}秒後に起こし直す\n`);
       onExit({ code, signal, failures, wait });
       timer = setTimeout(spawnOnce, wait);
     });

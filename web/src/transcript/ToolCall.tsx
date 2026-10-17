@@ -15,6 +15,7 @@ import {
   FolderSearch,
   Globe,
   Hand,
+  Inbox,
   Lightbulb,
   ListTodo,
   Loader2,
@@ -25,9 +26,11 @@ import {
   Send,
   Sparkles,
   Terminal,
+  Trash2,
   Wrench,
   type LucideIcon,
 } from 'lucide-react';
+import { RESULT_LABEL, type ResultKind } from '../../../shared/types.ts';
 import type { Item, ToolCall } from './build.ts';
 import { Diff } from '../components/Diff.tsx';
 import { ContentImages, Output, contentText } from '../components/Output.tsx';
@@ -47,21 +50,16 @@ type HeadDesc = [LucideIcon, string, (i: any) => string | undefined];
 
 /** 頭の道具（ユーザーとのやり取りや記憶）は目立たせる */
 const HEAD_TOOLS: Record<string, HeadDesc> = {
-  ask_user: [MessageCircleQuestion, '質問した', (i) => i.question],
-  propose: [Lightbulb, '提案した', (i) => i.title],
-  report: [ClipboardCheck, '報告した', (i) => i.title],
+  submit_result: [Inbox, '結果を出した', (i) => `${RESULT_LABEL[i.kind as ResultKind] ?? i.kind}：${String(i.body ?? '').split('\n')[0]}`],
   add_user_todo: [ListTodo, 'ToDoに追加', (i) => i.title],
   start_session: [Hand, '新しいセッション', (i) => i.title ?? i.prompt],
-  send_to_session: [Send, '別のセッションに連絡', (i) => i.message],
-  schedule_wakeup: [
-    AlarmClock,
-    '目覚ましをセット',
-    (i) => [i.at ? dateTime(i.at) : i.in_minutes ? `${i.in_minutes}分後` : '', i.prompt].filter(Boolean).join(' ／ '),
-  ],
-  list_wakeups: [Clock, '目覚ましを確認', () => undefined],
-  cancel_wakeup: [AlarmClockOff, '目覚ましを取り消し', (i) => i.wakeup_id],
+  send_to_session: [Send, 'セッションに送った', (i) => i.message],
   restart_self: [RotateCcw, '仕組みを再起動', (i) => i.reason],
-  remember: [Brain, '思い出す', (i) => i.query],
+  list_files: [FolderSearch, '専用フォルダを見た', (i) => i.path],
+  read_file: [FileText, '専用フォルダのファイルを読んだ', (i) => i.path],
+  write_file: [FilePlus, '専用フォルダに書いた', (i) => i.path],
+  edit_file: [FilePen, '専用フォルダのファイルを直した', (i) => i.path],
+  delete_file: [Trash2, '専用フォルダから消した', (i) => i.path],
 };
 
 const firstString = (i: any): string | undefined => {
@@ -76,7 +74,8 @@ export function describe(call: ToolCall): Desc {
   const i = call.input ?? {};
   const mcp = call.name.match(/^mcp__(.+?)__(.+)$/);
   if (mcp) {
-    const h = mcp[1] === 'allama' ? HEAD_TOOLS[mcp[2]] : undefined;
+    // 以前の名前（allama）の頃の記録にも、同じ道具が allama の名前で残っている
+    const h = mcp[1] === 'iris' || mcp[1] === 'allama' ? HEAD_TOOLS[mcp[2]] : undefined;
     if (h) return { icon: h[0], label: h[1], summary: h[2](i), head: true };
     return { icon: Plug, label: `${mcp[1]}: ${mcp[2]}`, summary: firstString(i) };
   }
@@ -177,7 +176,7 @@ function Detail({ call, live, renderItems }: { call: ToolCall; live: boolean; re
   const r = call.result;
   const text = r ? contentText(r.content) : '';
   const error = r?.isError ? <Output text={text || 'エラー'} /> : null;
-  const mcp = call.name.match(/^mcp__allama__(.+)$/);
+  const mcp = call.name.match(/^mcp__(?:iris|allama)__(.+)$/);
 
   if (mcp) return <HeadDetail name={mcp[1]} input={i} resultText={text} isError={!!r?.isError} />;
 
@@ -277,8 +276,8 @@ function Detail({ call, live, renderItems }: { call: ToolCall; live: boolean; re
 }
 
 function HeadDetail({ name, input, resultText, isError }: { name: string; input: any; resultText: string; isError: boolean }) {
-  const title = input.question ?? input.title ?? input.text ?? input.query ?? input.message ?? input.prompt;
-  const body = input.detail;
+  const title = input.question ?? input.title ?? input.text ?? input.query ?? input.message ?? input.prompt ?? (name === 'submit_result' ? undefined : input.path);
+  const body = input.detail ?? input.body;
   return (
     <div className="head-detail">
       {title && <div className="head-title">{String(title)}</div>}

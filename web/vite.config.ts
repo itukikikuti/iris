@@ -16,7 +16,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 function collectBundledPackages(): Plugin {
   const found = new Set<string>();
   return {
-    name: 'allama:collect-bundled-packages',
+    name: 'iris:collect-bundled-packages',
     transform(_code, id) {
       const m = /[\\/]node_modules[\\/]((?:@[^\\/]+[\\/])?[^\\/]+)[\\/]/.exec(id);
       if (m) found.add(m[1].replace(/\\/g, '/'));

@@ -1,34 +1,16 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import {
-  ArrowUp,
-  ChevronRight,
-  ClipboardCheck,
-  FolderOpen,
-  Lightbulb,
-  ListTodo,
-  Loader2,
-  MessageCircleQuestion,
-} from 'lucide-react';
-import { EFFORT_LEVELS, type AppState, type EffortLevel, type SessionMeta, type Task, type TaskKind } from '../../../shared/types.ts';
+import { ChevronRight, CircleCheck, Hourglass, ListTodo, Loader2, MessageCircleQuestion } from 'lucide-react';
+import { RESULT_LABEL, type AppState, type ResultKind, type SessionMeta, type SessionResult, type Todo } from '../../../shared/types.ts';
 import { api } from '../api.ts';
 import { AttachButton, AttachChips, useAttachments } from '../components/Attachments.tsx';
-import { EffortPicker } from '../components/EffortPicker.tsx';
 import { Markdown } from '../components/Markdown.tsx';
-import { ago, cx, dateTime, loadPref, savePref } from '../util.ts';
+import { ago, cx, dateTime } from '../util.ts';
 
-const KIND: Record<TaskKind, { label: string; icon: typeof ListTodo }> = {
-  question: { label: '質問', icon: MessageCircleQuestion },
-  proposal: { label: '提案', icon: Lightbulb },
-  report: { label: '報告', icon: ClipboardCheck },
-  todo: { label: 'あなたのToDo', icon: ListTodo },
+const KIND_ICON: Record<ResultKind, typeof ListTodo> = {
+  question: MessageCircleQuestion,
+  done: CircleCheck,
+  progress: Hourglass,
 };
-
-const GROUPS: { kind: TaskKind; title: string }[] = [
-  { kind: 'question', title: '返事を待っている' },
-  { kind: 'proposal', title: '提案' },
-  { kind: 'todo', title: 'あなたのToDo' },
-  { kind: 'report', title: '報告' },
-];
 
 /** テキスト欄を中身に合わせて伸ばす（幅が変わったときも測り直す） */
 function useAutoGrow(value: string) {
@@ -56,182 +38,178 @@ function useAutoGrow(value: string) {
   return ref;
 }
 
+/** 返事が要るもの（質問）を上に。あとは新しい順 */
+function order(a: SessionResult, b: SessionResult): number {
+  const need = (r: SessionResult) => (r.kind === 'question' ? 0 : 1);
+  return need(a) - need(b) || b.at.localeCompare(a.at);
+}
+
 export function TasksPage({ state }: { state: AppState }) {
-  const open = state.tasks.filter((t) => t.status === 'open');
-  const closed = state.tasks.filter((t) => t.status === 'done').slice(0, 30);
   const sessionOf = (id: string) => state.sessions.find((s) => s.id === id);
+  const results = state.results.filter((r) => sessionOf(r.sessionId));
+  const fresh = results.filter((r) => !r.seen).sort(order);
+  const seen = results
+    .filter((r) => r.seen)
+    .sort((a, b) => b.at.localeCompare(a.at))
+    .slice(0, 50);
+  const todos = state.todos.filter((t) => t.status === 'open').sort((a, b) => (a.due ?? '9').localeCompare(b.due ?? '9'));
+  const closedTodos = state.todos.filter((t) => t.status === 'done').slice(0, 30);
 
   return (
     <div className="page">
-      <Composer state={state} />
+      {fresh.length === 0 && todos.length === 0 && <div className="empty">いまは見るものは無い。</div>}
 
-      {open.length === 0 && <div className="empty">いまは返事が必要なものは無い。</div>}
+      {fresh.length > 0 && (
+        <section className="task-group">
+          <h2>
+            セッションの結果 <span className="count">{fresh.length}</span>
+          </h2>
+          {fresh.map((r) => (
+            <ResultCard key={r.sessionId} result={r} session={sessionOf(r.sessionId)!} />
+          ))}
+        </section>
+      )}
 
-      {GROUPS.map(({ kind, title }) => {
-        const list = open
-          .filter((t) => t.kind === kind)
-          .sort((a, b) =>
-            kind === 'todo' ? (a.due ?? '9').localeCompare(b.due ?? '9') : b.createdAt.localeCompare(a.createdAt),
-          );
-        if (!list.length) return null;
-        return (
-          <section key={kind} className="task-group">
-            <h2>
-              {title} <span className="count">{list.length}</span>
-            </h2>
-            {list.map((t) => (
-              <TaskCard key={t.id} task={t} session={sessionOf(t.sessionId)} />
-            ))}
-          </section>
-        );
-      })}
+      {todos.length > 0 && (
+        <section className="task-group">
+          <h2>
+            あなたのToDo <span className="count">{todos.length}</span>
+          </h2>
+          {todos.map((t) => (
+            <TodoCard key={t.id} todo={t} session={sessionOf(t.sessionId)} />
+          ))}
+        </section>
+      )}
 
-      {closed.length > 0 && (
+      {seen.length > 0 && (
         <details className="closed-tasks">
           <summary>
-            <ChevronRight className="chev" size={14} /> 済んだもの
+            <ChevronRight className="chev" size={14} /> 確認したもの
           </summary>
-          {closed.map((t) => {
-            const Icon = KIND[t.kind].icon;
-            return (
-              <div key={t.id} className="closed-task">
-                <Icon size={14} />
-                <div>
-                  <div className="closed-title">{t.title}</div>
-                  <div className="muted small">
-                    {t.answer} · {ago(t.closedAt)}
-                  </div>
+          {seen.map((r) => (
+            <ResultCard key={r.sessionId} result={r} session={sessionOf(r.sessionId)!} />
+          ))}
+        </details>
+      )}
+
+      {closedTodos.length > 0 && (
+        <details className="closed-tasks">
+          <summary>
+            <ChevronRight className="chev" size={14} /> 済んだToDo
+          </summary>
+          {closedTodos.map((t) => (
+            <div key={t.id} className="closed-task">
+              <ListTodo size={14} />
+              <div>
+                <div className="closed-title">{t.title}</div>
+                <div className="muted small">
+                  {t.answer} · {ago(t.closedAt)}
                 </div>
               </div>
-            );
-          })}
+            </div>
+          ))}
         </details>
       )}
     </div>
   );
 }
 
-function Composer({ state }: { state: AppState }) {
+function SessionChip({ session }: { session: SessionMeta }) {
+  return (
+    <a className="session-chip" href={`#/sessions/${session.id}`}>
+      {session.status === 'running' ? <Loader2 className="spin" size={12} /> : <span className={`status-dot ${session.status}`} />}
+      {session.title}
+    </a>
+  );
+}
+
+/** あるセッションの最新の結果。返事はそのセッションに届く */
+function ResultCard({ result, session }: { result: SessionResult; session: SessionMeta }) {
   const [text, setText] = useState('');
-  const [modelId, setModelId] = useState(() => {
-    const saved = loadPref('model');
-    return state.models.some((m) => m.id === saved) ? saved : state.defaultModelId;
-  });
-  const [effort, setEffort] = useState<EffortLevel | null>(() => {
-    const saved = loadPref('effort');
-    return (EFFORT_LEVELS as readonly string[]).includes(saved ?? '') ? (saved as EffortLevel) : null;
-  });
-  const [cwd, setCwd] = useState('');
-  const [showCwd, setShowCwd] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
-  const [started, setStarted] = useState<SessionMeta | null>(null);
   const up = useAttachments();
   const ref = useAutoGrow(text);
+  const Icon = KIND_ICON[result.kind];
   const ready = Boolean(text.trim() || up.files.length);
-  const isClaude = state.models.find((m) => m.id === modelId)?.claude ?? false;
 
-  const submit = async () => {
-    if (!ready || busy || up.busy) return;
+  const run = async (fn: () => Promise<unknown>) => {
     setBusy(true);
     setErr('');
     try {
-      const s = await api.startSession({
-        message: text,
-        modelId,
-        cwd: cwd.trim() || undefined,
-        files: up.files.map((f) => f.path),
-        effort: isClaude ? effort ?? undefined : undefined,
-      });
+      await fn();
       setText('');
       up.clear();
-      setStarted(s);
-      savePref('model', modelId);
     } catch (e) {
       setErr((e as Error).message);
     } finally {
       setBusy(false);
     }
   };
+  const send = () => {
+    if (ready && !busy && !up.busy) void run(() => api.answerResult(session.id, text, up.files.map((f) => f.path)));
+  };
 
   return (
-    <div className="composer">
+    <article className={cx('task-card', `kind-${result.kind}`, result.seen && 'seen')}>
+      <div className="task-meta">
+        <Icon size={14} /> <span>{RESULT_LABEL[result.kind]}</span>
+        <span className="dot">·</span>
+        <time title={dateTime(result.at)}>{ago(result.at)}</time>
+        {result.auto && <span className="muted small">（セッションが出さなかったので仕組みが作った）</span>}
+      </div>
+      <Markdown className="task-body" text={result.body} />
+      <SessionChip session={session} />
+
       <AttachChips up={up} />
-      <textarea
-        ref={ref}
-        value={text}
-        rows={2}
-        placeholder="頼みたいこと、話したいこと"
-        onChange={(e) => setText(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
-            e.preventDefault();
-            void submit();
-          }
-        }}
-      />
-      {showCwd && (
-        <input
-          className="cwd-input"
-          value={cwd}
-          placeholder={`作業フォルダ（空なら ${state.defaultCwd}）`}
-          onChange={(e) => setCwd(e.target.value)}
+      <div className="answer">
+        <textarea
+          ref={ref}
+          value={text}
+          rows={1}
+          placeholder={result.kind === 'question' ? '返事を書く' : '返事・続きの頼み（任意）'}
+          onChange={(e) => setText(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+              e.preventDefault();
+              send();
+            }
+          }}
         />
-      )}
-      <div className="composer-bar">
-        <select value={modelId} onChange={(e) => setModelId(e.target.value)} aria-label="モデル">
-          {state.models.map((m) => (
-            <option key={m.id} value={m.id}>
-              {m.label}
-            </option>
-          ))}
-        </select>
-        {isClaude && (
-          <EffortPicker
-            value={effort ?? undefined}
-            onChange={(v) => {
-              setEffort(v);
-              savePref('effort', v ?? '');
-            }}
-          />
-        )}
-        <button
-          type="button"
-          className={cx('icon-btn', showCwd && 'active')}
-          onClick={() => setShowCwd(!showCwd)}
-          title="作業フォルダを指定"
-        >
-          <FolderOpen size={16} />
-        </button>
-        <span className="spacer" />
-        <AttachButton up={up} />
-        <button type="button" className="send-btn" disabled={!ready || busy} onClick={submit} title="送る（Ctrl+Enter）">
-          {busy ? <Loader2 className="spin" size={16} /> : <ArrowUp size={16} />}
-        </button>
+        <div className="answer-actions">
+          <AttachButton up={up} />
+          {!result.seen && (
+            <button type="button" disabled={busy} onClick={() => void run(() => api.seenResult(session.id))}>
+              確認した
+            </button>
+          )}
+          <button type="button" className="primary" disabled={busy || !ready} onClick={send}>
+            送る
+          </button>
+        </div>
       </div>
       {err && <div className="form-error">{err}</div>}
-      {started && (
-        <a className="started" href={`#/sessions/${started.id}`} onClick={() => setStarted(null)}>
-          手を動かし始めた：「{started.title}」 →
-        </a>
-      )}
-    </div>
+    </article>
   );
 }
 
-function TaskCard({ task, session }: { task: Task; session?: SessionMeta }) {
+function TodoCard({ todo, session }: { todo: Todo; session?: SessionMeta }) {
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
   const up = useAttachments();
   const ref = useAutoGrow(text);
-  const { icon: Icon, label } = KIND[task.kind];
+  const overdue = todo.due && Date.parse(todo.due) < Date.now();
 
-  const send = async (action: string, value = text) => {
+  const done = async () => {
     setBusy(true);
     setErr('');
     try {
-      await api.answer(task.id, { action, text: value, files: up.files.map((f) => f.path) });
+      await api.finishTodo(
+        todo.id,
+        text,
+        up.files.map((f) => f.path),
+      );
       up.clear();
     } catch (e) {
       setErr((e as Error).message);
@@ -239,89 +217,31 @@ function TaskCard({ task, session }: { task: Task; session?: SessionMeta }) {
     }
   };
 
-  const overdue = task.due && Date.parse(task.due) < Date.now();
-  const placeholder = {
-    question: '返事を書く',
-    proposal: 'コメント（任意）',
-    report: '返事（任意）',
-    todo: 'メモ（任意）',
-  }[task.kind];
-
   return (
-    <article className={`task-card kind-${task.kind}`}>
+    <article className="task-card kind-todo">
       <div className="task-meta">
-        <Icon size={14} /> <span>{label}</span>
+        <ListTodo size={14} /> <span>あなたのToDo</span>
         <span className="dot">·</span>
-        <time>{ago(task.createdAt)}</time>
-        {task.due && <span className={cx('due', overdue && 'overdue')}>期限 {dateTime(task.due)}</span>}
+        <time>{ago(todo.createdAt)}</time>
+        {todo.due && <span className={cx('due', overdue && 'overdue')}>期限 {dateTime(todo.due)}</span>}
       </div>
-      <h3>{task.title}</h3>
-      {task.body && <Markdown className="task-body" text={task.body} />}
-      {session && (
-        <a className="session-chip" href={`#/sessions/${session.id}`}>
-          <span className={`status-dot ${session.status}`} />
-          {session.title}
-        </a>
-      )}
-
-      {task.kind === 'question' && task.options && task.options.length > 0 && (
-        <div className="options">
-          {task.options.map((o) => (
-            <button key={o} type="button" className="option" disabled={busy} onClick={() => send('answer', o)}>
-              {o}
-            </button>
-          ))}
-        </div>
-      )}
-
+      <h3>{todo.title}</h3>
+      {todo.body && <Markdown className="task-body" text={todo.body} />}
+      {session && <SessionChip session={session} />}
       <AttachChips up={up} />
-
       <div className="answer">
         <textarea
           ref={ref}
           value={text}
           rows={1}
-          placeholder={placeholder}
+          placeholder="メモ（任意。書くとセッションに届く）"
           onChange={(e) => setText(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && task.kind === 'question' && (text.trim() || up.files.length)) {
-              e.preventDefault();
-              void send('answer');
-            }
-          }}
         />
         <div className="answer-actions">
           <AttachButton up={up} />
-          {task.kind === 'question' && (
-            <button
-              type="button"
-              className="primary"
-              disabled={busy || (!text.trim() && !up.files.length)}
-              onClick={() => send('answer')}
-            >
-              送る
-            </button>
-          )}
-          {task.kind === 'proposal' && (
-            <>
-              <button type="button" disabled={busy} onClick={() => send('reject')}>
-                やめて
-              </button>
-              <button type="button" className="primary" disabled={busy} onClick={() => send('approve')}>
-                やって
-              </button>
-            </>
-          )}
-          {task.kind === 'report' && (
-            <button type="button" className="primary" disabled={busy} onClick={() => send('ack')}>
-              確認した
-            </button>
-          )}
-          {task.kind === 'todo' && (
-            <button type="button" className="primary" disabled={busy} onClick={() => send('done')}>
-              完了
-            </button>
-          )}
+          <button type="button" className="primary" disabled={busy || up.busy} onClick={done}>
+            完了
+          </button>
         </div>
       </div>
       {err && <div className="form-error">{err}</div>}
