@@ -1953,6 +1953,15 @@ pre.json {
   color: var(--muted);
 }
 
+/* 頭が複数あるときは、右寄せは先頭だけ */
+.usage ~ .usage {
+  margin-left: 0;
+}
+
+.usage-head {
+  color: var(--faint);
+}
+
 /* 画面が狭くなったら、戻る時刻の文字から先に省く */
 @media (max-width: 860px) {
   .usage-reset {

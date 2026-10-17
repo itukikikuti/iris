@@ -170,11 +170,15 @@ export interface UsageWindow {
   percent: number;
   /** リセットされる時刻。`/usage` が出した文字のまま（例: "12am (Asia/Tokyo)"） */
   resetsAt: string;
+  /** 窓の呼び名（例: "5時間"）。無ければ画面側の既定（session=5時間、week=週） */
+  label?: string;
 }
 
 /** 使い捨てで claude CLI を起こし `/usage` を覗いて取れた、利用枠の様子 */
 export interface UsageSnapshot {
   at: string;
+  /** どの頭の利用枠か（画面に出す名前）。仕組みが埋める */
+  label?: string;
   session?: UsageWindow;
   week?: UsageWindow;
 }
@@ -227,8 +231,8 @@ export interface AppState {
   todos: Todo[];
   models: ModelOption[];
   defaultModelId: string;
-  /** Claude の利用枠。使い捨てで /usage を覗けたときだけ入る */
-  usage?: UsageSnapshot;
+  /** 頭（プラグイン）ごとの利用枠。覗けたものだけ入る */
+  usage?: Record<string, UsageSnapshot>;
 }
 
 /** 中継が残した、メインセッションの1回の送信 */

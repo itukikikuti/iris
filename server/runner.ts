@@ -349,12 +349,15 @@ export class Runner {
     this.writeTranscript(s);
     if (s.role === 'work') {
       this.deliverResult(s, turn, result, lastError);
-      // 答えを出し終えたあと、使い捨てで Claude の利用枠を覗く（返事そのものは待たせない）
-      const claude = this.app.plugins.get(MAIN_HEAD);
-      if (claude?.checkUsage) {
-        void claude.checkUsage(this.app.plugins.host(MAIN_HEAD)).then((usage) => {
-          if (usage) store.setUsage(usage);
-        });
+      // 答えを出し終えたあと、そのセッションの頭の利用枠を覗く（返事そのものは待たせない）
+      const head = this.app.plugins.get(s.head ?? MAIN_HEAD);
+      if (head?.checkUsage) {
+        void head
+          .checkUsage(this.app.plugins.host(head.id))
+          .then((usage) => {
+            if (usage) store.setUsage(head.id, { ...usage, label: head.label });
+          })
+          .catch(() => {});
       }
     }
 

@@ -13,6 +13,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { checkUsage as checkUsageProbe } from './usage.ts';
 import { Codex, type ThreadEvent, type ThreadItem, type ThreadOptions } from '@openai/codex-sdk';
 import type { IrisHost, IrisPlugin } from '../../shared/plugin.ts';
 import { CodexLogin } from './login.ts';
@@ -108,6 +109,11 @@ const plugin: IrisPlugin = {
   id: 'codex',
   label: 'Codex',
   kinds: [{ key: 'codex', label: 'Codex', placeholder: 'モデル（空なら既定。例: gpt-5.6）', nameOptional: true, effort: true }],
+
+  /** 利用枠（codex app-server のレート制限情報。ログインしていなければ取れない） */
+  async checkUsage(host) {
+    return checkUsageProbe(codexJs(host), { ...cleanEnv(process.env), CODEX_HOME: codexHome(host) });
+  },
 
   /** Codex が持っているモデルの一覧（codex debug models。ログインしていれば、そのアカウントで使えるものに更新される） */
   async listModels(_kind, host) {

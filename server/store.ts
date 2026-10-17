@@ -27,8 +27,8 @@ export class Store extends EventEmitter {
   todos: Todo[];
   /** 登録した機器 */
   devices: Device[];
-  /** Claude の利用枠。使い捨てで /usage を覗けたときだけ入る */
-  usage: UsageSnapshot | undefined;
+  /** 頭（プラグイン）ごとの利用枠。覗けたものだけ入る */
+  usage: Record<string, UsageSnapshot>;
 
   constructor(dataDir: string) {
     super();
@@ -39,7 +39,9 @@ export class Store extends EventEmitter {
     this.results = readJson(path.join(this.dir, 'results.json'), []);
     this.todos = readJson(path.join(this.dir, 'todos.json'), []);
     this.devices = readJson(path.join(this.dir, 'devices.json'), []);
-    this.usage = readJson<UsageSnapshot | undefined>(path.join(this.dir, 'usage.json'), undefined);
+    const saved = readJson<any>(path.join(this.dir, 'usage.json'), {});
+    // 古い形（Claude だけの1件）は claude の分として引き継ぐ
+    this.usage = typeof saved?.at === 'string' ? { claude: saved } : saved ?? {};
   }
 
   private save(name: 'sessions' | 'results' | 'todos' | 'devices'): void {
@@ -47,10 +49,10 @@ export class Store extends EventEmitter {
     this.emit('change');
   }
 
-  /** 使い捨てで /usage を覗いて取れた、最新の利用枠に置き換える */
-  setUsage(u: UsageSnapshot): void {
-    this.usage = u;
-    writeJsonAtomic(path.join(this.dir, 'usage.json'), u);
+  /** その頭の利用枠を、覗けた最新のものに置き換える */
+  setUsage(head: string, u: UsageSnapshot): void {
+    this.usage = { ...this.usage, [head]: u };
+    writeJsonAtomic(path.join(this.dir, 'usage.json'), this.usage);
     this.emit('change');
   }
 

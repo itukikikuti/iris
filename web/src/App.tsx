@@ -79,7 +79,9 @@ function Shell() {
             {tab('/sessions', location.startsWith('/sessions'), <>セッション{runningCount > 0 && <span className="badge live">{runningCount}</span>}</>)}
             {tab('/memory', location.startsWith('/memory'), '記憶')}
           </nav>
-          {state.usage && <UsageMeter u={state.usage} />}
+          {Object.entries(state.usage ?? {}).map(([head, u]) => (
+            <UsageMeter key={head} u={u} />
+          ))}
           <Link href="/settings" className={cx('icon-btn', location === '/settings' && 'active')} title="設定">
             <SettingsIcon size={17} />
           </Link>
@@ -109,10 +111,11 @@ function Shell() {
   );
 }
 
-/** Claude の利用枠。使い捨てで /usage を覗けたときの、最後に分かった値 */
+/** 頭ごとの利用枠。覗けたときの、最後に分かった値 */
 function UsageMeter({ u }: { u: UsageSnapshot }) {
-  const win = (label: string, w?: UsageWindow) => {
+  const win = (fallback: string, w?: UsageWindow) => {
     if (!w) return null;
+    const label = w.label ?? fallback;
     return (
       <span key={label} className={cx('usage-win', w.percent >= 90 && 'hot')} title={`${label}：${w.percent}% 使った（${w.resetsAt} に戻る）`}>
         <span className="usage-label">{label}</span>
@@ -123,7 +126,8 @@ function UsageMeter({ u }: { u: UsageSnapshot }) {
   };
   if (!u.session && !u.week) return null;
   return (
-    <div className="usage" title="claude CLI の /usage で確かめた、Claude の使用制限">
+    <div className="usage" title={`${u.label ?? ''} の使用制限`}>
+      {u.label && <span className="usage-head">{u.label}</span>}
       {win('5時間', u.session)}
       {win('週', u.week)}
     </div>
