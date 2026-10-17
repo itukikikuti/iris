@@ -2103,3 +2103,9 @@ pre.json {
 .plugin.off {
   opacity: 0.7;
 }
+
+.reply-tools {
+  display: flex;
+  gap: 8px;
+  margin-top: 6px;
+}

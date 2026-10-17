@@ -1,21 +1,53 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { ArrowUp, ChevronLeft, CircleAlert, Hand, Loader2, MessageCircleQuestion, Square } from 'lucide-react';
-import { IRIS_DEVICE_ID, type AppState, type ServerEvent, type TurnData } from '../../../shared/types.ts';
-import { api, onServerEvent } from '../api.ts';
-import { AttachButton, AttachChips, useAttachments } from '../components/Attachments.tsx';
-import { EffortPicker } from '../components/EffortPicker.tsx';
-import { Transcript } from '../transcript/Transcript.tsx';
-import { dateTime, shortPath } from '../util.ts';
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import {
+  ArrowUp,
+  ChevronLeft,
+  CircleAlert,
+  Hand,
+  Loader2,
+  MessageCircleQuestion,
+  Square,
+} from "lucide-react";
+import {
+  IRIS_DEVICE_ID,
+  type AppState,
+  type SessionMeta,
+  type ServerEvent,
+  type TurnData,
+} from "../../../shared/types.ts";
+import { api, onServerEvent } from "../api.ts";
+import {
+  AttachButton,
+  AttachChips,
+  useAttachments,
+} from "../components/Attachments.tsx";
+import { EffortPicker } from "../components/EffortPicker.tsx";
+import { Transcript } from "../transcript/Transcript.tsx";
+import { dateTime, shortPath } from "../util.ts";
 
-type LiveEvent = Extract<ServerEvent, { type: 'turn-start' | 'session-event' }>;
+type LiveEvent = Extract<ServerEvent, { type: "turn-start" | "session-event" }>;
 
 function applyEvent(list: TurnData[], ev: LiveEvent): TurnData[] {
-  if (ev.type === 'turn-start') {
+  if (ev.type === "turn-start") {
     if (list.some((t) => t.turn === ev.turn)) return list;
     return [...list, { turn: ev.turn, input: ev.input, events: [] }];
   }
   const idx = list.findIndex((t) => t.turn === ev.turn);
-  if (idx < 0) return [...list, { turn: ev.turn, input: { text: '', source: 'system', at: '' }, events: [ev.event] }];
+  if (idx < 0)
+    return [
+      ...list,
+      {
+        turn: ev.turn,
+        input: { text: "", source: "system", at: "" },
+        events: [ev.event],
+      },
+    ];
   const t = list[idx];
   const uuid = ev.event?.uuid;
   if (uuid && t.events.some((e) => e.uuid === uuid)) return list;
@@ -26,7 +58,10 @@ function applyEvent(list: TurnData[], ev: LiveEvent): TurnData[] {
 
 /** メイン画面。メインがまだ無ければ、最初のメッセージで作る */
 export function MainPage({ state }: { state: AppState }) {
-  if (state.main) return <SessionView key={state.main.id} id={state.main.id} state={state} main />;
+  if (state.main)
+    return (
+      <SessionView key={state.main.id} id={state.main.id} state={state} main />
+    );
   return (
     <div className="page session-page">
       <div className="session-header">
@@ -35,16 +70,26 @@ export function MainPage({ state }: { state: AppState }) {
           <div className="sh-sub">まだ話していない</div>
         </div>
       </div>
-      <div className="empty">ここがメインセッションとのやり取り。最初のメッセージを送ると始まる。</div>
+      <div className="empty">
+        ここがメインセッションとのやり取り。最初のメッセージを送ると始まる。
+      </div>
       <ReplyBar sessionId={null} running={false} />
     </div>
   );
 }
 
-export function SessionView({ id, state, main = false }: { id: string; state: AppState; main?: boolean }) {
+export function SessionView({
+  id,
+  state,
+  main = false,
+}: {
+  id: string;
+  state: AppState;
+  main?: boolean;
+}) {
   const meta = main ? state.main : state.sessions.find((s) => s.id === id);
   const [turns, setTurns] = useState<TurnData[] | null>(null);
-  const [err, setErr] = useState('');
+  const [err, setErr] = useState("");
   const [thinking, setThinking] = useState<number | null>(null);
   const nearBottom = useRef(true);
   const firstPaint = useRef(true);
@@ -53,15 +98,24 @@ export function SessionView({ id, state, main = false }: { id: string; state: Ap
     // 読み込み中に届いた知らせは貯めておき、読み込み後に重ねる
     let buffer: LiveEvent[] | null = [];
     setTurns(null);
-    setErr('');
+    setErr("");
     firstPaint.current = true;
     const off = onServerEvent((ev) => {
-      if ((ev.type !== 'turn-start' && ev.type !== 'session-event') || ev.sessionId !== id) return;
-      if (ev.type === 'session-event' && ev.event?.type === 'system' && ev.event.subtype === 'thinking_tokens') {
+      if (
+        (ev.type !== "turn-start" && ev.type !== "session-event") ||
+        ev.sessionId !== id
+      )
+        return;
+      if (
+        ev.type === "session-event" &&
+        ev.event?.type === "system" &&
+        ev.event.subtype === "thinking_tokens"
+      ) {
         setThinking(ev.event.estimated_tokens ?? null);
         return;
       }
-      if (ev.type === 'session-event' && ev.event?.type === 'assistant') setThinking(null);
+      if (ev.type === "session-event" && ev.event?.type === "assistant")
+        setThinking(null);
       if (buffer) buffer.push(ev);
       else setTurns((prev) => (prev ? applyEvent(prev, ev) : prev));
     });
@@ -84,10 +138,12 @@ export function SessionView({ id, state, main = false }: { id: string; state: Ap
 
   useEffect(() => {
     const onScroll = () => {
-      nearBottom.current = window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 160;
+      nearBottom.current =
+        window.innerHeight + window.scrollY >=
+        document.documentElement.scrollHeight - 160;
     };
-    window.addEventListener('scroll', onScroll, { passive: true });
-    return () => window.removeEventListener('scroll', onScroll);
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => window.removeEventListener("scroll", onScroll);
   }, []);
 
   // 下の方を見ているときは、新しい動きに合わせて追いかける
@@ -105,70 +161,61 @@ export function SessionView({ id, state, main = false }: { id: string; state: Ap
         <a className="back-link" href="#/sessions">
           <ChevronLeft size={16} /> 一覧へ
         </a>
-        <div className="empty">{err || 'このセッションは見つからない。'}</div>
+        <div className="empty">{err || "このセッションは見つからない。"}</div>
       </div>
     );
   }
 
-  const running = meta.status === 'running';
+  const running = meta.status === "running";
   const modelInfo = state.models.find((m) => m.id === meta.modelId);
   const model = modelInfo?.label ?? meta.modelId;
   // 考える量を選べるのは、そう決めているプラグインのモデル（Claude・Codex）
   const isClaude = modelInfo?.effort ?? false;
-  const fromMain = !main && meta.parentId !== undefined && meta.parentId === state.main?.id;
+  const fromMain =
+    !main && meta.parentId !== undefined && meta.parentId === state.main?.id;
   const latest = state.results.find((r) => r.sessionId === meta.id);
-  const waiting = latest && latest.kind === 'question' && !latest.seen && !running ? latest : undefined;
+  const waiting =
+    latest && latest.kind === "question" && !latest.seen && !running
+      ? latest
+      : undefined;
 
   const stop = async () => {
-    if (!confirm('このセッションを止める？')) return;
+    if (!confirm("このセッションを止める？")) return;
     await api.stop(meta.id).catch(() => {});
   };
 
   return (
     <div className="page session-page">
       <div className="session-header">
-        {!main && (
-          <a className="back" href="#/sessions" aria-label="一覧へ">
-            <ChevronLeft size={20} />
-          </a>
-        )}
+        <a className="back" href="#/sessions" aria-label="一覧へ">
+          <ChevronLeft size={20} />
+        </a>
         <div className="sh-main">
           <h1>{meta.title}</h1>
           <div className="sh-sub">
             <span className={`status-dot ${meta.status}`} />
-            {running ? '動いている' : meta.status === 'error' ? 'エラー' : '待機中'}
+            {running
+              ? "動いている"
+              : meta.status === "error"
+                ? "エラー"
+                : "待機中"}
             <span className="dot">·</span>
-            {main ? (
-              <select
-                className="inline-select"
-                value={meta.modelId}
-                onChange={(e) => void api.setMainModel(e.target.value)}
-                aria-label="メインのモデル（次のターンから。メインは Claude だけ）"
-                title="メインのモデル（次のターンから。メインは Claude だけ）"
-              >
-                {state.models.filter((m) => m.head === 'claude').map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.label}
-                  </option>
-                ))}
-              </select>
-            ) : (
-              model
-            )}
+            {model}
             <span className="dot">·</span>
-            {!main && (
-              <>
-                <span title="動いている機器">{state.devices.find((d) => d.id === (meta.deviceId ?? IRIS_DEVICE_ID))?.label ?? meta.deviceId}</span>
-                <span className="dot">·</span>
-              </>
-            )}
-            <span title={meta.cwd}>{meta.cwd ? shortPath(meta.cwd, 2) : 'ホーム'}</span>
+            <span title="動いている機器">
+              {state.devices.find(
+                (d) => d.id === (meta.deviceId ?? IRIS_DEVICE_ID),
+              )?.label ?? meta.deviceId}
+            </span>
+            <span className="dot">·</span>
+            <span title={meta.cwd}>
+              {meta.cwd ? shortPath(meta.cwd, 2) : "ホーム"}
+            </span>
             <span className="dot">·</span>
             {dateTime(meta.createdAt)}
           </div>
         </div>
         <div className="sh-actions">
-          {isClaude && <EffortPicker value={meta.effort} onChange={(v) => void api.setEffort(meta.id, v)} />}
           {running && (
             <button type="button" className="stop-btn" onClick={stop}>
               <Square size={12} /> 止める
@@ -185,7 +232,8 @@ export function SessionView({ id, state, main = false }: { id: string; state: Ap
 
       {waiting && (
         <a className="waiting-banner" href="#/tasks">
-          <MessageCircleQuestion size={15} /> 返事を待っている：{waiting.body.split('\n')[0]}
+          <MessageCircleQuestion size={15} /> 返事を待っている：
+          {waiting.body.split("\n")[0]}
         </a>
       )}
 
@@ -196,44 +244,113 @@ export function SessionView({ id, state, main = false }: { id: string; state: Ap
       {running && (
         <div className="working">
           <Loader2 className="spin" size={15} />
-          <span>{thinking ? `考えている…（${thinking}トークン）` : '作業中…'}</span>
+          <span>
+            {thinking ? `考えている…（${thinking}トークン）` : "作業中…"}
+          </span>
         </div>
       )}
-      {meta.status === 'error' && meta.lastError && (
+      {meta.status === "error" && meta.lastError && (
         <div className="error-box">
           <CircleAlert size={15} /> <span>{meta.lastError}</span>
         </div>
       )}
-      {meta.queue.length > 0 && <div className="note">このあと届くメッセージが{meta.queue.length}件ある</div>}
+      {meta.queue.length > 0 && (
+        <div className="note">
+          このあと届くメッセージが{meta.queue.length}件ある
+        </div>
+      )}
 
-      <ReplyBar sessionId={main ? null : meta.id} running={running} />
+      <ReplyBar
+        sessionId={main ? null : meta.id}
+        running={running}
+        tools={
+          <ReplyTools
+            state={state}
+            meta={meta}
+            main={main}
+            showEffort={isClaude}
+          />
+        }
+      />
+    </div>
+  );
+}
+
+/** 入力欄の近くに置く、モデル（メインだけ切り替え可）と考える量の選択 */
+function ReplyTools({
+  state,
+  meta,
+  main,
+  showEffort,
+}: {
+  state: AppState;
+  meta: SessionMeta;
+  main: boolean;
+  showEffort: boolean;
+}) {
+  if (!main && !showEffort) return null;
+  return (
+    <div className="reply-tools">
+      {main && (
+        <select
+          className="inline-select"
+          value={meta.modelId}
+          onChange={(e) => void api.setMainModel(e.target.value)}
+          aria-label="メインのモデル（次のターンから）"
+          title="メインのモデル（次のターンから。メインは Claude だけ）"
+        >
+          {state.models
+            .filter((m) => m.head === "claude")
+            .map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.label}
+              </option>
+            ))}
+        </select>
+      )}
+      {showEffort && (
+        <EffortPicker
+          value={meta.effort}
+          onChange={(v) => void api.setEffort(meta.id, v)}
+        />
+      )}
     </div>
   );
 }
 
 /** セッションへの返信（sessionId が null ならメインへ）。作業中なら、区切りがついたときに届く */
-function ReplyBar({ sessionId, running }: { sessionId: string | null; running: boolean }) {
-  const [text, setText] = useState('');
+function ReplyBar({
+  sessionId,
+  running,
+  tools,
+}: {
+  sessionId: string | null;
+  running: boolean;
+  tools?: ReactNode;
+}) {
+  const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState('');
+  const [err, setErr] = useState("");
   const up = useAttachments();
   const ref = useRef<HTMLTextAreaElement>(null);
 
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
-    el.style.height = 'auto';
+    el.style.height = "auto";
     el.style.height = `${Math.min(el.scrollHeight + 2, 240)}px`;
   }, [text]);
 
   const send = async () => {
     if ((!text.trim() && !up.files.length) || busy || up.busy) return;
     setBusy(true);
-    setErr('');
+    setErr("");
     try {
       const files = up.files.map((f) => f.path);
-      await (sessionId ? api.sendMessage(sessionId, text, files) : api.sendMain(text, files));
-      setText('');
+      await (sessionId
+        ? api.sendMessage(sessionId, text, files)
+        : api.sendMain(text, files));
+      setText("");
       up.clear();
     } catch (e) {
       setErr((e as Error).message);
@@ -250,10 +367,16 @@ function ReplyBar({ sessionId, running }: { sessionId: string | null; running: b
           ref={ref}
           value={text}
           rows={1}
-          placeholder={running ? '返信（作業の区切りで届く）' : sessionId ? 'このセッションに返信' : 'メインに話す'}
+          placeholder={
+            running
+              ? "返信（作業の区切りで届く）"
+              : sessionId
+                ? "このセッションに返信"
+                : "メインに話す"
+          }
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+            if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
               e.preventDefault();
               void send();
             }
@@ -267,9 +390,14 @@ function ReplyBar({ sessionId, running }: { sessionId: string | null; running: b
           onClick={send}
           title="送る（Ctrl+Enter）"
         >
-          {busy ? <Loader2 className="spin" size={16} /> : <ArrowUp size={16} />}
+          {busy ? (
+            <Loader2 className="spin" size={16} />
+          ) : (
+            <ArrowUp size={16} />
+          )}
         </button>
       </div>
+      {tools}
       {err && <div className="form-error">{err}</div>}
     </div>
   );
