@@ -6,14 +6,15 @@ import { Hono } from 'hono';
 import { streamSSE } from 'hono/streaming';
 import { serve } from '@hono/node-server';
 import { serveStatic } from '@hono/node-server/serve-static';
-import { EFFORT_LEVELS, IRIS_DEVICE_ID, type Device, type EffortLevel } from '../shared/types.ts';
+import { EFFORT_LEVELS, HEAD_LABEL, IRIS_DEVICE_ID, type Device, type EffortLevel } from '../shared/types.ts';
 import type { App } from './app.ts';
 import { APP_DIR, getSettings, saveSettings } from './config.ts';
 import { checkModel, checkOllama } from './providers.ts';
 import fs from 'node:fs';
 import { BUNDLED_CLAUDE_VERSION, DEVICE_ID, checkDevice, ensureKey, installClaude, pushToken } from './devices.ts';
 import { listFolder, mainDir, resolveInside } from './folder.ts';
-import { ClaudeLogin } from './login.ts';
+import { ClaudeLogin, CodexLogin } from './login.ts';
+import { codexHome } from './heads/codex.ts';
 import { readSecrets, writeSecrets } from './secrets.ts';
 import { readTurns } from './transcript.ts';
 import { answerResult, finishTodo } from './tools.ts';
@@ -70,6 +71,7 @@ export function startHttp(app: App): void {
     }
   };
   const login = new ClaudeLogin(saveToken, () => {});
+  const codexLogin = new CodexLogin(codexHome(app.config.dataDir), () => app.touch());
 
   // 合言葉（設定されているときだけ）
   api.use('*', async (c, next) => {
@@ -225,14 +227,27 @@ export function startHttp(app: App): void {
     return c.json({ claudeToken: !!readSecrets(app.config.dataDir).claudeToken });
   });
 
-  // 画面から Claude にログインする（setup-token を擬似端末で動かす）。トークンは画面に返さない
-  api.get('/claude-login', (c) => c.json(login.state));
-  api.post('/claude-login/start', async (c) => c.json(await login.start()));
-  api.post('/claude-login/code', async (c) => c.json(login.submit(String((await c.req.json()).code ?? ''))));
-  api.post('/claude-login/cancel', (c) => {
-    login.stop();
-    login.state = { status: 'idle' };
-    return c.json(login.state);
+  // ---- 頭（Claude・Codex）とログイン ----
+  // Claude は setup-token を擬似端末で動かし、トークンを預かる（画面には返さない）。Codex は device-auth で、ログインは iris 専用の置き場所に書かれる
+  const logins = { claude: login, codex: codexLogin };
+  const loginOf = (head: string) => {
+    if (head !== 'claude' && head !== 'codex') throw new Error('知らない頭');
+    return logins[head];
+  };
+  api.get('/heads', async (c) =>
+    c.json([
+      { id: 'claude', label: HEAD_LABEL.claude, loggedIn: !!readSecrets(app.config.dataDir).claudeToken },
+      { id: 'codex', label: HEAD_LABEL.codex, loggedIn: await codexLogin.loggedIn() },
+    ]),
+  );
+  api.get('/login/:head', (c) => c.json(loginOf(c.req.param('head')).state));
+  api.post('/login/:head/start', async (c) => c.json(await loginOf(c.req.param('head')).start()));
+  api.post('/login/claude/code', async (c) => c.json(login.submit(String((await c.req.json()).code ?? ''))));
+  api.post('/login/:head/cancel', (c) => {
+    const l = loginOf(c.req.param('head'));
+    l.stop();
+    l.state = { status: 'idle' };
+    return c.json(l.state);
   });
 
   // 設定
@@ -248,7 +263,7 @@ export function startHttp(app: App): void {
   });
   api.post('/settings/check-model', async (c) => {
     const b = await c.req.json();
-    return c.json(await checkModel(b.model ?? {}, String(b.host ?? app.config.ollamaHost)));
+    return c.json(await checkModel(b.model ?? {}, String(b.host ?? app.config.ollamaHost), app.config.dataDir));
   });
 
   // ~/.iris/files に置いた画像を返す。画面の Markdown から、そのまま画像として読める

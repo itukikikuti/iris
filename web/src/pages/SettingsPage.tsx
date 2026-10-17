@@ -5,7 +5,7 @@ import type { CheckResult, ModelSetting, Settings } from '../../../shared/types.
 import { api, type LoginState } from '../api.ts';
 import { cx } from '../util.ts';
 
-type Kind = 'ollama' | 'claude';
+type Kind = 'ollama' | 'claude' | 'codex';
 
 /** 画面で編集するための形 */
 interface Row {
@@ -17,8 +17,14 @@ interface Row {
 }
 
 let nextKey = 1;
-const toRow = (m: ModelSetting): Row => ({ key: nextKey++, id: m.id, label: m.label, kind: m.ollama !== undefined ? 'ollama' : 'claude', model: m.ollama ?? m.claude ?? '' });
-const toModel = (r: Row): ModelSetting => (r.kind === 'ollama' ? { id: r.id, label: r.label, ollama: r.model.trim() } : { id: r.id, label: r.label, claude: r.model.trim() });
+const toRow = (m: ModelSetting): Row => ({
+  key: nextKey++,
+  id: m.id,
+  label: m.label,
+  kind: m.ollama !== undefined ? 'ollama' : m.codex !== undefined ? 'codex' : 'claude',
+  model: m.ollama ?? m.codex ?? m.claude ?? '',
+});
+const toModel = (r: Row): ModelSetting => ({ id: r.id, label: r.label, [r.kind]: r.model.trim() });
 
 function newId(rows: Row[], hint: string): string {
   let id = hint;
@@ -78,6 +84,7 @@ export function SettingsPage() {
   return (
     <div className="page settings">
       <ClaudeToken />
+      <CodexLogin />
 
       <h2>Ollama</h2>
       <div className="card">
@@ -109,11 +116,12 @@ export function SettingsPage() {
               <select value={r.kind} onChange={(e) => update(r.key, { kind: e.target.value as Kind })}>
                 <option value="ollama">Ollama</option>
                 <option value="claude">Claude</option>
+                <option value="codex">Codex</option>
               </select>
               <input
                 value={r.model}
                 onChange={(e) => update(r.key, { model: e.target.value })}
-                placeholder={r.kind === 'ollama' ? 'モデル名（例: deepseek-v4.1-flash:cloud）' : 'モデル（空なら既定。例: opus）'}
+                placeholder={r.kind === 'ollama' ? 'モデル名（例: deepseek-v4.1-flash:cloud）' : r.kind === 'codex' ? 'モデル（空なら既定。例: gpt-5.6）' : 'モデル（空なら既定。例: opus）'}
               />
               <button type="button" disabled={r.kind === 'ollama' && !r.model.trim()} onClick={() => check(`m${r.key}`, () => api.checkModel(toModel(r), host))}>
                 確かめる
@@ -128,6 +136,9 @@ export function SettingsPage() {
           </button>
           <button type="button" onClick={() => setRows((rs) => [...rs, { key: nextKey++, id: newId(rs, 'claude'), label: 'Claude', kind: 'claude', model: '' }])}>
             <Plus size={14} /> Claude のモデル
+          </button>
+          <button type="button" onClick={() => setRows((rs) => [...rs, { key: nextKey++, id: newId(rs, 'codex'), label: 'Codex', kind: 'codex', model: '' }])}>
+            <Plus size={14} /> Codex のモデル
           </button>
         </div>
       </div>
@@ -198,7 +209,7 @@ function ClaudeLogin({ onDone }: { onDone: () => void }) {
   useEffect(() => {
     if (!active) return;
     const t = setInterval(() => {
-      void api.loginState().then((s) => {
+      void api.loginState('claude').then((s) => {
         setState(s);
         if (s.status === 'done') onDone();
       });
@@ -218,7 +229,7 @@ function ClaudeLogin({ onDone }: { onDone: () => void }) {
   return (
     <div className="login">
       {!active && (
-        <button type="button" className="primary" onClick={() => void run(api.loginStart)}>
+        <button type="button" className="primary" onClick={() => void run(() => api.loginStart('claude'))}>
           Claude にログインする
         </button>
       )}
@@ -243,7 +254,7 @@ function ClaudeLogin({ onDone }: { onDone: () => void }) {
             >
               {state.status === 'checking' ? <Loader2 className="spin" size={13} /> : '送る'}
             </button>
-            <button type="button" onClick={() => void run(api.loginCancel)}>
+            <button type="button" onClick={() => void run(() => api.loginCancel('claude'))}>
               やめる
             </button>
           </div>
@@ -253,5 +264,83 @@ function ClaudeLogin({ onDone }: { onDone: () => void }) {
       {state.status === 'error' && <pre className="check ng login-error">{state.message}</pre>}
       {err && <span className="check ng">{err}</span>}
     </div>
+  );
+}
+
+/** Codex のログイン（ChatGPT のアカウント）。URL を開いて、出たコードを入れて許可すると、iris が自分でログインを受け取る */
+function CodexLogin() {
+  const heads = useQuery({ queryKey: ['heads'], queryFn: api.heads });
+  const qc = useQueryClient();
+  const [state, setState] = useState<LoginState>({ status: 'idle' });
+  const [err, setErr] = useState('');
+  const active = state.status === 'starting' || state.status === 'waiting';
+  const loggedIn = heads.data?.find((h) => h.id === 'codex')?.loggedIn;
+
+  // 許可されるのを待つ（Codex が自分で終わる）
+  useEffect(() => {
+    if (!active) return;
+    const t = setInterval(() => {
+      void api.loginState('codex').then((s) => {
+        setState(s);
+        if (s.status === 'done') void qc.invalidateQueries({ queryKey: ['heads'] });
+      });
+    }, 2000);
+    return () => clearInterval(t);
+  }, [active, qc]);
+
+  const run = async (fn: () => Promise<LoginState>) => {
+    setErr('');
+    try {
+      setState(await fn());
+    } catch (e) {
+      setErr((e as Error).message);
+    }
+  };
+
+  return (
+    <>
+      <h2>Codex のログイン</h2>
+      <div className="card">
+        <div className={cx('check', loggedIn ? 'ok' : 'ng')}>
+          {loggedIn ? <CircleCheck size={13} /> : <CircleAlert size={13} />} {loggedIn ? 'ログインしてある（ChatGPT のアカウント）' : 'まだログインしていない'}
+        </div>
+        <div className="login">
+          {!active && (
+            <button type="button" className="primary" onClick={() => void run(() => api.loginStart('codex'))}>
+              Codex にログインする
+            </button>
+          )}
+          {state.status === 'starting' && (
+            <span className="check busy">
+              <Loader2 className="spin" size={13} /> {state.message}
+            </span>
+          )}
+          {state.status === 'waiting' && state.url && (
+            <>
+              <p className="small">
+                1. <a href={state.url} target="_blank" rel="noreferrer">この URL を開いて</a>、ChatGPT のアカウントで入る
+              </p>
+              <p className="small">
+                2. このコードを入れて許可する：<code className="login-code">{state.code}</code>
+              </p>
+              <span className="check busy">
+                <Loader2 className="spin" size={13} /> 許可されるのを待っている…
+              </span>
+              <button type="button" onClick={() => void run(() => api.loginCancel('codex'))}>
+                やめる
+              </button>
+            </>
+          )}
+          {state.status === 'done' && (
+            <span className="check ok">
+              <CircleCheck size={13} /> {state.message}
+            </span>
+          )}
+          {state.status === 'error' && <pre className="check ng login-error">{state.message}</pre>}
+          {err && <span className="check ng">{err}</span>}
+        </div>
+        <p className="muted small">ログインは iris 専用の置き場所に書かれ、Codex のモデルで動くメインやセッションが使う。</p>
+      </div>
+    </>
   );
 }

@@ -13,6 +13,11 @@ export const EFFORT_LABEL: Record<EffortLevel, string> = {
   max: '最大',
 };
 
+/** 頭（セッションを考えて動かすもの）。claude=Claude Code（Claude・Ollama のモデル） / codex=Codex */
+export type HeadId = 'claude' | 'codex';
+
+export const HEAD_LABEL: Record<HeadId, string> = { claude: 'Claude', codex: 'Codex' };
+
 /** main=記憶役のメインセッション（1つだけ） / work=メインが作ったセッション */
 export type SessionRole = 'main' | 'work';
 
@@ -41,6 +46,12 @@ export interface SessionMeta {
   queue: TurnInput[];
   lastError?: string;
   lastCostUsd?: number;
+  /** 今の頭（無ければ claude） */
+  head?: HeadId;
+  /** 頭の側の会話の ID（Claude はセッション ID、Codex はスレッド ID）。無ければ次のターンで新しく始める */
+  headSessionId?: string;
+  /** 頭を替えたので、次のターンでこれまでの会話の写しを流し込む（メインだけ） */
+  projectNext?: boolean;
 }
 
 /** 結果の種類。done=完了 / question=質問（返事が要る） / progress=途中 */
@@ -106,6 +117,8 @@ export interface ModelOption {
   label: string;
   /** Claude（Anthropic）のモデルか。Ollama のモデルでは エフォートは使えない */
   claude: boolean;
+  /** このモデルで動かす頭 */
+  head: HeadId;
 }
 
 /** 使用制限の1つの窓（5時間・7日など） */
@@ -225,6 +238,8 @@ export interface ModelSetting {
   label: string;
   ollama?: string;
   claude?: string;
+  /** Codex のモデル名（空なら Codex の既定） */
+  codex?: string;
 }
 
 export interface Settings {

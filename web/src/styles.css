@@ -2065,3 +2065,13 @@ pre.json {
   font-family: inherit;
   margin: 0;
 }
+
+.login-code {
+  font-family: var(--mono);
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  background: var(--code-bg);
+  border-radius: 6px;
+  padding: 2px 8px;
+}

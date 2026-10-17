@@ -3,6 +3,7 @@ import type {
   CheckResult,
   Device,
   EffortLevel,
+  HeadId,
   FolderEntry,
   ModelSetting,
   RelayEntry,
@@ -23,6 +24,8 @@ export class UnauthorizedError extends Error {}
 export interface LoginState {
   status: 'idle' | 'starting' | 'waiting' | 'checking' | 'done' | 'error';
   url?: string;
+  /** URL の先で入れるコード（Codex） */
+  code?: string;
   message?: string;
 }
 
@@ -88,10 +91,11 @@ export const api = {
   installClaude: (id: string) => req<{ device: Device; log: string }>('POST', `/api/devices/${id}/install`),
   secrets: () => req<{ claudeToken: boolean }>('GET', '/api/secrets'),
   setClaudeToken: (claudeToken: string) => req<{ claudeToken: boolean }>('PUT', '/api/secrets', { claudeToken }),
-  loginState: () => req<LoginState>('GET', '/api/claude-login'),
-  loginStart: () => req<LoginState>('POST', '/api/claude-login/start'),
-  loginCode: (code: string) => req<LoginState>('POST', '/api/claude-login/code', { code }),
-  loginCancel: () => req<LoginState>('POST', '/api/claude-login/cancel'),
+  heads: () => req<{ id: HeadId; label: string; loggedIn: boolean }[]>('GET', '/api/heads'),
+  loginState: (head: HeadId) => req<LoginState>('GET', `/api/login/${head}`),
+  loginStart: (head: HeadId) => req<LoginState>('POST', `/api/login/${head}/start`),
+  loginCode: (code: string) => req<LoginState>('POST', '/api/login/claude/code', { code }),
+  loginCancel: (head: HeadId) => req<LoginState>('POST', `/api/login/${head}/cancel`),
   settings: () => req<Settings>('GET', '/api/settings'),
   saveSettings: (s: Settings) => req<Settings>('PUT', '/api/settings', s),
   checkOllama: (host: string) => req<CheckResult>('POST', '/api/settings/check-ollama', { host }),

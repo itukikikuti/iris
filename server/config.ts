@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
+import type { HeadId } from '../shared/types.ts';
 import { HOME_DIR, LEGACY_HOME_DIR, moveLegacyHome } from './migrate.ts';
 
 /** この仕組みのソースコードの場所 */
@@ -17,9 +18,11 @@ const ModelSchema = z
     ollama: z.string().trim().optional(),
     /** Claude のモデル名（例: opus）。空なら Claude Code の既定 */
     claude: z.string().trim().optional(),
+    /** Codex のモデル名（例: gpt-5.6）。空なら Codex の既定 */
+    codex: z.string().trim().optional(),
   })
-  .refine((m) => (m.ollama !== undefined) !== (m.claude !== undefined), {
-    message: 'モデルは Ollama か Claude のどちらか一方を指定する',
+  .refine((m) => [m.ollama, m.claude, m.codex].filter((v) => v !== undefined).length === 1, {
+    message: 'モデルは Ollama・Claude・Codex のどれか1つを指定する',
   })
   .refine((m) => m.ollama === undefined || m.ollama.length > 0, { message: 'Ollama のモデル名が空' });
 
@@ -82,9 +85,13 @@ function readRaw(): any {
   return fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : {};
 }
 
+/** そのモデルを動かす頭。Claude と Ollama のモデルは Claude Code、Codex のモデルは Codex */
+export const headOf = (m: ModelConfig | undefined): HeadId => (m?.codex !== undefined ? 'codex' : 'claude');
+
 /** 古い形（command: ["claude", "--model", "opus"]）を今の形に直す */
 function migrateModel(m: any): any {
-  if (m.ollama !== undefined || m.claude !== undefined) return { id: m.id, label: m.label, ollama: m.ollama, claude: m.claude };
+  if (m.ollama !== undefined || m.claude !== undefined || m.codex !== undefined)
+    return { id: m.id, label: m.label, ollama: m.ollama, claude: m.claude, codex: m.codex };
   const c: string[] = m.command ?? ['claude'];
   return { id: m.id, label: m.label, claude: c[1] === '--model' ? c[2] ?? '' : '' };
 }

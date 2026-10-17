@@ -1,8 +1,11 @@
 // 設定画面の「確かめる」：Ollama につながるか、モデルが実際に答えるか
 
+import os from 'node:os';
 import { query } from '@anthropic-ai/claude-agent-sdk';
+import { Codex } from '@openai/codex-sdk';
+import { codexHome } from './heads/codex.ts';
 import type { ModelConfig } from './config.ts';
-import { handEnv } from './runner.ts';
+import { handEnv } from './util.ts';
 
 const base = (host: string) => (/^https?:\/\//.test(host) ? host : `http://${host}`).replace(/\/+$/, '');
 
@@ -18,7 +21,8 @@ export async function checkOllama(host: string): Promise<{ ok: boolean; message:
 }
 
 /** 短い質問をして、答えが返るか見る */
-export async function checkModel(m: ModelConfig, host: string): Promise<{ ok: boolean; message: string }> {
+export async function checkModel(m: ModelConfig, host: string, dataDir?: string): Promise<{ ok: boolean; message: string }> {
+  if (m.codex !== undefined) return checkCodex(m.codex, dataDir);
   if (!m.ollama) return checkClaude(m.claude);
   try {
     const res = await fetch(`${base(host)}/v1/messages`, {
@@ -69,4 +73,22 @@ export async function checkClaude(model?: string): Promise<{ ok: boolean; messag
   // どのモデルが答えたかも出す（環境変数で別の所に流れていると、ここで気づける）
   const answered = Object.keys(result.modelUsage ?? {}).map((name) => name.replace(/\[[^\]]*\]$/, ''));
   return { ok: true, message: `答えが返ってきた（${(answered.length ? answered.join(', ') : String(result.result ?? '').trim()).slice(0, 60)}）` };
+}
+
+/** Codex のモデルに短い質問をして、答えが返るか見る（iris の Codex のログインで） */
+export async function checkCodex(model: string, dataDir: string | undefined): Promise<{ ok: boolean; message: string }> {
+  if (!dataDir) return { ok: false, message: '確かめられない' };
+  const abort = new AbortController();
+  const timer = setTimeout(() => abort.abort(), 120_000);
+  try {
+    const codex = new Codex({ env: { ...handEnv(process.env), CODEX_HOME: codexHome(dataDir) } });
+    const thread = codex.startThread({ model: model || undefined, skipGitRepoCheck: true, sandboxMode: 'read-only', approvalPolicy: 'never', workingDirectory: os.tmpdir() });
+    const turn = await thread.run('Reply with exactly: ok', { signal: abort.signal });
+    return { ok: true, message: `答えが返ってきた（${turn.finalResponse.trim().slice(0, 40)}）` };
+  } catch (e) {
+    const msg = (e as Error).message;
+    return { ok: false, message: abort.signal.aborted ? '時間内に答えなかった' : /auth|login|401/i.test(msg) ? `Codex にログインしていない（設定の「Codex にログインする」）: ${msg.slice(0, 160)}` : `使えない: ${msg.slice(0, 200)}` };
+  } finally {
+    clearTimeout(timer);
+  }
 }

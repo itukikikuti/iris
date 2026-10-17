@@ -113,7 +113,8 @@ export function SessionView({ id, state, main = false }: { id: string; state: Ap
   const running = meta.status === 'running';
   const modelInfo = state.models.find((m) => m.id === meta.modelId);
   const model = modelInfo?.label ?? meta.modelId;
-  const isClaude = modelInfo?.claude ?? false;
+  // 考える量を選べるのは Claude と Codex のモデル（Ollama には無い）
+  const isClaude = (modelInfo?.claude ?? false) || modelInfo?.head === 'codex';
   const fromMain = !main && meta.parentId !== undefined && meta.parentId === state.main?.id;
   const latest = state.results.find((r) => r.sessionId === meta.id);
   const waiting = latest && latest.kind === 'question' && !latest.seen && !running ? latest : undefined;
@@ -188,6 +189,9 @@ export function SessionView({ id, state, main = false }: { id: string; state: Ap
         </a>
       )}
 
+      {meta.projectNext && (
+        <div className="note">頭を替えた。次のメッセージで、これまでの会話の写しを新しい頭に渡す（何を渡したかは記憶画面で見られる）</div>
+      )}
       {err && <div className="error-box">{err}</div>}
       {!turns && !err && <div className="loading-inline">読み込み中…</div>}
       {turns && <Transcript turns={turns} running={running} />}

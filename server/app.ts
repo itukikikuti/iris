@@ -1,7 +1,8 @@
 import type { AppState, ServerEvent } from '../shared/types.ts';
-import type { Config } from './config.ts';
+import { headOf, type Config } from './config.ts';
 import { mainDir } from './folder.ts';
 import { irisDevice } from './devices.ts';
+import { McpHttp } from './mcp-http.ts';
 import { Relay } from './relay.ts';
 import { Runner } from './runner.ts';
 import { Store } from './store.ts';
@@ -12,6 +13,8 @@ export class App {
   store: Store;
   runner: Runner;
   relay: Relay;
+  /** iris の道具と hook を HTTP で出す入り口（Codex の頭が使う） */
+  mcpHttp = new McpHttp();
   /** 画面（SSE）への送り口。接続ごとに1つ */
   clients = new Set<(data: string) => void>();
   private stateTimer: NodeJS.Timeout | undefined;
@@ -41,7 +44,7 @@ export class App {
       devices: [irisDevice(config), ...store.devices],
       results: store.results,
       todos: [...store.todos.filter((t) => t.status === 'open'), ...closed],
-      models: config.models.map(({ id, label, claude }) => ({ id, label, claude: claude !== undefined })),
+      models: config.models.map((m) => ({ id: m.id, label: m.label, claude: m.claude !== undefined, head: headOf(m) })),
       defaultModelId: config.defaultModelId,
       rateLimits: store.rateLimits,
     };

@@ -1,0 +1,89 @@
+// iris の道具と hook を、HTTP で出す入り口（127.0.0.1 だけで待つ）。
+// Claude Code には道具を SDK の中で直接渡せるが、Codex には MCP の設定（URL）で渡すしかないので、ここで出す。
+// Codex の hook は「外のコマンド」なので、そのコマンド（codex-hook.mjs）がここへ問い合わせて答えをもらう。
+//
+//   POST /mcp/<鍵>        … そのターンの iris の道具（MCP、状態を持たない形）
+//   POST /hook/<鍵>/<名>  … そのターンの hook（Stop・PreToolUse）。中身は Codex の hook の入力そのまま
+// 鍵はターンごとに作り、ターンが終わったら捨てる。鍵を知らないものは何もできない。
+
+import crypto from 'node:crypto';
+import http from 'node:http';
+import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
+
+export interface TurnEndpoints {
+  /** そのターンの道具（呼ばれるたびに作る） */
+  tools: () => McpServer;
+  /** hook の名前 → 答え（Codex の hook の出力の形） */
+  hooks?: Record<string, (input: any) => any | Promise<any>>;
+}
+
+export class McpHttp {
+  private server: http.Server | undefined;
+  private port = 0;
+  private turns = new Map<string, TurnEndpoints>();
+
+  start(): Promise<void> {
+    return new Promise((resolve, reject) => {
+      const server = http.createServer((req, res) => void this.handle(req, res));
+      server.on('error', reject);
+      server.listen(0, '127.0.0.1', () => {
+        this.port = (server.address() as { port: number }).port;
+        this.server = server;
+        resolve();
+      });
+    });
+  }
+
+  /** ターンの入り口を作る。戻り値の鍵で URL を作り、終わったら close で捨てる */
+  open(e: TurnEndpoints): { key: string; mcpUrl: string; hookUrl: (name: string) => string; close: () => void } {
+    const key = crypto.randomBytes(16).toString('hex');
+    this.turns.set(key, e);
+    const base = `http://127.0.0.1:${this.port}`;
+    return {
+      key,
+      mcpUrl: `${base}/mcp/${key}`,
+      hookUrl: (name) => `${base}/hook/${key}/${name}`,
+      close: () => this.turns.delete(key),
+    };
+  }
+
+  private async handle(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
+    const m = (req.url ?? '').match(/^\/(mcp|hook)\/([0-9a-f]{32})(?:\/(\w+))?$/);
+    const e = m ? this.turns.get(m[2]) : undefined;
+    if (!m || !e) {
+      res.writeHead(404).end();
+      return;
+    }
+    if (req.method !== 'POST') {
+      // 状態を持たない形なので、受けるのは POST だけ
+      res.writeHead(405).end();
+      return;
+    }
+    const chunks: Buffer[] = [];
+    for await (const c of req) chunks.push(c as Buffer);
+    let body: any;
+    try {
+      body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
+    } catch {
+      res.writeHead(400).end();
+      return;
+    }
+
+    if (m[1] === 'hook') {
+      const fn = e.hooks?.[m[3] ?? ''];
+      const out = fn ? await Promise.resolve(fn(body)).catch(() => ({})) : {};
+      res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(out ?? {}));
+      return;
+    }
+
+    const server = e.tools();
+    const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
+    res.on('close', () => {
+      void transport.close();
+      void server.close();
+    });
+    await server.connect(transport);
+    await transport.handleRequest(req, res, body);
+  }
+}
