@@ -129,8 +129,11 @@ export interface PluginInfo {
   enabled: boolean;
   /** ログインしてあるか（ログインの要らないプラグインは true） */
   loggedIn: boolean;
-  /** ログインがあるか。needsCode なら、URL の先で出たコードを画面に貼る */
-  login?: { needsCode: boolean; secret: boolean };
+  /**
+   * ログインがあるか。start なら画面からログインでき、needsCode なら URL の先で出たコードを画面に貼る。
+   * secret があれば、トークンやキーを手で貼れる。optional なら、ログインしなくても動く
+   */
+  login?: { start: boolean; needsCode: boolean; optional: boolean; secret?: { label: string; placeholder: string; help?: string } };
   kinds: { key: string; label: string; placeholder: string; nameOptional: boolean; effort: boolean }[];
   /** 機器の上で動かせるか */
   device: boolean;

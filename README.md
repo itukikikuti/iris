@@ -46,10 +46,12 @@
 |---|---|---|---|
 | Claude | Claude Agent SDK（Claude Code） | Claude のモデル。メインはいつもこれ | 画面から（`claude setup-token`） |
 | Codex | Codex SDK（`codex exec`） | ChatGPT のアカウントで使えるモデル | 画面から（`codex login --device-auth`） |
-| OpenCode | OpenCode SDK（`opencode serve`） | 「プロバイダー/モデル」。Ollama は `ollama/モデル名`（Ollama の場所はプラグインの設定） | 要らない（Ollama のクラウドのモデルは `ollama signin`） |
+| OpenCode | OpenCode SDK（`opencode serve`） | 「プロバイダー/モデル」。OpenCode が知っているプロバイダーなら何でも（無料のモデル・キーを貼ったプロバイダー・Ollama） | 要るときだけ「プロバイダー=キー」を貼る。Ollama の場所はプラグインの設定 |
+| GitHub Copilot | GitHub Copilot SDK（Copilot CLI） | Copilot の契約で使えるモデル | GitHub のトークン（Copilot Requests の権限）を貼る |
+| Gemini CLI | Gemini CLI（`gemini -p … --output-format stream-json`） | Gemini のモデル | Gemini の API キーを貼る |
 
-- 設定画面でモデルを足すとき、モデルの名前はプラグインが出す一覧から選べる（Claude は Claude Code に、Codex は `codex debug models` に、OpenCode は `opencode serve` に聞く）
-- 結果を出し忘れたときは、Claude と Codex は Stop hook で止め、OpenCode はターンのあとで iris がもう一度頼む
+- 設定画面でモデルを足すとき、モデルの名前はプラグインが出す一覧から選べる（Claude は Claude Code に、Codex は `codex debug models` に、OpenCode は `opencode serve` に、Copilot は Copilot CLI に、Gemini は Gemini の API に聞く）
+- 結果を出し忘れたときは、Claude・Codex・Copilot は Stop hook で止め、OpenCode と Gemini はターンのあとで iris がもう一度頼む
 
 ### 結果が必ず1件になるしくみ
 
@@ -66,7 +68,7 @@
   - **送られている中身**：メインに実際に送られている内容を、加工せずにそのまま見せる（整形・区切って見ることもできる）。メインの本会話の最新の送信で、題名づけなどの付随する送信は除く（「最近の送信」から見られる）
   - **専用フォルダ**：ファイルの一覧と中身（Markdown は表示する）
 - **機器**：iris 自身（最初からあって既定。docker ならその入れ物）と、登録した機器。登録・確かめる・Claude Code を入れる・トークンを配る。iris の公開鍵と、Ubuntu／Windows のつなぎ方もここに出る。
-- **プラグイン**：頭（Claude・Codex・OpenCode）を入れる・外す・ログインする。プラグインごとの設定（OpenCode の Ollama の場所など）もここ。
+- **プラグイン**：頭（Claude・Codex・OpenCode・GitHub Copilot・Gemini CLI）を入れる・外す・ログインする（トークンやキーを貼る）。プラグインごとの設定（OpenCode の Ollama の場所など）もここ。
 - **設定**（右上の歯車）：モデルの一覧（種類はプラグインが出す。名前は一覧から選べる）と既定のモデル。
 - **Claude のとき**：セッションごとに考える量（エフォート）を選べる。契約で使える量の残り（5時間・7日）が分かると、ヘッダーに出る。
 
@@ -78,7 +80,7 @@
 画面 ─話す─▶ サーバー ─▶ メイン（Claude Code）─ANTHROPIC_BASE_URL─▶ 中継（127.0.0.1）─▶ Anthropic
                 │              │  道具：専用フォルダ・セッションを作る/送る          │
                 │              ▼                                                    └ 送った中身を残す → 記憶画面
-                │        作ったセッション（Claude・Codex・OpenCode）─ 1ターンに1件の結果 ─▶ タスク画面・メイン
+                │        作ったセッション（Claude・Codex・OpenCode・Copilot・Gemini）─ 1ターンに1件の結果 ─▶ タスク画面・メイン
                 └─ 返事・送る ─┘
 ```
 
