@@ -83,10 +83,14 @@ export function moveLegacyLogins(dataDir: string): void {
   const oldCodex = path.join(dataDir, '.codex');
   const newCodex = path.join(dataDir, 'plugins', 'codex', 'codex-home');
   try {
-    if (fs.existsSync(oldCodex) && !fs.existsSync(newCodex)) {
+    if (fs.existsSync(oldCodex) && !fs.lstatSync(oldCodex).isSymbolicLink() && !fs.existsSync(newCodex)) {
       fs.mkdirSync(path.dirname(newCodex), { recursive: true });
       fs.renameSync(oldCodex, newCodex);
       console.log('[iris] Codex のログインを、Codex プラグインの置き場所へ移した');
+    }
+    // Codex は会話の記録の場所を、以前の置き場所のままで覚えている。以前の場所から新しい場所へつないでおく（続きから再開できるように）
+    if (fs.existsSync(newCodex) && !fs.existsSync(oldCodex)) {
+      fs.symlinkSync(path.relative(dataDir, newCodex), oldCodex, process.platform === 'win32' ? 'junction' : 'dir');
     }
   } catch (e) {
     console.error(`[iris] Codex のログインを移せなかった: ${(e as Error).message}`);
