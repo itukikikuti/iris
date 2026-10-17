@@ -68,6 +68,7 @@ export const api = {
   sendMain: (text: string, files?: string[]) =>
     req<{ result: 'started' | 'queued' }>('POST', '/api/main/message', { text, files }),
   setMainClaudeModel: (name: string, label: string) => req<SessionMeta>('POST', '/api/main/claude-model', { name, label }),
+  setSessionClaudeModel: (id: string, name: string, label: string) => req<SessionMeta>('POST', `/api/sessions/${id}/claude-model`, { name, label }),
   setMainModel: (modelId: string) => req<SessionMeta>('POST', '/api/main/model', { modelId }),
   setEffort: (id: string, effort: EffortLevel | null) => req<SessionMeta>('POST', `/api/sessions/${id}/effort`, { effort }),
   stop: (id: string) => req<{ ok: boolean }>('POST', `/api/sessions/${id}/stop`),

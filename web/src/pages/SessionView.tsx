@@ -289,11 +289,12 @@ function ReplyTools({
   main: boolean;
   showEffort: boolean;
 }) {
+  const canPick = main || meta.head === "claude";
   const current = state.models.find((m) => m.id === meta.modelId);
   const listed = useQuery({
     queryKey: ["claude-models"],
     queryFn: () => api.listModels("claude"),
-    enabled: main,
+    enabled: canPick,
     staleTime: 10 * 60 * 1000,
     retry: false,
   });
@@ -305,19 +306,22 @@ function ReplyTools({
   ];
   if (current && !options.some((o) => o.name === current.name))
     options.unshift({ name: current.name, label: current.label });
-  if (!main && !showEffort) return null;
+  if (!canPick && !showEffort) return null;
   return (
     <div className="reply-tools">
-      {main && (
+      {canPick && (
         <select
           className="inline-select"
           value={current?.name ?? ""}
           onChange={(e) => {
             const o = e.target.selectedOptions[0];
-            void api.setMainClaudeModel(e.target.value, o?.textContent ?? "");
+            const label = o?.textContent ?? "";
+            void (main
+              ? api.setMainClaudeModel(e.target.value, label)
+              : api.setSessionClaudeModel(meta.id, e.target.value, label));
           }}
-          aria-label="メインのモデル（次のターンから）"
-          title="メインのモデル（次のターンから。メインは Claude だけ）"
+          aria-label="Claude のモデル（次のターンから）"
+          title="Claude のモデル（次のターンから。Claude の中だけ切り替えられる）"
         >
           {options.map((m) => (
             <option key={m.name} value={m.name}>

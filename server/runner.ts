@@ -148,6 +148,14 @@ export class Runner {
     return this.app.store.updateSession(main.id, { modelId }, false);
   }
 
+  /** 作業セッションのモデルを変える（頭が Claude のものだけ）。次のターンから効く */
+  setSessionModel(sessionId: string, modelId: string): SessionMeta {
+    const s = this.app.store.session(sessionId);
+    if (!s) throw new Error('そのセッションは無い');
+    if (s.head !== MAIN_HEAD || !this.isMainModel(modelId)) throw new Error('Claude のセッションは、Claude のモデルの中だけで切り替えられる');
+    return this.app.store.updateSession(s.id, { modelId }, false);
+  }
+
   /** メインが新しいセッションを作る */
   createSession(opts: CreateSessionOptions): SessionMeta {
     const { config, store } = this.app;

@@ -126,20 +126,26 @@ export function startHttp(app: App): void {
     return c.json(app.runner.setMainModel(String(b.modelId ?? '')));
   });
 
-  // メインの Claude のモデルを、モデル名（supportedModels の値）で切り替える。一覧に無ければ足す
-  api.post('/main/claude-model', async (c) => {
-    const b = await c.req.json();
-    const name = String(b.name ?? '').trim();
+  // Claude のモデルを、モデル名（supportedModels の値）で切り替える。一覧に無ければ足す
+  const claudeModelId = (body: any): string => {
+    const name = String(body.name ?? '').trim();
     let m = app.runner.mainModels().find((x) => x.name === name);
     if (!m) {
-      const base = app.runner.mainModels()[0];
-      const kind = base?.kind ?? 'claude';
+      const kind = app.runner.mainModels()[0]?.kind ?? 'claude';
       const id = `${kind}-${name || 'default'}`;
-      const label = String(b.label ?? '').trim() || name || 'Claude';
+      const label = String(body.label ?? '').trim() || name || 'Claude';
       saveSettings(app.config, { models: [...app.config.models, { id, label, kind, name }], defaultModelId: app.config.defaultModelId });
       m = app.config.models.find((x) => x.id === id)!;
     }
-    const meta = app.runner.setMainModel(m.id);
+    return m.id;
+  };
+  api.post('/main/claude-model', async (c) => {
+    const meta = app.runner.setMainModel(claudeModelId(await c.req.json()));
+    app.touch();
+    return c.json(meta);
+  });
+  api.post('/sessions/:id/claude-model', async (c) => {
+    const meta = app.runner.setSessionModel(c.req.param('id'), claudeModelId(await c.req.json()));
     app.touch();
     return c.json(meta);
   });
