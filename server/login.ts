@@ -34,6 +34,30 @@ const plain = (s: string) =>
     .replace(/\x1b[78=>]/g, '')
     .replace(/\r/g, '');
 
+const TOKEN = /sk-ant-oat\d*-[A-Za-z0-9_-]{20,}/;
+
+/** 出力からトークンを探す。飾りを落とした形・生の形・空白を詰めた形（途中でカーソルが動いて割れていても）の順に見る */
+function findToken(raw: string, s: string): string | undefined {
+  const found = s.match(TOKEN)?.[0] ?? raw.match(TOKEN)?.[0] ?? s.replace(/\s+/g, '').match(TOKEN)?.[0];
+  if (found) return found;
+  // 端末のクリップボードへ写す合図（OSC 52、中身は base64）で渡されることもある
+  for (const m of raw.matchAll(/\x1b\]52;[^;]*;([A-Za-z0-9+/=]+)/g)) {
+    const t = Buffer.from(m[1], 'base64').toString('utf8').match(TOKEN)?.[0];
+    if (t) return t;
+  }
+  return undefined;
+}
+
+/** 画面の終わりの数行。トークンらしきものは伏せる */
+const tail = (s: string) =>
+  s
+    .replace(/sk-ant-[A-Za-z0-9_-]+/g, 'sk-ant-…（伏せた）')
+    .split('\n')
+    .map((l) => l.replace(/\s+/g, ' ').trim())
+    .filter(Boolean)
+    .slice(-8)
+    .join('\n');
+
 /** 同梱の Claude Code の場所 */
 function bundledClaude(): string | undefined {
   const dir = path.join(APP_DIR, 'node_modules', '@anthropic-ai');
@@ -92,8 +116,14 @@ export class ClaudeLogin {
       this.child = undefined;
       clearTimeout(this.timer);
       if (this.state.status !== 'done') {
-        const tail = plain(this.out).trim().split('\n').slice(-6).join('\n');
-        this.set({ status: 'error', message: `ログインが終わらないまま止まった。\n${tail}`.trim() });
+        // 終わる前にトークンが出ていたら、それを預かる（出してすぐ終わる作りでも取りこぼさない）
+        const token = this.state.status === 'checking' ? findToken(this.out, plain(this.out)) : undefined;
+        if (token) {
+          this.onToken(token);
+          this.set({ status: 'done', message: 'ログインした。トークンを預かった' });
+          return;
+        }
+        this.set({ status: 'error', message: `ログインが終わらないまま止まった。\n${tail(plain(this.out))}`.trim() });
       }
     });
     this.timer = setTimeout(() => {
@@ -117,13 +147,13 @@ export class ClaudeLogin {
       if (url && /Paste\s+code/i.test(s)) this.set({ status: 'waiting', url, message: 'URL を開いて許可し、表示されたコードを貼る' });
     }
     if (this.state.status === 'checking') {
-      const token = s.match(/sk-ant-oat\d*-[A-Za-z0-9_-]{20,}/)?.[0];
+      const token = findToken(this.out, s);
       if (token) {
         this.onToken(token);
         this.set({ status: 'done', message: 'ログインした。トークンを預かった' });
         this.stop();
       } else if (/error|invalid|failed/i.test(s.slice(-400))) {
-        this.set({ status: 'error', message: `うまくいかなかった。\n${s.trim().split('\n').slice(-4).join('\n')}` });
+        this.set({ status: 'error', message: `うまくいかなかった。\n${tail(s)}` });
         this.stop();
       }
     }
@@ -137,6 +167,15 @@ export class ClaudeLogin {
     this.out = '';
     this.set({ status: 'checking', message: '確かめている…' });
     this.child.stdin!.write(`${c}\r`);
+    // 答えが読み取れないまま待ち続けないように。そのときの画面の様子（トークンらしきものは伏せる）を見せて止める
+    const child = this.child;
+    setTimeout(() => {
+      if (this.state.status !== 'checking' || this.child !== child) return;
+      const shown = tail(plain(this.out)) || '（何も表示されなかった）';
+      console.log(`[iris] ログインの答えを読み取れなかった。画面の終わり:\n${shown}`);
+      this.set({ status: 'error', message: `答えを読み取れなかった。画面の終わり:\n${shown}` });
+      this.stop();
+    }, 60_000);
     return this.state;
   }
 
