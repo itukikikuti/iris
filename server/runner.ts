@@ -1,7 +1,7 @@
-// セッションを動かす。1ターンごとに、そのセッションの頭（Claude Code か Codex）を1回動かす。
-//   メイン … 記憶役。1つだけで、同じ会話をずっと続ける。頭を替えたら、これまでの会話の写しを流し込んで続ける
+// セッションを動かす。1ターンごとに、そのセッションの頭（プラグイン）を1回動かす。
+//   メイン … 記憶役。1つだけで、同じ会話をずっと続ける。頭はいつも Claude（モデルは Claude の中で選べる）
 //   作ったセッション … メインが作る。制限はかけない。1ターンの終わりに必ず1件の結果を出し、それがメインに届く
-// 頭ごとの違い（起こし方・道具の渡し方・hook）は heads/ が受け持つ。
+// 頭ごとの違い（起こし方・道具の渡し方・hook）はプラグイン（plugins/）が受け持つ。
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -11,10 +11,12 @@ import { mainDir, resolveInside } from './folder.ts';
 import { mainToolReason, stopReason } from './hooks.ts';
 import { mainAppend, workAppend } from './prompts.ts';
 import { createMainTools, createWorkTools } from './tools.ts';
-import { projection } from './mirror.ts';
 import { resultMessage } from './tools.ts';
 import { readTurns, sessionDir, turnFile, turnsToText } from './transcript.ts';
 import { firstLine, newId, nowIso, truncate } from './util.ts';
+
+/** メインを受け持つ頭（プラグイン） */
+const MAIN_HEAD = 'claude';
 
 export interface CreateSessionOptions {
   message: string;
@@ -66,6 +68,11 @@ export class Runner {
       if (!s.head && s.turns > 0) store.updateSession(s.id, { head: 'claude', headSessionId: s.headSessionId ?? s.id }, false);
     }
     const main = store.main();
+    // メインは Claude だけで動く。以前ほかの頭に替えていたら、Claude のモデルに戻す（Claude の側の会話は、最後に Claude で続けていたもの）
+    if (main && !this.isMainModel(main.modelId)) {
+      const claude = this.mainModels()[0];
+      if (claude) store.updateSession(main.id, { modelId: claude.id, head: MAIN_HEAD, headSessionId: main.head === MAIN_HEAD ? main.headSessionId : undefined }, false);
+    }
     const dir = mainDir(config);
     if (main && path.resolve(main.cwd) !== path.resolve(dir)) {
       fs.mkdirSync(dir, { recursive: true });
@@ -100,6 +107,15 @@ export class Runner {
     return { head: plugin.id, effort: !!plugin.kinds.find((k) => k.key === model.kind)?.effort };
   }
 
+  /** メインに使えるモデル（Claude の頭で動くもの） */
+  mainModels() {
+    return this.app.config.models.filter((m) => this.app.plugins.forKind(m.kind)?.plugin.id === MAIN_HEAD);
+  }
+
+  private isMainModel(modelId: string): boolean {
+    return this.mainModels().some((m) => m.id === modelId);
+  }
+
   /** メインセッション。無ければ作る（まだターンは始めない） */
   ensureMain(): SessionMeta {
     const { store, config } = this.app;
@@ -108,11 +124,14 @@ export class Runner {
     const dir = mainDir(config);
     fs.mkdirSync(dir, { recursive: true });
     const now = nowIso();
+    const modelId = this.isMainModel(config.defaultModelId) ? config.defaultModelId : this.mainModels()[0]?.id;
+    if (!modelId) throw new Error('メインに使える Claude のモデルが無い（設定画面で Claude のモデルを足す）');
     return store.addSession({
       id: newId(),
       role: 'main',
       title: 'メイン',
-      modelId: config.defaultModelId,
+      modelId,
+      head: MAIN_HEAD,
       cwd: dir,
       createdAt: now,
       updatedAt: now,
@@ -122,24 +141,11 @@ export class Runner {
     });
   }
 
-  /**
-   * メインのモデルを変える。次のターンから効く。
-   * 頭が変わるとき（Claude ⇔ Codex）は、頭の側の会話を新しく始め、最初のターンにこれまでの会話の写しを流し込む。
-   * 同じ頭の中でモデルを変えるだけなら、会話はそのまま続く
-   */
+  /** メインのモデルを変える（Claude のモデルの中だけ）。次のターンから効き、会話はそのまま続く */
   setMainModel(modelId: string): SessionMeta {
     const main = this.ensureMain();
-    const { head, effort } = this.headOf(modelId);
-    const switched = main.turns > 0 && head !== (main.head ?? 'claude');
-    return this.app.store.updateSession(
-      main.id,
-      {
-        modelId,
-        effort: effort ? main.effort : undefined,
-        ...(switched ? { head, headSessionId: undefined, projectNext: true } : main.turns === 0 ? { head } : {}),
-      },
-      false,
-    );
+    if (!this.isMainModel(modelId)) throw new Error('メインは Claude のモデルだけで動く');
+    return this.app.store.updateSession(main.id, { modelId }, false);
   }
 
   /** メインが新しいセッションを作る */
@@ -266,7 +272,8 @@ export class Runner {
           return false;
         }
       };
-      const tools = () => (isMain ? createMainTools(this.app, meta.id, plugin.mainFileTools) : createWorkTools(this.app, meta.id));
+      if (isMain && plugin.id !== MAIN_HEAD) throw new Error('メインは Claude のモデルだけで動く');
+      const tools = () => (isMain ? createMainTools(this.app, meta.id) : createWorkTools(this.app, meta.id));
       const hooks = {
         stop: (active: boolean) => stopReason(cur.role, hasResult(), active),
         toolUse: (tool: string, args: unknown) => (isMain ? mainToolReason(cur.cwd, inside, tool, args) : undefined),
@@ -279,20 +286,17 @@ export class Runner {
         },
       });
       close = ends.close;
-      // 頭を替えた直後は、これまでの会話の写しを前に付けて渡す（何を渡したかは記憶画面に出る）
-      const prompt = cur.projectNext ? projection(config.dataDir, cur, turn, input) : input.text;
-      if (cur.projectNext) fs.writeFileSync(f('in.txt'), prompt);
       if (isMain) fs.mkdirSync(cur.cwd, { recursive: true });
       const events = plugin.run(
         {
           session: { id: cur.id, role: cur.role, cwd: cur.cwd, effort: cur.effort, device },
           model: { id: model.id, kind: model.kind, name: model.name },
-          prompt,
+          prompt: input.text,
           instructions: isMain ? mainAppend(this.app) : workAppend(this.app, device),
           tools: { server: tools, url: ends.mcpUrl },
           hooks: { ...hooks, url: (name) => ends.hookUrl(name) },
           // メインの送信は中継を通す（送った中身を記憶画面で見せる）
-          relayUrl: isMain && plugin.relay ? this.app.relay.baseUrl(plugin.id) : undefined,
+          relayUrl: isMain ? this.app.relay.baseUrl() : undefined,
           abort,
           log: (text) => fs.appendFileSync(f('err.txt'), text),
           resumeId: cur.headSessionId,
@@ -333,9 +337,7 @@ export class Runner {
       status = 'error';
       lastError = error ?? (lastRetry ? `APIエラーで止まった（${lastRetry.error_status ?? ''} ${lastRetry.error ?? ''}）` : '結果を返さずに終わった');
     }
-    // 写しを流し込んだターンが無事に終わったら、もう流し込まない（失敗したら次のターンでもう一度）
-    const projected = status === 'idle' && store.session(meta.id)?.projectNext ? { projectNext: false } : {};
-    store.updateSession(meta.id, { status, lastError, lastCostUsd: result?.total_cost_usd, ...projected });
+    store.updateSession(meta.id, { status, lastError, lastCostUsd: result?.total_cost_usd });
 
     const s = store.session(meta.id)!;
     this.writeTranscript(s);

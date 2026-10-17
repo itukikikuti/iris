@@ -137,35 +137,18 @@ function Body({ entry, view }: { entry: RelayEntry; view: View }) {
   return <Parts body={parsed} />;
 }
 
-/**
- * 本文を区切って並べる。中身の文字は変えない。
- * Claude Code（Anthropic の形）は system・tools・messages、Codex（OpenAI の Responses の形）は instructions・tools・input
- */
+/** 本文（Anthropic の形：system・tools・messages）を区切って並べる。中身の文字は変えない */
 function Parts({ body }: { body: any }) {
-  const codex = Array.isArray(body.input);
-  const system: any[] = codex
-    ? body.instructions
-      ? [{ type: 'text', text: body.instructions }]
-      : []
-    : typeof body.system === 'string'
-      ? [{ type: 'text', text: body.system }]
-      : (body.system ?? []);
+  const system: any[] = typeof body.system === 'string' ? [{ type: 'text', text: body.system }] : (body.system ?? []);
   const tools: any[] = body.tools ?? [];
-  // Codex の input の1件を、messages の1件と同じ形（role と content）に寄せる
-  const messages: any[] = codex
-    ? body.input.map((it: any) =>
-        it.type === 'message' || it.role ? { role: it.role, content: it.content } : { role: it.type, content: [it] },
-      )
-    : (body.messages ?? []);
-  const rest = Object.fromEntries(
-    Object.entries(body).filter(([k]) => !(codex ? ['instructions', 'tools', 'input'] : ['system', 'tools', 'messages']).includes(k)),
-  );
+  const messages: any[] = body.messages ?? [];
+  const rest = Object.fromEntries(Object.entries(body).filter(([k]) => !['system', 'tools', 'messages'].includes(k)));
   return (
     <>
       <details className="part" open>
-        <summary>{codex ? 'instructions' : 'system'}（{system.length}）</summary>
+        <summary>system（{system.length}）</summary>
         {system.map((b, k) => (
-          <Block key={k} label={codex ? 'instructions' : `system[${k}]`} block={b} />
+          <Block key={k} label={`system[${k}]`} block={b} />
         ))}
       </details>
       <details className="part">
@@ -178,11 +161,11 @@ function Parts({ body }: { body: any }) {
         ))}
       </details>
       <details className="part" open>
-        <summary>{codex ? 'input' : 'messages'}（{messages.length}）</summary>
+        <summary>messages（{messages.length}）</summary>
         {messages.map((m, k) => (
           <div key={k} className={cx('part-block', `role-${m.role}`)}>
             <div className="part-label">
-              {codex ? "input" : "messages"}[{k}] {m.role}
+              messages[{k}] {m.role}
             </div>
             {typeof m.content === 'string' ? (
               <div className="part-text">{m.content}</div>
@@ -201,13 +184,8 @@ function Parts({ body }: { body: any }) {
 }
 
 function Block({ label, block }: { label: string; block: any }) {
-  // 文のかたまりは、そのまま文で見せる（Codex は input_text・output_text）
-  const text =
-    block?.type === 'text' || block?.type === 'input_text' || block?.type === 'output_text'
-      ? block.text
-      : block?.type === 'thinking'
-        ? block.thinking
-        : undefined;
+  // 文のかたまりは、そのまま文で見せる
+  const text = block?.type === 'text' ? block.text : block?.type === 'thinking' ? block.thinking : undefined;
   return (
     <div className="part-block">
       <div className="part-label">{label}</div>

@@ -9,7 +9,9 @@
 // プラグインは本体の中身には触らず、本体が渡すもの（IrisHost・PluginTurn）だけを使う。
 
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import type { CheckResult, Device, EffortLevel } from './types.ts';
+import type { CheckResult, Device, EffortLevel, ModelChoice, PluginSettingField } from './types.ts';
+
+export type { ModelChoice, PluginSettingField };
 
 /** ログインの様子（画面に出す） */
 export interface LoginState {
@@ -42,8 +44,8 @@ export interface IrisHost {
   home: string;
   /** iris の本体（ソース）の場所 */
   appDir: string;
-  /** Ollama の場所（設定） */
-  ollamaHost: string;
+  /** このプラグインの設定（プラグインの画面で決めたもの。入れていない項目は既定の値） */
+  settings(): Record<string, string>;
   /** 本体へ「様子が変わった」と知らせる（画面の更新） */
   changed(): void;
   /** 機器（SSH）の道具 */
@@ -107,7 +109,7 @@ export interface PluginTurn {
     /** hook を外のコマンドで動かす頭のための URL（name は stop か toolUse） */
     url(name: 'stop' | 'toolUse'): string;
   };
-  /** メインのとき：中継の入り口（送った中身を記憶画面で見せる） */
+  /** メインのとき：中継の入り口（送った中身を記憶画面で見せる。メインは Claude だけが受け持つ） */
   relayUrl?: string;
   abort: AbortController;
   /** 頭の stderr などを書き足す */
@@ -133,14 +135,10 @@ export interface IrisPlugin {
   label: string;
   /** このプラグインが出すモデルの種類 */
   kinds: ModelKind[];
-  /** メインで、iris の専用フォルダの道具（読む・書く・探す）を要るか（自前のファイルの道具を使えない頭） */
-  mainFileTools: boolean;
-  /** 中継でこの頭の送信を通すときの、本来の送り先と、本会話の送信の道 */
-  relay?: {
-    upstream(model: { kind: string; name: string }, host: IrisHost): string;
-    /** 中身を残す送信の道（例: /v1/messages） */
-    record: RegExp;
-  };
+  /** プラグインの設定の項目（プラグインの画面に並ぶ） */
+  settings?: PluginSettingField[];
+  /** その種類で選べるモデルの一覧（設定画面の候補） */
+  listModels?(kind: string, host: IrisHost): Promise<ModelChoice[]>;
 
   /** 起こされたときに一度だけ呼ばれる */
   setup?(host: IrisHost): void | Promise<void>;

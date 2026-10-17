@@ -4,6 +4,7 @@ import type {
   Device,
   EffortLevel,
   FolderEntry,
+  ModelChoice,
   ModelSetting,
   PluginInfo,
   RelayEntry,
@@ -97,10 +98,11 @@ export const api = {
   loginCancel: (plugin: string) => req<LoginState>('POST', `/api/plugins/${plugin}/login/cancel`),
   setSecret: (plugin: string, value: string) => req<PluginInfo[]>('PUT', `/api/plugins/${plugin}/secret`, { value }),
   prepareDevices: (plugin: string) => req<Record<string, string>>('POST', `/api/plugins/${plugin}/prepare-devices`),
+  savePluginSettings: (plugin: string, values: Record<string, string>) => req<PluginInfo[]>('PUT', `/api/plugins/${plugin}/settings`, values),
   settings: () => req<Settings>('GET', '/api/settings'),
   saveSettings: (s: Settings) => req<Settings>('PUT', '/api/settings', s),
-  checkOllama: (host: string) => req<CheckResult>('POST', '/api/settings/check-ollama', { host }),
-  checkModel: (model: ModelSetting, host: string) => req<CheckResult>('POST', '/api/settings/check-model', { model, host }),
+  checkModel: (model: ModelSetting) => req<CheckResult>('POST', '/api/settings/check-model', { model }),
+  listModels: (kind: string) => req<{ ok: boolean; models: ModelChoice[]; message?: string }>('GET', `/api/settings/models/${encodeURIComponent(kind)}`),
 };
 
 type Listener = (ev: ServerEvent) => void;

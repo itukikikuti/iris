@@ -44,12 +44,10 @@ export interface SessionMeta {
   queue: TurnInput[];
   lastError?: string;
   lastCostUsd?: number;
-  /** 今の頭（無ければ claude） */
+  /** 動かしている頭（無ければ claude）。メインはいつも claude */
   head?: HeadId;
-  /** 頭の側の会話の ID（Claude はセッション ID、Codex はスレッド ID）。無ければ次のターンで新しく始める */
+  /** 頭の側の会話の ID（Claude はセッション ID、Codex はスレッド ID など）。無ければ次のターンで新しく始める */
   headSessionId?: string;
-  /** 頭を替えたので、次のターンでこれまでの会話の写しを流し込む（メインだけ） */
-  projectNext?: boolean;
 }
 
 /** 結果の種類。done=完了 / question=質問（返事が要る） / progress=途中 */
@@ -136,6 +134,29 @@ export interface PluginInfo {
   kinds: { key: string; label: string; placeholder: string; nameOptional: boolean; effort: boolean }[];
   /** 機器の上で動かせるか */
   device: boolean;
+  /** プラグインの設定の項目と、今の値 */
+  settings: PluginSettingField[];
+  values: Record<string, string>;
+  /** 選べるモデルの一覧を出せるか */
+  listModels: boolean;
+}
+
+/** プラグインの設定の1項目（プラグインの画面に並ぶ） */
+export interface PluginSettingField {
+  key: string;
+  label: string;
+  placeholder?: string;
+  /** 何も入れていないときの値 */
+  default?: string;
+  help?: string;
+}
+
+/** 選べるモデルの1件（設定画面の候補に並ぶ） */
+export interface ModelChoice {
+  /** モデルの欄に入れる値 */
+  name: string;
+  label: string;
+  description?: string;
 }
 
 /** 使用制限の1つの窓（5時間・7日など） */
@@ -146,7 +167,7 @@ export interface UsageWindow {
   resetsAt?: string;
 }
 
-/** Claude の契約（サブスク）で使える量の残り。APIキーやOllamaでは分からない */
+/** Claude の契約（サブスク）で使える量の残り。APIキーでは分からない */
 export interface RateLimits {
   /** 'pro' | 'max' | 'team' | 'enterprise' など */
   subscriptionType?: string | null;
@@ -248,18 +269,17 @@ export type ServerEvent =
   | { type: 'session-event'; sessionId: string; turn: number; event: any }
   | { type: 'relay'; entry: RelaySummary };
 
-/** 設定画面で扱うモデル（config.json の models の1件）。ollama か claude のどちらか */
+/** 設定画面で扱うモデル（config.json の models の1件） */
 export interface ModelSetting {
   id: string;
   label: string;
-  /** 種類（プラグインが出す。例: claude・ollama・codex） */
+  /** 種類（プラグインが出す。例: claude・codex・opencode） */
   kind: string;
   /** その種類でのモデル名（空ならその頭の既定） */
   name: string;
 }
 
 export interface Settings {
-  ollamaHost: string;
   models: ModelSetting[];
   defaultModelId: string;
 }

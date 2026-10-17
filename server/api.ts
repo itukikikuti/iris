@@ -260,6 +260,11 @@ export function startHttp(app: App): void {
     app.touch();
     return c.json(await app.plugins.info());
   });
+  // プラグインの設定（OpenCode の Ollama の場所など）
+  api.put('/plugins/:id/settings', async (c) => {
+    app.plugins.setValues(pluginOf(c.req.param('id')).id, await c.req.json());
+    return c.json(await app.plugins.info());
+  });
   // 登録してある機器に、その頭のログインを配り直す（ログインし直したあとに）
   api.post('/plugins/:id/prepare-devices', async (c) => {
     const p = pluginOf(c.req.param('id'));
@@ -285,20 +290,6 @@ export function startHttp(app: App): void {
     app.touch();
     return c.json(s);
   });
-  // Ollama につながるか
-  api.post('/settings/check-ollama', async (c) => {
-    const b = await c.req.json();
-    const host = String(b.host ?? app.config.ollamaHost);
-    const base = (/^https?:\/\//.test(host) ? host : `http://${host}`).replace(/\/+$/, '');
-    try {
-      const res = await fetch(`${base}/api/version`, { signal: AbortSignal.timeout(5000) });
-      if (!res.ok) return c.json({ ok: false, message: `応答が変（HTTP ${res.status}）` });
-      const v = (await res.json()) as { version?: string };
-      return c.json({ ok: true, message: `つながった（Ollama ${v.version ?? '?'}）` });
-    } catch (e) {
-      return c.json({ ok: false, message: `つながらない: ${(e as Error).message}` });
-    }
-  });
   // モデルが実際に答えるか（そのモデルの頭のプラグインが確かめる）
   api.post('/settings/check-model', async (c) => {
     const b = await c.req.json();
@@ -306,10 +297,15 @@ export function startHttp(app: App): void {
     const found = app.plugins.forKind(m.kind);
     if (!found) return c.json({ ok: false, message: `種類「${m.kind}」を動かすプラグインを入れていない` });
     if (!found.plugin.checkModel) return c.json({ ok: true, message: '確かめる方法が無い' });
-    const host = app.plugins.host(found.plugin.id);
-    // 設定画面でまだ保存していない Ollama の場所でも確かめられるように
-    const probe = b.host ? { ...host, ollamaHost: String(b.host) } : host;
-    return c.json(await found.plugin.checkModel(m, probe));
+    return c.json(await found.plugin.checkModel(m, app.plugins.host(found.plugin.id)));
+  });
+  // その種類で選べるモデルの一覧（設定画面の候補）
+  api.get('/settings/models/:kind', async (c) => {
+    try {
+      return c.json({ ok: true, models: await app.plugins.listModels(c.req.param('kind')) });
+    } catch (e) {
+      return c.json({ ok: false, models: [], message: (e as Error).message });
+    }
   });
 
   // ~/.iris/files に置いた画像を返す。画面の Markdown から、そのまま画像として読める

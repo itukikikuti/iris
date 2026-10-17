@@ -16,7 +16,8 @@
   - そのほかに Web の検索と取得ができる
   - 渡す標準の道具は WebSearch・WebFetch・Read・Write・Edit・Grep・Glob だけ（シェルは渡さない）。ファイルの道具は、PreToolUse hook で専用フォルダの外を指したら断る（たどった先も確かめる）
   - 利用者の Claude Code の設定（CLAUDE.md・プラグイン・hook）は何も読ませない
-- **作ったセッション**：実際の作業をする。制限はかけない（標準の道具も利用者の設定も使える）。
+  - メインはいつも Claude で動く（モデルは Claude の中で選べる）
+- **作ったセッション**：実際の作業をする。制限はかけない（標準の道具も利用者の設定も使える）。頭（プラグイン）を選べる。
   - 1ターンの終わりに必ず「結果」を1件だけ出す。種類は 完了／質問／途中 のどれかで、中身は1つの欄
   - 結果はタスク画面に載り、メインにもメッセージとして届く
   - 登録した**機器**（Ubuntu サーバーや Windows PC）の上で動かせる。メインが `start_session` で機器を指すと、そのセッションは SSH 越しにその機器の上で動き、その機器を操作する
@@ -31,11 +32,24 @@
 
 - Agent SDK の `spawnClaudeCodeProcess` で、Claude Code を「ssh で機器の上に起こす」に差し替えている。システムプロンプト・iris の道具・hook は標準入出力のやり取りで渡るので、SSH の上でもそのまま届く
 - 毎ターン、起こすための小さなスクリプト（Linux は sh、Windows は cmd）を機器に置いて実行する。Windows で PowerShell を通さないのは、標準出力を書き換えて流れを壊すため
+- 機器の上で動かせるのは、今は Claude の頭だけ
 - 機器に要るもの：SSH サーバー・iris の公開鍵・Claude Code（iris と同じ版）・トークン。後ろの2つは、つながれば「機器」の画面のボタンで iris から入れられる
-- **トークン**は「設定」に一度登録し（`claude setup-token` で作る）、「トークンを配る」で機器の本人だけが読める所（`~/.config/iris/token`）に置く。毎回のスクリプトやコマンドラインには載せない
-- **Ollama のモデル**のときは、ssh の逆向きの転送（`-R`）で、機器から iris 側の Ollama に届くようにする（Ollama を外に出さなくてよい）
+- **トークン**はプラグインの画面で Claude にログインして預かり（`claude setup-token` で作る）、「ログインを配る」で機器の本人だけが読める所（`~/.config/iris/token`）に置く。毎回のスクリプトやコマンドラインには載せない
 - 機器の上のセッションからは、iris の記録や画面から預かったファイルは見えない（別の機械なので）
 - 画面を見てクリックする操作（GUI）はまだできない。SSH の中には画面が無いので、コマンド・ファイル・スクリプトでの操作になる
+
+### 頭（プラグイン、[plugins/](plugins/)）
+
+実際に考えて動く部分。本体は [shared/plugin.ts](shared/plugin.ts) の約束だけを通して使う。
+
+| プラグイン | 動かすもの | モデル | ログイン |
+|---|---|---|---|
+| Claude | Claude Agent SDK（Claude Code） | Claude のモデル。メインはいつもこれ | 画面から（`claude setup-token`） |
+| Codex | Codex SDK（`codex exec`） | ChatGPT のアカウントで使えるモデル | 画面から（`codex login --device-auth`） |
+| OpenCode | OpenCode SDK（`opencode serve`） | 「プロバイダー/モデル」。Ollama は `ollama/モデル名`（Ollama の場所はプラグインの設定） | 要らない（Ollama のクラウドのモデルは `ollama signin`） |
+
+- 設定画面でモデルを足すとき、モデルの名前はプラグインが出す一覧から選べる（Claude は Claude Code に、Codex は `codex debug models` に、OpenCode は `opencode serve` に聞く）
+- 結果を出し忘れたときは、Claude と Codex は Stop hook で止め、OpenCode はターンのあとで iris がもう一度頼む
 
 ### 結果が必ず1件になるしくみ
 
@@ -45,14 +59,15 @@
 
 ## 画面
 
-- **メイン**：メインセッションとのやり取り。モデルもここで切り替える（次のターンから）。
+- **メイン**：メインセッションとのやり取り。モデル（Claude のモデル）もここで切り替える（次のターンから）。
 - **タスク**：作ったセッションごとに、最新の結果を1件ずつ並べる。質問を上に。返事を書くとそのセッションに届く。「確認した」で下へ片づく。あなたのToDo（`add_user_todo`）もここ。
 - **セッション**：メインが作ったセッションの一覧と中身（思考・ツール・差分・サブエージェント）。下の欄から送れる。
 - **記憶**：
   - **送られている中身**：メインに実際に送られている内容を、加工せずにそのまま見せる（整形・区切って見ることもできる）。メインの本会話の最新の送信で、題名づけなどの付随する送信は除く（「最近の送信」から見られる）
   - **専用フォルダ**：ファイルの一覧と中身（Markdown は表示する）
 - **機器**：iris 自身（最初からあって既定。docker ならその入れ物）と、登録した機器。登録・確かめる・Claude Code を入れる・トークンを配る。iris の公開鍵と、Ubuntu／Windows のつなぎ方もここに出る。
-- **設定**（右上の歯車）：Claude のトークン、Ollama の接続先、モデルの一覧（Ollama / Claude）と既定のモデル。
+- **プラグイン**：頭（Claude・Codex・OpenCode）を入れる・外す・ログインする。プラグインごとの設定（OpenCode の Ollama の場所など）もここ。
+- **設定**（右上の歯車）：モデルの一覧（種類はプラグインが出す。名前は一覧から選べる）と既定のモデル。
 - **Claude のとき**：セッションごとに考える量（エフォート）を選べる。契約で使える量の残り（5時間・7日）が分かると、ヘッダーに出る。
 
 画面から添えたファイルは `~/.iris/uploads/<日付>/` に置かれ、その絶対パスがそのままセッションへのメッセージに添えられる。1つ32MBまで。
@@ -60,15 +75,15 @@
 ## しくみ
 
 ```
-画面 ─話す─▶ サーバー ─▶ メイン（Claude Code）─ANTHROPIC_BASE_URL─▶ 中継（127.0.0.1）─▶ Anthropic / Ollama
+画面 ─話す─▶ サーバー ─▶ メイン（Claude Code）─ANTHROPIC_BASE_URL─▶ 中継（127.0.0.1）─▶ Anthropic
                 │              │  道具：専用フォルダ・セッションを作る/送る          │
                 │              ▼                                                    └ 送った中身を残す → 記憶画面
-                │        作ったセッション（Claude Code）─ 1ターンに1件の結果 ─▶ タスク画面・メイン
+                │        作ったセッション（Claude・Codex・OpenCode）─ 1ターンに1件の結果 ─▶ タスク画面・メイン
                 └─ 返事・送る ─┘
 ```
 
-- セッションは Claude Agent SDK の `query()` で動かす。1ターンごとに呼び、同じセッションIDで続きを再開する。
-- **中継**（[server/relay.ts](server/relay.ts)）：メインを起こすとき、`ANTHROPIC_BASE_URL` をサーバーの中の中継に向ける。中継は本来の送り先（メインのモデルが Ollama なら Ollama、そうでなければ Anthropic）へそのまま転送し、返答もストリームのまま素通しする。送った本文だけを `~/.iris/relay/` に残す（認証情報は残さない）。本会話かどうかは、送信にメインの道具（`mcp__iris__…`）が載っているかで見分ける。JSONL から組み立て直さないのは、圧縮で消えた分まで見えてしまうから。
+- セッションは頭（プラグイン）で動かす。1ターンごとに呼び、頭の側の会話の ID で続きを再開する。
+- **中継**（[server/relay.ts](server/relay.ts)）：メインを起こすとき、`ANTHROPIC_BASE_URL` をサーバーの中の中継に向ける。中継は本来の送り先（Anthropic）へそのまま転送し、返答もストリームのまま素通しする。送った本文だけを `~/.iris/relay/` に残す（認証情報は残さない）。本会話かどうかは、送信にメインの道具（`mcp__iris__…`）が載っているかで見分ける。JSONL から組み立て直さないのは、圧縮で消えた分まで見えてしまうから。
 - システムプロンプトは Claude Code の標準に、この仕組みの約束を数行だけ足す（[server/prompts.ts](server/prompts.ts)）。人格や振る舞い、何を覚えるかの指示は含めない。
 - 道具は [server/tools.ts](server/tools.ts)。メイン：`delete_file`・`start_session`（機器を指せる。既定は iris 自身）・`send_to_session`（読む・書く・探すは標準の道具）。作ったセッション：`submit_result`・`add_user_todo`・`restart_self`。
 - 全セッションの記録は `~/.iris/sessions/<ID>/` に残る（`transcript.md` が読みやすい形）。Claude Code 自身の自動メモリ（Markdown のメモ）は使わない。
@@ -85,7 +100,7 @@ docker compose up -d --build
 docker compose exec ollama ollama signin    # Ollama のクラウドモデルを使うなら、初回だけ
 ```
 
-`http://<マシンのIP>:3170` を開き、「設定」で Claude のトークンを登録する。機器は「機器」の画面で登録する（このマシン自身は、ホストを `host.docker.internal` にすれば登録できる）。
+`http://<マシンのIP>:3170` を開き、「プラグイン」で Claude にログインする。機器は「機器」の画面で登録する（このマシン自身は、ホストを `host.docker.internal` にすれば登録できる）。
 
 - データ（設定・記録・メインの専用フォルダ・SSH 鍵・Claude Code の記録）はホストの `~/.iris` に置く。入れ物を作り直しても残る
 - ログ：`docker compose logs -f iris`
@@ -121,7 +136,7 @@ ollama signin              # Ollama のクラウドモデルを使うなら、�
 - 画面は `iris.exe` の窓に出る。トレイに常駐し、閉じても裏で動き続ける（終了はトレイの「終了」から）
 - **Linux の systemd がやっていたことは、この窓がやる**：落ちたら起こし直す、`restart_self` の受け皿になる、すぐ落ちる失敗が続いたら間隔を空ける
 - Node.js はアプリに同梱のものを使う（本体は Node 24 で動く）。Claude Code も本体の依存として、win32 版の `claude.exe` ごと入る
-- Git for Windows と Ollama は入っていないと働かない所がある（Git が無いと Bash 道具、Ollama が無いと Ollama のモデル）。手で入れるなら公式のインストーラ、winget なら `winget install Git.Git Ollama.Ollama`
+- Git for Windows と Ollama は入っていないと働かない所がある（Git が無いと Bash 道具、Ollama が無いと OpenCode での Ollama のモデル）。手で入れるなら公式のインストーラ、winget なら `winget install Git.Git Ollama.Ollama`
 - ログ：`%APPDATA%\iris\iris.log`、データと設定：`%USERPROFILE%\.iris`（`config.json` もここ。だから新しい版に入れ替えても、モデルの設定は残る）
 - 窓は [desktop/](desktop/)。組むのは `desktop/` で `npm run build`（中身は [desktop/tools/build.mjs](desktop/tools/build.mjs) が決める）。**インストーラ（setup.exe）は本物の Windows でしか組めない**ので、配る物は GitHub Actions の `windows` ワークフローが組む。手元が Windows でなければ zip だけを組む（wine が無いと、中身の入っていない setup.exe が黙って出来るため）
 

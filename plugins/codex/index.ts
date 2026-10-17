@@ -1,15 +1,14 @@
 // iris のプラグイン：Codex（Codex SDK。中で `codex exec` を動かす）。
 //   - iris の道具は MCP の設定（HTTP の URL）で渡す
 //   - この仕組みの約束は developer_instructions で渡す
-//   - hook（Stop・PreToolUse）は「外のコマンド」なので、hook.mjs を挟んで iris に問い合わせる。
+//   - hook（Stop）は「外のコマンド」なので、hook.mjs を挟んで iris に問い合わせる。
 //     iris が書いた hook を信頼させるため、codex に --dangerously-bypass-hook-trust を付けて起こす（入口のスクリプト）
 //   - ログイン（ChatGPT のアカウント）は、このプラグインの置き場所（CODEX_HOME）に持つ
 //   - 出来事は Claude Code の stream-json の形に直して返す（iris の画面と記録はその形を読む）
-// メイン：シェルとファイルの書き換え（apply_patch）は hook で断り、ファイルは iris の道具（専用フォルダの中だけ）で扱う。
-//         Web 検索は使える（Codex の外で動く道具なので hook は効かない）。送信は中継を通す
-// 作ったセッション：制限なし（サンドボックスなし・確認なし）。Stop hook で結果を必ず1件出させる。
-//                   機器の上ではまだ動かせない
+// 作ったセッションだけを受け持つ（メインは Claude）。制限なし（サンドボックスなし・確認なし）。Stop hook で結果を必ず1件出させる。
+// 機器の上ではまだ動かせない
 
+import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -22,9 +21,6 @@ import { CodexLogin } from './login.ts';
 const RESULT_NUDGE =
   'まだ submit_result で結果を出していない。このターンの結果を submit_result で1回だけ出してから終えて' +
   '（済んだなら done、返事が無いと進めないなら question、途中なら progress）。';
-
-/** Codex（ChatGPT のログイン）の本来の送り先 */
-const UPSTREAM = 'https://chatgpt.com/backend-api/codex';
 
 /** このプラグインの Codex の置き場所（ログイン・スレッドの記録） */
 const codexHome = (host: IrisHost) => path.join(host.home, 'codex-home');
@@ -112,9 +108,23 @@ const plugin: IrisPlugin = {
   id: 'codex',
   label: 'Codex',
   kinds: [{ key: 'codex', label: 'Codex', placeholder: 'モデル（空なら既定。例: gpt-5.6）', nameOptional: true, effort: true }],
-  // シェルを使わせないので、メインには iris の専用フォルダの道具（読む・書く・探す）が要る
-  mainFileTools: true,
-  relay: { upstream: () => UPSTREAM, record: /\/responses$/ },
+
+  /** Codex が持っているモデルの一覧（codex debug models。ログインしていれば、そのアカウントで使えるものに更新される） */
+  async listModels(_kind, host) {
+    const out = await new Promise<string>((resolve, reject) => {
+      execFile(
+        process.execPath,
+        [codexJs(host), 'debug', 'models'],
+        { env: { ...cleanEnv(process.env), CODEX_HOME: codexHome(host) }, timeout: 60_000, maxBuffer: 32 * 1024 * 1024 },
+        (e, stdout, stderr) => (e ? reject(new Error(`モデルの一覧を取れなかった: ${(stderr || e.message).trim().slice(0, 300)}`)) : resolve(stdout)),
+      );
+    });
+    const models: any[] = JSON.parse(out.slice(out.indexOf('{'))).models ?? [];
+    return models
+      .filter((m) => m.visibility === 'list')
+      .sort((a, b) => (a.priority ?? 0) - (b.priority ?? 0))
+      .map((m) => ({ name: String(m.slug), label: String(m.display_name ?? m.slug), description: m.description ? String(m.description) : undefined }));
+  },
 
   login: {
     loggedIn: (host) => loginOf(host).loggedIn(),
@@ -127,18 +137,12 @@ const plugin: IrisPlugin = {
   },
 
   async *run(t, host) {
-    const isMain = t.session.role === 'main';
     const hooksOn = !!launcher(host);
     const started = Date.now();
     let lastText = '';
     let usage: any;
     try {
-      const hooks = hooksOn
-        ? {
-            Stop: [{ hooks: [{ type: 'command', command: hookCommand('Stop', t.hooks.url('stop')), timeout: 30 }] }],
-            ...(isMain ? { PreToolUse: [{ hooks: [{ type: 'command', command: hookCommand('PreToolUse', t.hooks.url('toolUse')), timeout: 30 }] }] } : {}),
-          }
-        : undefined;
+      const hooks = hooksOn ? { Stop: [{ hooks: [{ type: 'command', command: hookCommand('Stop', t.hooks.url('stop')), timeout: 30 }] }] } : undefined;
       const codex = new Codex({
         codexPathOverride: launcher(host),
         env: { ...cleanEnv(process.env), CODEX_HOME: codexHome(host) },
@@ -147,15 +151,6 @@ const plugin: IrisPlugin = {
           // iris の道具は確認なしで使わせる（確認なし（approval never）のままだと、MCP の道具は呼ぶたびに断られる）
           mcp_servers: { iris: { url: t.tools.url, default_tools_approval_mode: process.env.IRIS_CODEX_MCP_APPROVAL ?? 'approve' } },
           ...(hooks ? { hooks } : {}),
-          // メインには作業フォルダの AGENTS.md などを読ませない（利用者の設定を読ませないのと同じ）。
-          // メインの送信は中継を通し、送った中身を記憶画面で見られるようにする（WebSocket を使わせず、普通の HTTP で送らせる）
-          ...(isMain
-            ? {
-                project_doc_max_bytes: 0,
-                ...(t.relayUrl ? { openai_base_url: t.relayUrl } : {}),
-                features: { responses_websockets: false, responses_websockets_v2: false },
-              }
-            : {}),
         },
       });
       fs.mkdirSync(codexHome(host), { recursive: true });
@@ -164,9 +159,8 @@ const plugin: IrisPlugin = {
         workingDirectory: t.session.cwd || os.homedir(),
         skipGitRepoCheck: true,
         approvalPolicy: 'never',
-        // メインは書ける場所を専用フォルダだけにし、Web 検索だけ外に出す。作ったセッションは制限なし
-        sandboxMode: isMain ? 'workspace-write' : 'danger-full-access',
-        networkAccessEnabled: !isMain,
+        sandboxMode: 'danger-full-access',
+        networkAccessEnabled: true,
         webSearchMode: 'live',
         ...(t.session.effort ? { modelReasoningEffort: t.session.effort } : {}),
       };
@@ -198,7 +192,7 @@ const plugin: IrisPlugin = {
 
       yield* runOnce(t.prompt);
       // hook が使えないとき（Windows など）は、結果が出ていなければ一度だけ頼み直す
-      if (!hooksOn && !isMain && t.hooks.stop(false)) yield* runOnce(RESULT_NUDGE);
+      if (!hooksOn && t.hooks.stop(false)) yield* runOnce(RESULT_NUDGE);
       yield { type: 'result', subtype: 'success', is_error: false, result: lastText, num_turns: 1, duration_ms: Date.now() - started, usage };
     } catch (e) {
       if (t.abort.signal.aborted) throw e;
