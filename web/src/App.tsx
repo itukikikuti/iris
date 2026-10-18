@@ -2,11 +2,12 @@ import { useEffect, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, Route, Router, Switch, useLocation } from 'wouter';
 import { useHashLocation } from 'wouter/use-hash-location';
-import { Settings as SettingsIcon } from 'lucide-react';
+import { Phone, Settings as SettingsIcon } from 'lucide-react';
 import type { UsageSnapshot, UsageWindow } from '../../shared/types.ts';
 import { UnauthorizedError, api, connectEvents, onServerEvent, setToken } from './api.ts';
 import { MainPage, SessionView } from './pages/SessionView.tsx';
 import { SessionsPage } from './pages/SessionsPage.tsx';
+import { CallPage } from './pages/CallPage.tsx';
 import { SettingsPage } from './pages/SettingsPage.tsx';
 import { TasksPage } from './pages/TasksPage.tsx';
 import { cx } from './util.ts';
@@ -80,6 +81,9 @@ function Shell() {
           {Object.entries(state.usage ?? {}).map(([head, u]) => (
             <UsageMeter key={head} u={u} />
           ))}
+          <Link href="/call" className={cx('icon-btn', location.startsWith('/call') && 'active')} title="通話">
+            <Phone size={17} />
+          </Link>
           <Link href="/settings" className={cx('icon-btn', location === '/settings' && 'active')} title="設定">
             <SettingsIcon size={17} />
           </Link>
@@ -90,6 +94,10 @@ function Shell() {
           <Route path="/sessions/:id">{(p) => <SessionView key={p.id} id={p.id} state={state} />}</Route>
           <Route path="/sessions">
             <SessionsPage state={state} />
+          </Route>
+          <Route path="/call/:id">{(p) => <CallPage key={p.id} sessionId={p.id} />}</Route>
+          <Route path="/call">
+            <CallPage />
           </Route>
           <Route path="/settings">
             <SettingsPage state={state} />

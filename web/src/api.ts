@@ -128,3 +128,31 @@ export function connectEvents(onStatus: (online: boolean) => void): () => void {
   };
   return () => es.close();
 }
+
+// ---- 通話 ----
+function authHeaders(): Record<string, string> {
+  const token = getToken();
+  return token ? { 'x-iris-token': token } : {};
+}
+
+export const callApi = {
+  warm: () => req<{ ok: boolean }>('POST', '/api/call/warm', {}).catch(() => {}),
+  stt: async (pcm: Float32Array, signal: AbortSignal): Promise<string> => {
+    const res = await fetch('/api/call/stt', { method: 'POST', headers: authHeaders(), body: pcm as unknown as BodyInit, signal });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error ?? `HTTP ${res.status}`);
+    return data.text as string;
+  },
+  tts: async (text: string, signal: AbortSignal): Promise<ArrayBuffer> => {
+    const res = await fetch('/api/call/tts', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', ...authHeaders() },
+      body: JSON.stringify({ text }),
+      signal,
+    });
+    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error ?? `HTTP ${res.status}`);
+    return res.arrayBuffer();
+  },
+  say: (text: string, sessionId?: string) => req<{ id: string; from: number }>('POST', '/api/call/say', { text, sessionId }),
+  reply: (id: string, from: number) => req<{ done: boolean; text: string }>('GET', `/api/call/reply?id=${id}&from=${from}`),
+};

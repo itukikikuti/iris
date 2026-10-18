@@ -12,6 +12,7 @@ import { APP_DIR, getSettings, saveSettings, saveWorkDefault } from './config.ts
 import fs from 'node:fs';
 import { DEVICE_ID, checkConnection, ensureKey } from './devices.ts';
 import { readTurns } from './transcript.ts';
+import { loadAsr, speakable, synthesize, transcribe } from './call.ts';
 import { answerResult, finishTodo } from './tools.ts';
 import { checkFiles, saveUpload, withAttachments } from './uploads.ts';
 
@@ -117,6 +118,52 @@ export function startHttp(app: App): void {
     if (!text && !files.length) throw new Error('メッセージを書いて');
     const main = app.runner.ensureMain();
     return c.json({ result: app.runner.send(main.id, { text: withAttachments(text, files), source: 'user', at: new Date().toISOString() }) });
+  });
+
+  // ---- 通話 ----
+  // 発信したら、認識モデルを先に読み込んでおく
+  api.post('/call/warm', (c) => {
+    void loadAsr(app.config.dataDir).catch(() => {});
+    return c.json({ ok: true });
+  });
+
+  // 話した声（16kHz の Float32 PCM）を文字にする
+  api.post('/call/stt', async (c) => {
+    const buf = await c.req.arrayBuffer();
+    if (buf.byteLength < 3200 || buf.byteLength > 16000 * 4 * 120) throw new Error('音の長さが合わない');
+    return c.json({ text: await transcribe(new Float32Array(buf), app.config.dataDir) });
+  });
+
+  // 文字を声（mp3）にする
+  api.post('/call/tts', async (c) => {
+    const text = speakable(String((await c.req.json()).text ?? '')).slice(0, 1500);
+    if (!text) throw new Error('読み上げる文字が無い');
+    return new Response(new Uint8Array(await synthesize(text)), { headers: { 'content-type': 'audio/mpeg' } });
+  });
+
+  // 通話の発言を、メイン（または指定のセッション）へ送る。返事は /call/reply で受け取る
+  api.post('/call/say', async (c) => {
+    const b = await c.req.json();
+    const text = String(b.text ?? '').trim();
+    if (!text) throw new Error('話した内容が空');
+    const s = b.sessionId ? app.store.session(String(b.sessionId)) : app.runner.ensureMain();
+    if (!s) throw new Error('セッションが見つからない');
+    const from = s.turns + 1 + (s.status === 'running' ? s.queue.length : 0);
+    app.runner.send(s.id, { text: `（音声通話中。話し言葉で短く返す。記号・URL・コードは避ける）\n${text}`, source: 'user', at: new Date().toISOString() });
+    return c.json({ id: s.id, from });
+  });
+
+  api.get('/call/reply', (c) => {
+    const s = app.store.session(c.req.query('id') ?? '');
+    if (!s) return c.json({ error: 'セッションが見つからない' }, 404);
+    const from = Number(c.req.query('from')) || 1;
+    const turns = readTurns(app.config.dataDir, s, from);
+    const text = turns
+      .flatMap((t) => t.events)
+      .filter((ev) => ev.type === 'assistant' && !ev.parent_tool_use_id)
+      .flatMap((ev) => (ev.message?.content ?? []).filter((x: any) => x.type === 'text' && x.text?.trim()).map((x: any) => x.text.trim()))
+      .join('\n');
+    return c.json({ done: s.status !== 'running' && s.turns >= from && !s.queue?.length, text });
   });
 
   api.post('/main/model', async (c) => {
