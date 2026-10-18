@@ -39,6 +39,7 @@ interface Rig {
   lastVoice: number;
   preroll: Float32Array[];
   finish?: () => void;
+  sr?: any;
 }
 
 const mmss = (s: number) => `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
@@ -92,6 +93,14 @@ function CallInner({ sessionId }: { sessionId?: string }) {
   const [error, setError] = useState('');
   const [secs, setSecs] = useState(0);
   const [level, setLevel] = useState(0);
+  const [engine, setEngine] = useState<'chrome' | 'whisper'>('chrome');
+  const engineRef = useRef(engine);
+  engineRef.current = engine;
+  const switchToWhisper = () => {
+    engineRef.current = 'whisper';
+    setEngine('whisper');
+  };
+  const [interim, setInterim] = useState('');
   const [logs, setLogs] = useState<string[]>([]);
   useEffect(() => {
     clog('通話画面を開いた');
@@ -119,6 +128,8 @@ function CallInner({ sessionId }: { sessionId?: string }) {
     rig.current = null;
     if (!r) return;
     r.abort.abort();
+    r.sr?.abort();
+    r.sr = undefined;
     try {
       r.source?.stop();
     } catch {
@@ -222,8 +233,69 @@ function CallInner({ sessionId }: { sessionId?: string }) {
     r.chunks = [];
     r.preroll = [];
     r.recording = false;
-    r.auto = true;
+    setInterim('');
     setPhase('ready');
+    if (engineRef.current === 'chrome' && startSR(r)) {
+      r.auto = false;
+      return;
+    }
+    r.auto = true;
+  };
+
+  /** Chrome の音声認識。ほぼ即時に文字になる。使えなければ false（Whisper に切り替える） */
+  const startSR = (r: Rig, empties = 0): boolean => {
+    const SR = (window as any).SpeechRecognition ?? (window as any).webkitSpeechRecognition;
+    if (!SR) {
+      clog('SpeechRecognition なし → Whisper');
+      switchToWhisper();
+      return false;
+    }
+    const sr = new SR();
+    sr.lang = 'ja-JP';
+    sr.interimResults = true;
+    sr.continuous = false;
+    let final = '';
+    let failed = false;
+    sr.onstart = () => clog('SR 開始');
+    sr.onresult = (e: any) => {
+      let text = '';
+      for (const x of e.results) text += x[0].transcript;
+      if (e.results[e.results.length - 1].isFinal) final = text;
+      setInterim(text);
+      setPhase('listening');
+    };
+    sr.onerror = (e: any) => {
+      clog(`SR エラー: ${e.error}`);
+      if (e.error === 'not-allowed' || e.error === 'service-not-allowed' || e.error === 'audio-capture' || e.error === 'language-not-supported') {
+        failed = true;
+        setError(`Chrome の音声認識が使えない（${e.error}）。Whisper に切り替えた`);
+        switchToWhisper();
+      }
+    };
+    sr.onend = () => {
+      if (rig.current !== r || r.sr !== sr) return;
+      r.sr = undefined;
+      clog(`SR 終了 final="${final}"`);
+      if (failed) return listen(r);
+      if (final.trim()) return void handleText(r, final.trim());
+      if (empties >= 6) {
+        clog('SR が何も返さない → Whisper');
+        setError('Chrome の音声認識が反応しない。Whisper に切り替えた');
+        switchToWhisper();
+        return listen(r);
+      }
+      setTimeout(() => rig.current === r && !r.sr && startSR(r, empties + 1), 250);
+    };
+    try {
+      r.sr = sr;
+      sr.start();
+    } catch (e) {
+      clog(`SR start 失敗: ${e}`);
+      r.sr = undefined;
+      switchToWhisper();
+      return false;
+    }
+    return true;
   };
 
   /** 話し終わり：文字にして送り、返事を待って読み上げる */
@@ -246,6 +318,21 @@ function CallInner({ sessionId }: { sessionId?: string }) {
       const text = await callApi.stt(pcm, r.abort.signal);
       clog(`認識結果: ${text}`);
       if (!text) return listen(r);
+      return await handleText(r, text);
+    } catch (e) {
+      if (rig.current !== r) return;
+      clog(`会話エラー: ${e instanceof Error ? e.stack : e}`);
+      setError(e instanceof Error ? e.message : String(e));
+    }
+    listen(r);
+  };
+
+  /** 認識できた言葉を送り、返事を待って読み上げ、また聞き取り待ちに戻る */
+  const handleText = async (r: Rig, text: string) => {
+    r.auto = false;
+    setInterim('');
+    setError('');
+    try {
       setLines((l) => [...l, { who: 'me', text }]);
       setPhase('thinking');
       const { id, from } = await callApi.say(text, callSession.current);
@@ -275,12 +362,14 @@ function CallInner({ sessionId }: { sessionId?: string }) {
     const r = rig.current;
     if (!r) return;
     if (phase === 'speaking') r.source?.stop();
+    else if (phase === 'ready' && engine === 'chrome') return;
     else if (phase === 'ready') {
       r.recording = true;
       r.chunks = [...r.preroll];
       r.lastVoice = Date.now();
       setPhase('listening');
-    } else if (phase === 'listening') {
+    } else if (phase === 'listening' && engine === 'chrome') r.sr?.stop();
+    else if (phase === 'listening') {
       r.auto = false;
       void finish(r);
     }
@@ -298,7 +387,8 @@ function CallInner({ sessionId }: { sessionId?: string }) {
             {l.text}
           </div>
         ))}
-        {live && <div className="call-hint">{LABEL[phase]}</div>}
+        {live && interim && <div className="call-line me">{interim}</div>}
+        {live && <div className="call-hint">{LABEL[phase]}（認識：{engine === 'chrome' ? 'Chrome' : 'Whisper'}）</div>}
         {error && <div className="call-error">{error}</div>}
         <pre className="call-debug">{logs.join('\n')}</pre>
         <div ref={logEnd} />
