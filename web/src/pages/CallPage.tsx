@@ -107,7 +107,9 @@ function CallInner({ sessionId }: { sessionId?: string }) {
     return () => clearInterval(t);
   }, [phase === 'idle']);
 
-  useEffect(() => logEnd.current?.scrollIntoView({ behavior: 'smooth' }), [lines, phase]);
+  useEffect(() => {
+    logEnd.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [lines, phase]);
   useEffect(() => () => hangUp(), []);
 
   const hangUp = () => {
