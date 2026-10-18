@@ -56,6 +56,15 @@ export class Store extends EventEmitter {
     this.emit('change');
   }
 
+  /** その頭の利用枠の表示を消す */
+  clearUsage(head: string): void {
+    if (!(head in this.usage)) return;
+    const { [head]: _, ...rest } = this.usage;
+    this.usage = rest;
+    writeJsonAtomic(path.join(this.dir, 'usage.json'), this.usage);
+    this.emit('change');
+  }
+
   session(id: string): SessionMeta | undefined {
     return this.sessions.find((s) => s.id === id || s.id.startsWith(id));
   }

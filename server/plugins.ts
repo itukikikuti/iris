@@ -134,6 +134,7 @@ export class Plugins {
     try {
       const usage = await p.checkUsage(this.host(id));
       if (usage) this.app.store.setUsage(id, { ...usage, label: p.label });
+      else if (usage === null) this.app.store.clearUsage(id);
     } catch {
       // 取れなかったら前の値のまま
     }

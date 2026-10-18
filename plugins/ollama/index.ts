@@ -44,9 +44,9 @@ const when = (iso?: string) => {
 };
 
 /** 残りのクレジットを ollama.com に聞く */
-async function checkUsage(host: IrisHost): Promise<UsageSnapshot | undefined> {
+async function checkUsage(host: IrisHost): Promise<UsageSnapshot | undefined | null> {
   const key = readKey(host);
-  if (!key) return undefined;
+  if (!key) return null; // キーが無ければ表示を消す
   const res = await fetch('https://ollama.com/api/balance', { headers: { Authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(15_000) });
   if (!res.ok) return undefined;
   const j: any = await res.json();
