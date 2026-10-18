@@ -46,6 +46,8 @@ export interface IrisHost {
   appDir: string;
   /** このプラグインの設定（プラグインの画面で決めたもの。入れていない項目は既定の値） */
   settings(): Record<string, string>;
+  /** 入れてあるほかのプラグインの設定とログイン（無ければ undefined） */
+  peer(id: string): { settings: Record<string, string>; loggedIn(): Promise<boolean> } | undefined;
   /** 本体へ「様子が変わった」と知らせる（画面の更新） */
   changed(): void;
   /** 機器（SSH）の道具 */

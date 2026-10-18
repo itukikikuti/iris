@@ -72,6 +72,11 @@ export class Plugins {
       home,
       appDir: APP_DIR,
       settings: () => this.values(id),
+      peer: (other) => {
+        const o = this.isEnabled(other) ? this.get(other) : undefined;
+        if (!o) return undefined;
+        return { settings: this.values(other), loggedIn: () => (o.login ? o.login.loggedIn(this.host(other)).catch(() => false) : Promise.resolve(true)) };
+      },
       changed: () => this.app.touch(),
       ssh: sshTools(config.dataDir),
     };

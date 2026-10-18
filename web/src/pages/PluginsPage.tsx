@@ -154,9 +154,11 @@ function PluginLogin({ plugin: p, onDone }: { plugin: PluginInfo; onDone: () => 
             </>
           ) : (
             <>
-              <p className="small">
-                2. このコードを入れて許可する：<code className="login-code">{state.code}</code>
-              </p>
+              {state.code && (
+                <p className="small">
+                  2. このコードを入れて許可する：<code className="login-code">{state.code}</code>
+                </p>
+              )}
               <span className="check busy">
                 <Loader2 className="spin" size={13} /> 許可されるのを待っている…
               </span>

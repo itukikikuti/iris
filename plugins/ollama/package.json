@@ -1,0 +1,11 @@
+{
+  "name": "iris-plugin-ollama",
+  "version": "0.1.0",
+  "private": true,
+  "description": "iris のプラグイン：Ollama（ログインと場所の設定。Claude のセッションで Ollama のモデルを選べるようにする）",
+  "license": "MIT",
+  "type": "module",
+  "iris": {
+    "plugin": "index.ts"
+  }
+}

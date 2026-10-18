@@ -37,14 +37,16 @@ const DISALLOWED_TOOLS = ['AskUserQuestion', 'EnterPlanMode', 'ExitPlanMode', 'C
 const DEFAULT_OLLAMA = process.env.OLLAMA_HOST || 'http://127.0.0.1:11434';
 const OLLAMA_PREFIX = 'ollama/';
 
+/** Ollama の場所（Ollama プラグインの設定。入れていなければ既定） */
 const ollamaBase = (host: IrisHost) => {
-  const h = host.settings().ollamaHost || DEFAULT_OLLAMA;
+  const h = host.peer('ollama')?.settings.ollamaHost || DEFAULT_OLLAMA;
   return (/^https?:\/\//.test(h) ? h : `http://${h}`).replace(/\/+$/, '');
 };
 
-/** Ollama に入っているモデルの名前（つながらなければ空） */
+/** Ollama に入っているモデルの名前（Ollama プラグインを入れてログインしてあるときだけ。つながらなければ空） */
 async function ollamaModels(host: IrisHost): Promise<string[]> {
   try {
+    if (!(await host.peer('ollama')?.loggedIn())) return [];
     const res = await fetch(`${ollamaBase(host)}/api/tags`, { signal: AbortSignal.timeout(5000) });
     if (!res.ok) return [];
     return (((await res.json()) as { models?: { name: string }[] }).models ?? []).map((m) => m.name);
@@ -201,16 +203,6 @@ const plugin: IrisPlugin = {
   id: 'claude',
   label: 'Claude',
   kinds: [{ key: 'claude', label: 'Claude', placeholder: 'モデル（空なら既定。例: opus）', nameOptional: true, effort: true }],
-
-  settings: [
-    {
-      key: 'ollamaHost',
-      label: 'Ollama の場所',
-      placeholder: DEFAULT_OLLAMA,
-      default: DEFAULT_OLLAMA,
-      help: 'Ollama のモデルを「ollama/モデル名」で使う（Claude Code を Ollama の口へ向けて動かす）。クラウドのモデル（〜:cloud）は、Ollama が動いているマシンで一度 ollama signin が要る。',
-    },
-  ],
 
   /** Claude Code に、このアカウントで使えるモデルを聞く（モデルには何も頼まない）。あわせて Ollama に入っているモデルも */
   async listModels(_kind, host) {
