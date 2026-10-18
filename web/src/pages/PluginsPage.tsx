@@ -61,6 +61,7 @@ function PluginCard({ plugin: p }: { plugin: PluginInfo }) {
           {p.login?.start && <PluginLogin plugin={p} onDone={refresh} />}
           {p.login?.secret && <SecretField plugin={p} onDone={refresh} />}
           {p.settings.length > 0 && <PluginSettings plugin={p} onDone={refresh} />}
+          {p.id === 'ollama' && <OllamaModels />}
           <ModelCheck plugin={p} />
           {p.device && p.loggedIn && (
             <div className="field-row">
@@ -277,11 +278,57 @@ function PluginSettings({ plugin: p, onDone }: { plugin: PluginInfo; onDone: () 
   );
 }
 
+/** 使う Ollama のモデル（種類 ollama）。名前を入れて足す。足したモデルは Claude を使うセッションのモデル選択に出る */
+function OllamaModels() {
+  const qc = useQueryClient();
+  const settings = useQuery({ queryKey: ['settings'], queryFn: api.settings });
+  const found = useQuery({ queryKey: ['ollama-models'], queryFn: () => api.listModels('ollama'), staleTime: 30_000, retry: false });
+  const [name, setName] = useState('');
+  const [err, setErr] = useState('');
+  const models = settings.data?.models ?? [];
+  const mine = models.filter((m) => m.kind === 'ollama');
+  const save = async (next: ModelSetting[]) => {
+    setErr('');
+    try {
+      await api.saveSettings({ models: next, defaultModelId: settings.data!.defaultModelId });
+      await qc.invalidateQueries({ queryKey: ['settings'] });
+      await qc.invalidateQueries({ queryKey: ['state'] });
+    } catch (e) {
+      setErr((e as Error).message);
+    }
+  };
+  const add = async () => {
+    const n = name.trim();
+    if (!n || mine.some((m) => m.name === n)) return;
+    await save([...models, { id: `ollama-${n}`, label: `Ollama: ${n}`, kind: 'ollama', name: n }]);
+    setName('');
+  };
+  return (
+    <div className="plugin-models">
+      <p className="small">使うモデル（クラウドのモデルは pull しなくても使える）</p>
+      {mine.map((m) => (
+        <div key={m.id} className="field-row">
+          <code>{m.name}</code>
+          <button type="button" onClick={() => void save(models.filter((x) => x.id !== m.id))}>外す</button>
+        </div>
+      ))}
+      <div className="field-row">
+        <input value={name} onChange={(e) => setName(e.target.value)} list="ollama-model-names" placeholder="モデル名（例: kimi-k3:cloud）" autoComplete="off" />
+        <datalist id="ollama-model-names">
+          {(found.data?.models ?? []).map((m) => <option key={m.name} value={m.name} />)}
+        </datalist>
+        <button type="button" className="primary" disabled={!name.trim() || !settings.data} onClick={() => void add()}>足す</button>
+      </div>
+      {err && <span className="check ng">{err}</span>}
+    </div>
+  );
+}
+
 /** このプラグインのモデルが動くかの確認。設定に保存してあるモデル（無ければ既定）を確かめる */
 function ModelCheck({ plugin: p }: { plugin: PluginInfo }) {
   const settings = useQuery({ queryKey: ['settings'], queryFn: api.settings });
   const [res, setRes] = useState<Record<string, CheckResult | 'busy'>>({});
-  const kindKeys = p.kinds.map((k) => k.key);
+  const kindKeys = p.id === 'ollama' ? ['ollama'] : p.kinds.map((k) => k.key);
   const saved = (settings.data?.models ?? []).filter((m) => kindKeys.includes(m.kind));
   const targets: ModelSetting[] = saved.length
     ? saved
