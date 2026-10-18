@@ -2,6 +2,8 @@
 // Claude のモデルを動かす。メインはいつもこのプラグインが受け持つ。
 //   メイン … 標準の道具は Web とファイル（専用フォルダの中だけ。iris の hook が見る）。利用者の設定は読ませない。送信は中継を通す
 //   作ったセッション … 制限なし。Stop hook で結果を必ず1件出させる。機器の上でも動かせる（SSH 越しに Claude Code を起こす）
+// Ollama のモデルは、名前を「ollama/モデル名」にする。そのターンだけ、Claude Code を Ollama の Anthropic 互換の口へ向けて起こす
+//   （ANTHROPIC_BASE_URL と ANTHROPIC_AUTH_TOKEN=ollama。メインでも中継は通さない）
 // ログインは `claude setup-token` で作る長期のトークン。このプラグインの置き場所に持ち、機器には「配る」で置く。
 
 import fs from 'node:fs';
@@ -31,6 +33,25 @@ const MAIN_TOOLS = ['WebSearch', 'WebFetch', 'Read', 'Write', 'Edit', 'Grep', 'G
 
 /** 画面の無い実行では使えない（またはこの仕組みの道具と役割が重なる）標準の道具 */
 const DISALLOWED_TOOLS = ['AskUserQuestion', 'EnterPlanMode', 'ExitPlanMode', 'CronCreate', 'CronDelete', 'CronList', 'ScheduleWakeup', 'PushNotification', 'RemoteTrigger'];
+
+const DEFAULT_OLLAMA = process.env.OLLAMA_HOST || 'http://127.0.0.1:11434';
+const OLLAMA_PREFIX = 'ollama/';
+
+const ollamaBase = (host: IrisHost) => {
+  const h = host.settings().ollamaHost || DEFAULT_OLLAMA;
+  return (/^https?:\/\//.test(h) ? h : `http://${h}`).replace(/\/+$/, '');
+};
+
+/** Ollama に入っているモデルの名前（つながらなければ空） */
+async function ollamaModels(host: IrisHost): Promise<string[]> {
+  try {
+    const res = await fetch(`${ollamaBase(host)}/api/tags`, { signal: AbortSignal.timeout(5000) });
+    if (!res.ok) return [];
+    return (((await res.json()) as { models?: { name: string }[] }).models ?? []).map((m) => m.name);
+  } catch {
+    return [];
+  }
+}
 
 /** 機器の上に置くトークンの場所（ホームから） */
 const DEVICE_TOKEN = '.config/iris/token';
@@ -84,10 +105,11 @@ const fallbacks = (d: Device) => [d.os === 'windows' ? '.local/bin/claude.exe' :
 
 function options(t: PluginTurn, host: IrisHost): Options {
   const { session, model } = t;
+  const ollama = model.name.startsWith(OLLAMA_PREFIX);
   const common: Options = {
     cwd: session.cwd,
-    model: model.name || undefined,
-    ...(session.effort ? { effort: session.effort } : {}),
+    model: (ollama ? model.name.slice(OLLAMA_PREFIX.length) : model.name) || undefined,
+    ...(session.effort && !ollama ? { effort: session.effort } : {}),
     ...(t.resumeId ? { resume: t.resumeId } : { sessionId: t.newSessionId }),
     permissionMode: 'bypassPermissions',
     allowDangerouslySkipPermissions: true,
@@ -101,7 +123,9 @@ function options(t: PluginTurn, host: IrisHost): Options {
   };
   // 預かっているトークン（あれば）。iris の中で動く Claude Code に渡す
   const token = readToken(host);
-  const tokenEnv = token ? { CLAUDE_CODE_OAUTH_TOKEN: token } : {};
+  const tokenEnv = token && !ollama ? { CLAUDE_CODE_OAUTH_TOKEN: token } : {};
+  // Ollama のモデルは、Ollama の口へ直接向ける（Anthropic のトークンは渡さない）
+  const ollamaEnv = ollama ? { ANTHROPIC_BASE_URL: ollamaBase(host), ANTHROPIC_AUTH_TOKEN: 'ollama', ANTHROPIC_API_KEY: '' } : {};
 
   if (session.role === 'main') {
     fs.mkdirSync(session.cwd, { recursive: true });
@@ -128,7 +152,7 @@ function options(t: PluginTurn, host: IrisHost): Options {
       // 利用者の設定（CLAUDE.md・プラグイン・hook）は何も読ませない
       settingSources: [],
       // 送信は中継を通す。本来の送り先（Anthropic）へは中継が届ける
-      env: { ...handEnv(process.env), ...tokenEnv, ...(t.relayUrl ? { ANTHROPIC_BASE_URL: t.relayUrl } : {}) },
+      env: { ...handEnv(process.env), ...tokenEnv, ...(ollama ? ollamaEnv : t.relayUrl ? { ANTHROPIC_BASE_URL: t.relayUrl } : {}) },
     };
   }
   const work: Options = {
@@ -148,7 +172,7 @@ function options(t: PluginTurn, host: IrisHost): Options {
       ],
     },
     settingSources: ['user', 'project', 'local'],
-    env: { ...handEnv(process.env), ...tokenEnv },
+    env: { ...handEnv(process.env), ...tokenEnv, ...ollamaEnv },
   };
   const device = session.device;
   if (!device) return work;
@@ -178,8 +202,19 @@ const plugin: IrisPlugin = {
   label: 'Claude',
   kinds: [{ key: 'claude', label: 'Claude', placeholder: 'モデル（空なら既定。例: opus）', nameOptional: true, effort: true }],
 
-  /** Claude Code に、このアカウントで使えるモデルを聞く（モデルには何も頼まない） */
+  settings: [
+    {
+      key: 'ollamaHost',
+      label: 'Ollama の場所',
+      placeholder: DEFAULT_OLLAMA,
+      default: DEFAULT_OLLAMA,
+      help: 'Ollama のモデルを「ollama/モデル名」で使う（Claude Code を Ollama の口へ向けて動かす）。クラウドのモデル（〜:cloud）は、Ollama が動いているマシンで一度 ollama signin が要る。',
+    },
+  ],
+
+  /** Claude Code に、このアカウントで使えるモデルを聞く（モデルには何も頼まない）。あわせて Ollama に入っているモデルも */
   async listModels(_kind, host) {
+    const ollama = (await ollamaModels(host)).map((n) => ({ name: OLLAMA_PREFIX + n, label: `Ollama: ${n}` }));
     const token = readToken(host);
     const abort = new AbortController();
     const timer = setTimeout(() => abort.abort(), 60_000);
@@ -201,7 +236,11 @@ const plugin: IrisPlugin = {
     try {
       const models = await q.supportedModels();
       // 「default」は、モデルの欄を空にしたとき（Claude Code の既定）
-      return models.map((m) => ({ name: m.value === 'default' ? '' : m.value, label: m.displayName, description: m.description }));
+      return [...models.map((m) => ({ name: m.value === 'default' ? '' : m.value, label: m.displayName, description: m.description })), ...ollama];
+    } catch (e) {
+      // Claude にログインしていなくても、Ollama のモデルは出す
+      if (ollama.length) return ollama;
+      throw e;
     } finally {
       clearTimeout(timer);
       release();
