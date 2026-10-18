@@ -1,4 +1,4 @@
-// 通話機能：音声→文字（Whisper）と、文字→音声（Google 翻訳の読み上げ）
+// 通話機能：音声→文字（Whisper base。small は2倍遅い）と、文字→音声（Google 翻訳の読み上げ）
 
 import path from 'node:path';
 
@@ -52,7 +52,7 @@ let asr: Promise<(audio: Float32Array, opts: object) => Promise<{ text: string }
 export function loadAsr(dataDir: string) {
   asr ??= import('@huggingface/transformers').then(async ({ pipeline, env }) => {
     env.cacheDir = path.join(dataDir, 'models');
-    return (await pipeline('automatic-speech-recognition', 'onnx-community/whisper-small', { dtype: 'q8' })) as any;
+    return (await pipeline('automatic-speech-recognition', 'onnx-community/whisper-base', { dtype: 'q8' })) as any;
   });
   asr.catch(() => (asr = undefined));
   return asr;

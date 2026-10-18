@@ -98,6 +98,8 @@ function CallInner({ sessionId }: { sessionId?: string }) {
     return onClientLog((l) => setLogs((x) => [...x.slice(-7), l]));
   }, []);
   const rig = useRef<Rig | null>(null);
+  // 通話専用のセッション（最初の発言で作られる）
+  const callSession = useRef<string | undefined>(sessionId);
   const audioEl = useRef<HTMLAudioElement>(null);
   const logEnd = useRef<HTMLDivElement>(null);
 
@@ -176,7 +178,7 @@ function CallInner({ sessionId }: { sessionId?: string }) {
         }
         r.chunks.push(chunk);
         if (rms > Math.max(0.015, r.floor * 3)) r.lastVoice = now;
-        else if (now - r.lastVoice > 1300) {
+        else if (now - r.lastVoice > 900) {
           r.auto = false;
           r.finish?.();
         }
@@ -246,9 +248,10 @@ function CallInner({ sessionId }: { sessionId?: string }) {
       if (!text) return listen(r);
       setLines((l) => [...l, { who: 'me', text }]);
       setPhase('thinking');
-      const { id, from } = await callApi.say(text, sessionId);
+      const { id, from } = await callApi.say(text, callSession.current);
+      callSession.current = id;
       for (;;) {
-        await new Promise((res) => setTimeout(res, 1500));
+        await new Promise((res) => setTimeout(res, 700));
         if (rig.current !== r) return;
         const rep = await callApi.reply(id, from);
         if (rep.done) {

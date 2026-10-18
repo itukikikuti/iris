@@ -20,8 +20,8 @@ const MAIN_HEAD = 'claude';
 
 export interface CreateSessionOptions {
   message: string;
-  /** 作ったセッション（メイン） */
-  parentId: string;
+  /** 作ったセッション（メイン）。通話など、メインが作ったのではないときは無い */
+  parentId?: string;
   source?: InputSource;
   modelId?: string;
   /** 動かす機器（無ければ iris 自身） */

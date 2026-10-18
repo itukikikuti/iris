@@ -148,15 +148,26 @@ export function startHttp(app: App): void {
     return new Response(new Uint8Array(await synthesize(text)), { headers: { 'content-type': 'audio/mpeg' } });
   });
 
-  // 通話の発言を、メイン（または指定のセッション）へ送る。返事は /call/reply で受け取る
+  // 通話の発言を送る。sessionId が無ければ、通話専用のセッションを新しく作る（メインの会話を汚さない）。返事は /call/reply で受け取る
   api.post('/call/say', async (c) => {
     const b = await c.req.json();
     const text = String(b.text ?? '').trim();
     if (!text) throw new Error('話した内容が空');
-    const s = b.sessionId ? app.store.session(String(b.sessionId)) : app.runner.ensureMain();
+    const at = new Date().toISOString();
+    if (!b.sessionId) {
+      const t = new Date();
+      const title = `通話 ${t.getMonth() + 1}/${t.getDate()} ${String(t.getHours()).padStart(2, '0')}:${String(t.getMinutes()).padStart(2, '0')}`;
+      const s = app.runner.createSession({
+        title,
+        message: `（これは音声通話。話し言葉で短く返す。記号・URL・コードは声で読めないので避ける。相手の言葉は音声認識なので、聞き間違いがありうる）\n${text}`,
+        source: 'user',
+      });
+      return c.json({ id: s.id, from: 1 });
+    }
+    const s = app.store.session(String(b.sessionId));
     if (!s) throw new Error('セッションが見つからない');
     const from = s.turns + 1 + (s.status === 'running' ? s.queue.length : 0);
-    app.runner.send(s.id, { text: `（音声通話中。話し言葉で短く返す。記号・URL・コードは避ける）\n${text}`, source: 'user', at: new Date().toISOString() });
+    app.runner.send(s.id, { text, source: 'user', at });
     return c.json({ id: s.id, from });
   });
 
