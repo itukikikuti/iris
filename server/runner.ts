@@ -303,8 +303,6 @@ export class Runner {
           instructions: isMain ? mainAppend(this.app) : workAppend(this.app, device),
           tools: { server: tools, url: ends.mcpUrl },
           hooks: { ...hooks, url: (name) => ends.hookUrl(name) },
-          // メインの送信は中継を通す（送った中身を記憶画面で見せる）
-          relayUrl: isMain ? this.app.relay.baseUrl() : undefined,
           abort,
           log: (text) => fs.appendFileSync(f('err.txt'), text),
           resumeId: cur.headSessionId,

@@ -235,29 +235,6 @@ export interface AppState {
   usage?: Record<string, UsageSnapshot>;
 }
 
-/** 中継が残した、メインセッションの1回の送信 */
-export interface RelayEntry {
-  id: string;
-  at: string;
-  path: string;
-  /** 本会話の送信か（題名づけなどの付随する送信なら false） */
-  main: boolean;
-  model?: string;
-  /** messages の件数 */
-  messages?: number;
-  /** 送った本文の大きさ（バイト） */
-  bytes: number;
-  /** 送信のヘッダー（鍵・トークンの類は除いてある） */
-  headers: Record<string, string>;
-  /** 送った本文。そのまま */
-  body: string;
-  /** 送り先の返事の HTTP ステータス */
-  status?: number;
-  error?: string;
-}
-
-export type RelaySummary = Omit<RelayEntry, 'body'>;
-
 /** 専用フォルダの1件 */
 export interface FolderEntry {
   /** 専用フォルダからの相対パス（区切りは /） */
@@ -270,8 +247,7 @@ export interface FolderEntry {
 export type ServerEvent =
   | { type: 'state'; state: AppState }
   | { type: 'turn-start'; sessionId: string; turn: number; input: TurnInput }
-  | { type: 'session-event'; sessionId: string; turn: number; event: any }
-  | { type: 'relay'; entry: RelaySummary };
+  | { type: 'session-event'; sessionId: string; turn: number; event: any };
 
 /** 設定画面で扱うモデル（config.json の models の1件） */
 export interface ModelSetting {

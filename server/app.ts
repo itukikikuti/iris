@@ -4,7 +4,6 @@ import { mainDir } from './folder.ts';
 import { irisDevice } from './devices.ts';
 import { McpHttp } from './mcp-http.ts';
 import { Plugins } from './plugins.ts';
-import { Relay } from './relay.ts';
 import { Runner } from './runner.ts';
 import { Store } from './store.ts';
 
@@ -13,7 +12,6 @@ export class App {
   config: Config;
   store: Store;
   runner: Runner;
-  relay: Relay;
   /** iris の道具と hook を HTTP で出す入り口（Codex の頭が使う） */
   mcpHttp = new McpHttp();
   /** プラグイン（頭） */
@@ -27,7 +25,6 @@ export class App {
     this.store = new Store(config.dataDir);
     this.plugins = new Plugins(this);
     this.runner = new Runner(this);
-    this.relay = new Relay(this);
     this.store.on('change', () => this.touch());
   }
 

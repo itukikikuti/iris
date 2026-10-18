@@ -1,6 +1,6 @@
 // iris のプラグイン（頭）の約束。
 //
-// iris の本体は、メイン・セッション・結果・ToDo・機器・画面・中継を持ち、
+// iris の本体は、メイン・セッション・結果・ToDo・機器・画面を持ち、
 // 実際に考えて動く部分（頭）はプラグインが受け持つ。本体はどの頭かを知らない。
 //
 // プラグインは1つのパッケージ（plugins/<名前>/ か、あとで外から入れたもの）で、package.json に
@@ -111,8 +111,6 @@ export interface PluginTurn {
     /** hook を外のコマンドで動かす頭のための URL（name は stop か toolUse） */
     url(name: 'stop' | 'toolUse'): string;
   };
-  /** メインのとき：中継の入り口（送った中身を記憶画面で見せる。メインは Claude だけが受け持つ） */
-  relayUrl?: string;
   abort: AbortController;
   /** 頭の stderr などを書き足す */
   log(text: string): void;

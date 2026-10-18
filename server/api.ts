@@ -11,13 +11,11 @@ import type { App } from './app.ts';
 import { APP_DIR, getSettings, saveSettings, saveWorkDefault } from './config.ts';
 import fs from 'node:fs';
 import { DEVICE_ID, checkConnection, ensureKey } from './devices.ts';
-import { listFolder, mainDir, resolveInside } from './folder.ts';
 import { readTurns } from './transcript.ts';
 import { answerResult, finishTodo } from './tools.ts';
 import { checkFiles, saveUpload, withAttachments } from './uploads.ts';
 
 /** 記憶画面で開けるファイルの大きさ */
-const VIEW_LIMIT = 2 * 1024 * 1024;
 
 const WEB_DIST = path.relative(process.cwd(), path.join(APP_DIR, 'web', 'dist')) || '.';
 
@@ -148,24 +146,6 @@ export function startHttp(app: App): void {
     const meta = app.runner.setSessionModel(c.req.param('id'), ensureModelId(await c.req.json()));
     app.touch();
     return c.json(meta);
-  });
-
-  // メインに実際に送られた中身（中継が残したもの）
-  api.get('/relay/latest', (c) => c.json(app.relay.latestMain() ?? null));
-  api.get('/relay/recent', (c) => c.json(app.relay.recent()));
-  api.get('/relay/entry/:id', (c) => {
-    const e = app.relay.entry(c.req.param('id'));
-    return e ? c.json(e) : c.json({ error: '無い' }, 404);
-  });
-
-  // メインの専用フォルダ（見るだけ）
-  api.get('/main/files', (c) => c.json(listFolder(mainDir(app.config))));
-  api.get('/main/file', (c) => {
-    const file = resolveInside(mainDir(app.config), c.req.query('path') ?? '');
-    const st = fs.statSync(file);
-    if (st.isDirectory()) throw new Error('フォルダは開けない');
-    if (st.size > VIEW_LIMIT) throw new Error(`大きすぎて開けない（${st.size}バイト）`);
-    return c.json({ path: c.req.query('path'), size: st.size, mtime: st.mtime.toISOString(), text: fs.readFileSync(file, 'utf8') });
   });
 
   api.get('/sessions/:id/transcript', (c) => {

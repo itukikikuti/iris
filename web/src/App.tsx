@@ -5,7 +5,6 @@ import { useHashLocation } from 'wouter/use-hash-location';
 import { Settings as SettingsIcon } from 'lucide-react';
 import type { UsageSnapshot, UsageWindow } from '../../shared/types.ts';
 import { UnauthorizedError, api, connectEvents, onServerEvent, setToken } from './api.ts';
-import { MemoryPage } from './pages/MemoryPage.tsx';
 import { MainPage, SessionView } from './pages/SessionView.tsx';
 import { SessionsPage } from './pages/SessionsPage.tsx';
 import { SettingsPage } from './pages/SettingsPage.tsx';
@@ -77,7 +76,6 @@ function Shell() {
             {tab('/', location === '/', <>メイン{state.main?.status === 'running' && <span className="badge live">…</span>}</>)}
             {tab('/tasks', location === '/tasks', <>タスク{openCount > 0 && <span className="badge">{openCount}</span>}</>)}
             {tab('/sessions', location.startsWith('/sessions'), <>セッション{runningCount > 0 && <span className="badge live">{runningCount}</span>}</>)}
-            {tab('/memory', location.startsWith('/memory'), '記憶')}
           </nav>
           {Object.entries(state.usage ?? {}).map(([head, u]) => (
             <UsageMeter key={head} u={u} />
@@ -92,9 +90,6 @@ function Shell() {
           <Route path="/sessions/:id">{(p) => <SessionView key={p.id} id={p.id} state={state} />}</Route>
           <Route path="/sessions">
             <SessionsPage state={state} />
-          </Route>
-          <Route path="/memory">
-            <MemoryPage state={state} />
           </Route>
           <Route path="/settings">
             <SettingsPage state={state} />

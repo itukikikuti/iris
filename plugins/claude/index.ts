@@ -1,9 +1,9 @@
 // iris のプラグイン：Claude（Claude Code・Claude Agent SDK）。
 // Claude のモデルを動かす。メインはいつもこのプラグインが受け持つ。
-//   メイン … 標準の道具は Web とファイル（専用フォルダの中だけ。iris の hook が見る）。利用者の設定は読ませない。送信は中継を通す
+//   メイン … 標準の道具は Web とファイル（専用フォルダの中だけ。iris の hook が見る）。利用者の設定は読ませない
 //   作ったセッション … 制限なし。Stop hook で結果を必ず1件出させる。機器の上でも動かせる（SSH 越しに Claude Code を起こす）
 // Ollama のモデル（種類 ollama）は、そのターンだけ、Claude Code を Ollama の Anthropic 互換の口へ向けて起こす
-//   （ANTHROPIC_BASE_URL と ANTHROPIC_AUTH_TOKEN=ollama。メインでも中継は通さない）
+//   （ANTHROPIC_BASE_URL と ANTHROPIC_AUTH_TOKEN=ollama）
 // ログインは `claude setup-token` で作る長期のトークン。このプラグインの置き場所に持ち、機器には「配る」で置く。
 
 import fs from 'node:fs';
@@ -152,8 +152,7 @@ function options(t: PluginTurn, host: IrisHost): Options {
       strictMcpConfig: true,
       // 利用者の設定（CLAUDE.md・プラグイン・hook）は何も読ませない
       settingSources: [],
-      // 送信は中継を通す。本来の送り先（Anthropic）へは中継が届ける
-      env: { ...handEnv(process.env), ...tokenEnv, ...(ollama ? ollamaEnv : t.relayUrl ? { ANTHROPIC_BASE_URL: t.relayUrl } : {}) },
+      env: { ...handEnv(process.env), ...tokenEnv, ...(ollama ? ollamaEnv : {}) },
     };
   }
   const work: Options = {

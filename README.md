@@ -76,15 +76,14 @@
 ## しくみ
 
 ```
-画面 ─話す─▶ サーバー ─▶ メイン（Claude Code）─ANTHROPIC_BASE_URL─▶ 中継（127.0.0.1）─▶ Anthropic
-                │              │  道具：専用フォルダ・セッションを作る/送る          │
-                │              ▼                                                    └ 送った中身を残す → 記憶画面
+画面 ─話す─▶ サーバー ─▶ メイン（Claude Code）─▶ Anthropic
+                │              │  道具：専用フォルダ・セッションを作る/送る
+                │              ▼
                 │        作ったセッション（Claude・Codex・Copilot・Gemini）─ 1ターンに1件の結果 ─▶ タスク画面・メイン
                 └─ 返事・送る ─┘
 ```
 
 - セッションは頭（プラグイン）で動かす。1ターンごとに呼び、頭の側の会話の ID で続きを再開する。
-- **中継**（[server/relay.ts](server/relay.ts)）：メインを起こすとき、`ANTHROPIC_BASE_URL` をサーバーの中の中継に向ける。中継は本来の送り先（Anthropic）へそのまま転送し、返答もストリームのまま素通しする。送った本文だけを `~/.iris/relay/` に残す（認証情報は残さない）。本会話かどうかは、送信にメインの道具（`mcp__iris__…`）が載っているかで見分ける。JSONL から組み立て直さないのは、圧縮で消えた分まで見えてしまうから。
 - システムプロンプトは Claude Code の標準に、この仕組みの約束を数行だけ足す（[server/prompts.ts](server/prompts.ts)）。人格や振る舞い、何を覚えるかの指示は含めない。
 - 道具は [server/tools.ts](server/tools.ts)。メイン：`delete_file`・`start_session`（機器を指せる。既定は iris 自身）・`send_to_session`（読む・書く・探すは標準の道具）。作ったセッション：`submit_result`・`add_user_todo`・`restart_self`。
 - 全セッションの記録は `~/.iris/sessions/<ID>/` に残る（`transcript.md` が読みやすい形）。Claude Code 自身の自動メモリ（Markdown のメモ）は使わない。
