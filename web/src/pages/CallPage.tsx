@@ -21,7 +21,8 @@ interface Line {
 
 /** 通話中に動かし続ける部品の束。終了でまとめて片づける */
 interface Rig {
-  mic: MediaStream;
+  /** Chrome の音声認識を使うときは無い（マイクを開いたままだと、認識が無音になる） */
+  mic: MediaStream | null;
   rec: AudioContext;
   node: ScriptProcessorNode;
   play: AudioContext;
@@ -45,13 +46,13 @@ interface Rig {
 const mmss = (s: number) => `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
 
 /** 相手の声を WebRTC の通話として流す。マイクも同じ通話に載せ、端末に「通話中」と思わせる（受話口に回りやすい） */
-async function openLoopback(mic: MediaStream, play: AudioContext, audio: HTMLAudioElement) {
+async function openLoopback(mic: MediaStream | null, play: AudioContext, audio: HTMLAudioElement) {
   const dest = play.createMediaStreamDestination();
   const pcA = new RTCPeerConnection();
   const pcB = new RTCPeerConnection();
   pcA.onicecandidate = (e) => e.candidate && void pcB.addIceCandidate(e.candidate);
   pcB.onicecandidate = (e) => e.candidate && void pcA.addIceCandidate(e.candidate);
-  mic.getAudioTracks().forEach((t) => pcA.addTrack(t, mic));
+  mic?.getAudioTracks().forEach((t) => pcA.addTrack(t, mic));
   dest.stream.getAudioTracks().forEach((t) => pcA.addTrack(t, dest.stream));
   pcB.ontrack = (e) => {
     audio.srcObject = e.streams[0] ?? null;
@@ -96,9 +97,10 @@ function CallInner({ sessionId }: { sessionId?: string }) {
   const [engine, setEngine] = useState<'chrome' | 'whisper'>('chrome');
   const engineRef = useRef(engine);
   engineRef.current = engine;
+  /** Chrome の認識が使えなかった。マイクを開いていないので、Whisper で発信し直してもらう */
   const switchToWhisper = () => {
-    engineRef.current = 'whisper';
-    setEngine('whisper');
+    setError('Chrome の音声認識が使えなかった。認識を「Whisper」にして、発信し直して');
+    end();
   };
   const [interim, setInterim] = useState('');
   const [logs, setLogs] = useState<string[]>([]);
@@ -136,7 +138,7 @@ function CallInner({ sessionId }: { sessionId?: string }) {
       /* 止まっている */
     }
     r.node.disconnect();
-    r.mic.getTracks().forEach((t) => t.stop());
+    r.mic?.getTracks().forEach((t) => t.stop());
     r.pcA.close();
     r.pcB.close();
     void r.rec.close();
@@ -155,10 +157,10 @@ function CallInner({ sessionId }: { sessionId?: string }) {
     void callApi.warm();
     clog('発信');
     try {
-      const mic = await navigator.mediaDevices.getUserMedia({
+      const mic = engineRef.current === 'chrome' ? null : await navigator.mediaDevices.getUserMedia({
         audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
       });
-      clog(`マイク取得OK: ${mic.getAudioTracks().map((t) => t.label + '/' + t.readyState).join(',')}`);
+      clog(`マイク取得OK: ${mic?.getAudioTracks().map((t) => t.label + '/' + t.readyState).join(',')}`);
       const rec = new AudioContext({ sampleRate: 16000 });
       const play = new AudioContext();
       const audio = audioEl.current!;
@@ -194,10 +196,10 @@ function CallInner({ sessionId }: { sessionId?: string }) {
           r.finish?.();
         }
       };
-      const src = rec.createMediaStreamSource(mic);
+      const src = mic ? rec.createMediaStreamSource(mic) : null;
       const mute = rec.createGain();
       mute.gain.value = 0;
-      src.connect(node);
+      src?.connect(node);
       node.connect(mute).connect(rec.destination);
       await Promise.all([rec.resume(), play.resume()]);
       r.finish = () => void finish(r);
@@ -268,7 +270,6 @@ function CallInner({ sessionId }: { sessionId?: string }) {
       clog(`SR エラー: ${e.error}`);
       if (e.error === 'not-allowed' || e.error === 'service-not-allowed' || e.error === 'audio-capture' || e.error === 'language-not-supported') {
         failed = true;
-        setError(`Chrome の音声認識が使えない（${e.error}）。Whisper に切り替えた`);
         switchToWhisper();
       }
     };
@@ -280,7 +281,6 @@ function CallInner({ sessionId }: { sessionId?: string }) {
       if (final.trim()) return void handleText(r, final.trim());
       if (empties >= 6) {
         clog('SR が何も返さない → Whisper');
-        setError('Chrome の音声認識が反応しない。Whisper に切り替えた');
         switchToWhisper();
         return listen(r);
       }
@@ -405,9 +405,18 @@ function CallInner({ sessionId }: { sessionId?: string }) {
             </button>
           </>
         ) : (
-          <button className="call-start" onClick={dial} title="発信">
-            <Phone size={30} />
-          </button>
+          <>
+            <select className="call-engine" value={engine} onChange={(e) => {
+              engineRef.current = e.target.value as 'chrome' | 'whisper';
+              setEngine(engineRef.current);
+            }}>
+              <option value="chrome">認識：Chrome（速い）</option>
+              <option value="whisper">認識：Whisper（遅いがマイクを通話に載せる）</option>
+            </select>
+            <button className="call-start" onClick={dial} title="発信">
+              <Phone size={30} />
+            </button>
+          </>
         )}
       </div>
     </div>

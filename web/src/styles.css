@@ -1955,3 +1955,4 @@ pre.json {
 .call-btns button { position: relative; }
 .call-level { position: absolute; inset: 0; border-radius: 50%; border: 2px solid rgba(255, 255, 255, 0.5); pointer-events: none; transition: transform 0.1s; }
 .call-debug { font-size: 10px; color: #7b7973; white-space: pre-wrap; word-break: break-all; margin: 0; }
+.call-engine { align-self: center; background: #3a3a3c; color: #f2f0e8; border: 0; border-radius: 8px; padding: 8px; }
