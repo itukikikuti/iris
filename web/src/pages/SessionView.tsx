@@ -6,7 +6,7 @@ import {
   type ReactNode,
 } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { modelKey, useModelChoices } from "../modelChoices.ts";
+import { ModelSelect } from "../components/ModelSelect.tsx";
 import {
   ArrowUp,
   ChevronLeft,
@@ -292,38 +292,24 @@ function ReplyTools({
 }) {
   const canPick = main || meta.head === "claude";
   const current = state.models.find((m) => m.id === meta.modelId);
-  // Claude の頭で動くモデル（Claude・Ollama）。プラグインが出す実際の一覧に、設定で足したものを加える
   const claudeModels = state.models.filter((m) => m.head === "claude");
-  const options = useModelChoices(
-    [...new Set(claudeModels.map((m) => m.kind))],
-    claudeModels,
-    canPick,
-  );
-  if (current && !options.some((o) => modelKey(o) === modelKey(current)))
-    options.unshift(current);
   if (!canPick && !showEffort) return null;
   return (
     <div className="reply-tools">
       {canPick && (
-        <select
+        <ModelSelect
           className="tool-select"
-          value={current ? modelKey(current) : ""}
-          onChange={(e) => {
-            const picked = options.find((o) => modelKey(o) === e.target.value);
-            if (!picked) return;
+          kinds={[...new Set(claudeModels.map((m) => m.kind))]}
+          configured={claudeModels}
+          current={current}
+          onPick={(m) =>
             void (main
-              ? api.setMainClaudeModel(picked)
-              : api.setSessionClaudeModel(meta.id, picked));
-          }}
+              ? api.setMainClaudeModel(m)
+              : api.setSessionClaudeModel(meta.id, m))
+          }
           aria-label="Claude のモデル（次のターンから）"
           title="Claude のモデル（次のターンから。Claude の中だけ切り替えられる）"
-        >
-          {options.map((m) => (
-            <option key={modelKey(m)} value={modelKey(m)}>
-              {m.label}
-            </option>
-          ))}
-        </select>
+        />
       )}
       {showEffort && (
         <EffortPicker
