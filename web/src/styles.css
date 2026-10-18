@@ -1954,3 +1954,4 @@ pre.json {
 .call-btns button:disabled { opacity: 0.5; }
 .call-btns button { position: relative; }
 .call-level { position: absolute; inset: 0; border-radius: 50%; border: 2px solid rgba(255, 255, 255, 0.5); pointer-events: none; transition: transform 0.1s; }
+.call-debug { font-size: 10px; color: #7b7973; white-space: pre-wrap; word-break: break-all; margin: 0; }

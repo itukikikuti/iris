@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
+import { Component, useEffect, useRef, useState, type ReactNode } from 'react';
+import { clog, onClientLog } from '../clientLog.ts';
 import { Mic, PhoneOff, Phone } from 'lucide-react';
 import { callApi } from '../api.ts';
 import { cx } from '../util.ts';
@@ -64,12 +65,38 @@ async function openLoopback(mic: MediaStream, play: AudioContext, audio: HTMLAud
   return { pcA, pcB, dest };
 }
 
-export function CallPage({ sessionId }: { sessionId?: string }) {
+class Boundary extends Component<{ children: ReactNode }, { err?: Error }> {
+  state: { err?: Error } = {};
+  static getDerivedStateFromError(err: Error) {
+    return { err };
+  }
+  componentDidCatch(err: Error) {
+    clog(`render error: ${err.stack ?? err.message}`);
+  }
+  render() {
+    return this.state.err ? <pre className="call-error">画面のエラー：{this.state.err.stack ?? this.state.err.message}</pre> : this.props.children;
+  }
+}
+
+export function CallPage(props: { sessionId?: string }) {
+  return (
+    <Boundary>
+      <CallInner {...props} />
+    </Boundary>
+  );
+}
+
+function CallInner({ sessionId }: { sessionId?: string }) {
   const [phase, setPhase] = useState<Phase>('idle');
   const [lines, setLines] = useState<Line[]>([]);
   const [error, setError] = useState('');
   const [secs, setSecs] = useState(0);
   const [level, setLevel] = useState(0);
+  const [logs, setLogs] = useState<string[]>([]);
+  useEffect(() => {
+    clog('通話画面を開いた');
+    return onClientLog((l) => setLogs((x) => [...x.slice(-7), l]));
+  }, []);
   const rig = useRef<Rig | null>(null);
   const audioEl = useRef<HTMLAudioElement>(null);
   const logEnd = useRef<HTMLDivElement>(null);
@@ -111,14 +138,17 @@ export function CallPage({ sessionId }: { sessionId?: string }) {
   const dial = async () => {
     setError('');
     void callApi.warm();
+    clog('発信');
     try {
       const mic = await navigator.mediaDevices.getUserMedia({
         audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
       });
+      clog(`マイク取得OK: ${mic.getAudioTracks().map((t) => t.label + '/' + t.readyState).join(',')}`);
       const rec = new AudioContext({ sampleRate: 16000 });
       const play = new AudioContext();
       const audio = audioEl.current!;
       const { pcA, pcB, dest } = await openLoopback(mic, play, audio);
+      clog('ループバック接続OK');
       const node = rec.createScriptProcessor(4096, 1, 1);
       const r: Rig = { mic, rec, node, play, dest, pcA, pcB, audio, chunks: [], recording: false, abort: new AbortController(), auto: false, floor: 0.005, lastVoice: 0, preroll: [] };
       node.onaudioprocess = (e) => {
@@ -138,6 +168,7 @@ export function CallPage({ sessionId }: { sessionId?: string }) {
             r.chunks = [...r.preroll];
             r.lastVoice = now;
             setPhase('listening');
+            clog(`声を検知 rms=${rms.toFixed(3)} floor=${r.floor.toFixed(4)}`);
           }
           return;
         }
@@ -158,8 +189,10 @@ export function CallPage({ sessionId }: { sessionId?: string }) {
       rig.current = r;
       setLines([]);
       setSecs(0);
+      clog(`準備完了 rec=${rec.state} play=${play.state}`);
       listen(r);
     } catch (e) {
+      clog(`発信失敗: ${e instanceof Error ? e.stack : e}`);
       hangUp();
       setError(e instanceof Error ? `${e.name}: ${e.message}` : String(e));
     }
@@ -205,7 +238,9 @@ export function CallPage({ sessionId }: { sessionId?: string }) {
       }
       r.chunks = [];
       setPhase('recognizing');
+      clog(`認識へ送信 ${(total / 16000).toFixed(1)}秒`);
       const text = await callApi.stt(pcm, r.abort.signal);
+      clog(`認識結果: ${text}`);
       if (!text) return listen(r);
       setLines((l) => [...l, { who: 'me', text }]);
       setPhase('thinking');
@@ -224,6 +259,7 @@ export function CallPage({ sessionId }: { sessionId?: string }) {
       }
     } catch (e) {
       if (rig.current !== r) return;
+      clog(`会話エラー: ${e instanceof Error ? e.stack : e}`);
       setError(e instanceof Error ? e.message : String(e));
     }
     listen(r);
@@ -259,6 +295,7 @@ export function CallPage({ sessionId }: { sessionId?: string }) {
         ))}
         {live && <div className="call-hint">{LABEL[phase]}</div>}
         {error && <div className="call-error">{error}</div>}
+        <pre className="call-debug">{logs.join('\n')}</pre>
         <div ref={logEnd} />
       </div>
       <div className="call-btns">

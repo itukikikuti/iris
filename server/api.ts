@@ -121,6 +121,13 @@ export function startHttp(app: App): void {
   });
 
   // ---- 通話 ----
+  // 画面の調査ログ
+  api.post('/call/log', async (c) => {
+    const line = String((await c.req.json()).line ?? '').slice(0, 2000);
+    fs.appendFileSync(path.join(app.config.dataDir, 'call-debug.log'), `${line}\n`);
+    return c.json({ ok: true });
+  });
+
   // 発信したら、認識モデルを先に読み込んでおく
   api.post('/call/warm', (c) => {
     void loadAsr(app.config.dataDir).catch(() => {});
