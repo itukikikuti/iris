@@ -122,6 +122,7 @@ export function CallPage({ sessionId }: { sessionId?: string }) {
       mute.gain.value = 0;
       src.connect(node);
       node.connect(mute).connect(rec.destination);
+      await Promise.all([rec.resume(), play.resume()]);
       rig.current = r;
       setLines([]);
       setSecs(0);
@@ -155,6 +156,7 @@ export function CallPage({ sessionId }: { sessionId?: string }) {
         return;
       }
       if (phase === 'ready') {
+        await Promise.all([r.rec.resume(), r.play.resume()]);
         r.chunks = [];
         r.recording = true;
         setPhase('listening');
@@ -162,8 +164,10 @@ export function CallPage({ sessionId }: { sessionId?: string }) {
       }
       if (phase !== 'listening') return;
       r.recording = false;
+      setError('');
       const total = r.chunks.reduce((n, c) => n + c.length, 0);
       if (total < 16000 * 0.4) {
+        setError(`声が短い、または拾えていない（${(total / 16000).toFixed(1)}秒 / 録音:${r.rec.state} / マイク:${r.mic.getAudioTracks()[0]?.readyState}）`);
         setPhase('ready');
         return;
       }
@@ -177,6 +181,7 @@ export function CallPage({ sessionId }: { sessionId?: string }) {
       setPhase('recognizing');
       const text = await callApi.stt(pcm, r.abort.signal);
       if (!text) {
+        setError('聞き取れなかった');
         setPhase('ready');
         return;
       }
