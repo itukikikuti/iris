@@ -6,8 +6,8 @@ import { cx } from '../util.ts';
 type Phase = 'idle' | 'ready' | 'listening' | 'recognizing' | 'thinking' | 'speaking';
 const LABEL: Record<Phase, string> = {
   idle: '',
-  ready: 'タップして話す',
-  listening: '聞いています…（もう一度タップで送る）',
+  ready: '話しかけてください（マイクの輪が動けば拾えています）',
+  listening: '聞いています…（話し終わると自動で送ります）',
   recognizing: '聞き取り中…',
   thinking: '考えています…',
   speaking: '話しています…（タップで止める）',
@@ -32,6 +32,12 @@ interface Rig {
   recording: boolean;
   source?: AudioBufferSourceNode;
   abort: AbortController;
+  /** 話し声を待っている間だけ true（考え中・読み上げ中は拾わない） */
+  auto: boolean;
+  floor: number;
+  lastVoice: number;
+  preroll: Float32Array[];
+  finish?: () => void;
 }
 
 const mmss = (s: number) => `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
@@ -63,6 +69,7 @@ export function CallPage({ sessionId }: { sessionId?: string }) {
   const [lines, setLines] = useState<Line[]>([]);
   const [error, setError] = useState('');
   const [secs, setSecs] = useState(0);
+  const [level, setLevel] = useState(0);
   const rig = useRef<Rig | null>(null);
   const audioEl = useRef<HTMLAudioElement>(null);
   const logEnd = useRef<HTMLDivElement>(null);
@@ -113,9 +120,33 @@ export function CallPage({ sessionId }: { sessionId?: string }) {
       const audio = audioEl.current!;
       const { pcA, pcB, dest } = await openLoopback(mic, play, audio);
       const node = rec.createScriptProcessor(4096, 1, 1);
-      const r: Rig = { mic, rec, node, play, dest, pcA, pcB, audio, chunks: [], recording: false, abort: new AbortController() };
+      const r: Rig = { mic, rec, node, play, dest, pcA, pcB, audio, chunks: [], recording: false, abort: new AbortController(), auto: false, floor: 0.005, lastVoice: 0, preroll: [] };
       node.onaudioprocess = (e) => {
-        if (r.recording) r.chunks.push(new Float32Array(e.inputBuffer.getChannelData(0)));
+        const chunk = new Float32Array(e.inputBuffer.getChannelData(0));
+        let sum = 0;
+        for (const v of chunk) sum += v * v;
+        const rms = Math.sqrt(sum / chunk.length);
+        setLevel(rms);
+        if (!r.auto) return;
+        const now = Date.now();
+        if (!r.recording) {
+          if (rms < r.floor * 2) r.floor = r.floor * 0.95 + rms * 0.05;
+          r.preroll.push(chunk);
+          if (r.preroll.length > 3) r.preroll.shift();
+          if (rms > Math.max(0.02, r.floor * 4)) {
+            r.recording = true;
+            r.chunks = [...r.preroll];
+            r.lastVoice = now;
+            setPhase('listening');
+          }
+          return;
+        }
+        r.chunks.push(chunk);
+        if (rms > Math.max(0.015, r.floor * 3)) r.lastVoice = now;
+        else if (now - r.lastVoice > 1300) {
+          r.auto = false;
+          r.finish?.();
+        }
       };
       const src = rec.createMediaStreamSource(mic);
       const mute = rec.createGain();
@@ -123,10 +154,11 @@ export function CallPage({ sessionId }: { sessionId?: string }) {
       src.connect(node);
       node.connect(mute).connect(rec.destination);
       await Promise.all([rec.resume(), play.resume()]);
+      r.finish = () => void finish(r);
       rig.current = r;
       setLines([]);
       setSecs(0);
-      setPhase('ready');
+      listen(r);
     } catch (e) {
       hangUp();
       setError(e instanceof Error ? `${e.name}: ${e.message}` : String(e));
@@ -147,30 +179,24 @@ export function CallPage({ sessionId }: { sessionId?: string }) {
     });
   };
 
-  const tap = async () => {
-    const r = rig.current;
-    if (!r) return;
+  /** 話し声待ちに戻る */
+  const listen = (r: Rig) => {
+    if (rig.current !== r) return;
+    r.chunks = [];
+    r.preroll = [];
+    r.recording = false;
+    r.auto = true;
+    setPhase('ready');
+  };
+
+  /** 話し終わり：文字にして送り、返事を待って読み上げる */
+  const finish = async (r: Rig) => {
+    r.auto = false;
+    r.recording = false;
+    setError('');
     try {
-      if (phase === 'speaking') {
-        r.source?.stop();
-        return;
-      }
-      if (phase === 'ready') {
-        await Promise.all([r.rec.resume(), r.play.resume()]);
-        r.chunks = [];
-        r.recording = true;
-        setPhase('listening');
-        return;
-      }
-      if (phase !== 'listening') return;
-      r.recording = false;
-      setError('');
       const total = r.chunks.reduce((n, c) => n + c.length, 0);
-      if (total < 16000 * 0.4) {
-        setError(`声が短い、または拾えていない（${(total / 16000).toFixed(1)}秒 / 録音:${r.rec.state} / マイク:${r.mic.getAudioTracks()[0]?.readyState}）`);
-        setPhase('ready');
-        return;
-      }
+      if (total < 16000 * 0.5) return listen(r);
       const pcm = new Float32Array(total);
       let o = 0;
       for (const c of r.chunks) {
@@ -180,11 +206,7 @@ export function CallPage({ sessionId }: { sessionId?: string }) {
       r.chunks = [];
       setPhase('recognizing');
       const text = await callApi.stt(pcm, r.abort.signal);
-      if (!text) {
-        setError('聞き取れなかった');
-        setPhase('ready');
-        return;
-      }
+      if (!text) return listen(r);
       setLines((l) => [...l, { who: 'me', text }]);
       setPhase('thinking');
       const { id, from } = await callApi.say(text, sessionId);
@@ -200,11 +222,26 @@ export function CallPage({ sessionId }: { sessionId?: string }) {
           break;
         }
       }
-      if (rig.current === r) setPhase('ready');
     } catch (e) {
       if (rig.current !== r) return;
       setError(e instanceof Error ? e.message : String(e));
-      setPhase('ready');
+    }
+    listen(r);
+  };
+
+  /** マイクボタン：話し始め／話し終わりを手で知らせる。読み上げ中は止める */
+  const tap = () => {
+    const r = rig.current;
+    if (!r) return;
+    if (phase === 'speaking') r.source?.stop();
+    else if (phase === 'ready') {
+      r.recording = true;
+      r.chunks = [...r.preroll];
+      r.lastVoice = Date.now();
+      setPhase('listening');
+    } else if (phase === 'listening') {
+      r.auto = false;
+      void finish(r);
     }
   };
 
@@ -229,6 +266,7 @@ export function CallPage({ sessionId }: { sessionId?: string }) {
           <>
             <button className={cx('call-mic', phase === 'listening' && 'on')} onClick={tap} disabled={phase === 'recognizing' || phase === 'thinking'}>
               <Mic size={32} />
+              <span className="call-level" style={{ transform: `scale(${1 + Math.min(level * 12, 0.6)})` }} />
             </button>
             <button className="call-end" onClick={end} title="終了">
               <PhoneOff size={28} />

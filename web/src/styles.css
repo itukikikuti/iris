@@ -1952,3 +1952,5 @@ pre.json {
 .call-start { background: #2e9e57; }
 .call-end { background: #d93a30; }
 .call-btns button:disabled { opacity: 0.5; }
+.call-btns button { position: relative; }
+.call-level { position: absolute; inset: 0; border-radius: 50%; border: 2px solid rgba(255, 255, 255, 0.5); pointer-events: none; transition: transform 0.1s; }
