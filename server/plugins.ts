@@ -55,6 +55,10 @@ export class Plugins {
           const host = this.hostFor(plugin.id);
           await plugin.setup?.(host);
           this.loaded.set(plugin.id, { plugin, dir, host });
+          if (plugin.checkUsage && plugin.usagePollMs) {
+            setTimeout(() => void this.refreshUsage(plugin.id), 3000).unref();
+            setInterval(() => void this.refreshUsage(plugin.id), plugin.usagePollMs).unref();
+          }
           console.log(`[iris] プラグイン: ${plugin.id}（${plugin.label}）${this.isEnabled(plugin.id) ? '' : '・入れていない'}`);
         } catch (e) {
           console.error(`[iris] プラグインを読み込めなかった（${dir}）: ${(e as Error).message}`);
@@ -121,6 +125,18 @@ export class Plugins {
   /** 入れているプラグイン */
   enabled(): IrisPlugin[] {
     return this.all().filter((p) => this.isEnabled(p.id));
+  }
+
+  /** 利用枠を覗いて store に置く（入れていないもの・取れないものは何もしない） */
+  async refreshUsage(id: string): Promise<void> {
+    const p = this.get(id);
+    if (!p?.checkUsage || !this.isEnabled(id)) return;
+    try {
+      const usage = await p.checkUsage(this.host(id));
+      if (usage) this.app.store.setUsage(id, { ...usage, label: p.label });
+    } catch {
+      // 取れなかったら前の値のまま
+    }
   }
 
   get(id: string): IrisPlugin | undefined {

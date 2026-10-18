@@ -169,6 +169,8 @@ export interface IrisPlugin {
 
   /** 使える量の残りを覗く（できるプラグインだけ。作ったセッションが答えを出し終えたあとに呼ぶ） */
   checkUsage?(host: IrisHost): Promise<UsageSnapshot | undefined>;
+  /** 自分のセッションを持たないプラグインが、利用枠をこの間隔（ミリ秒）で本体に覗かせる */
+  usagePollMs?: number;
 
   /** 機器の上で動かすための準備（できるプラグインだけ） */
   device?: {

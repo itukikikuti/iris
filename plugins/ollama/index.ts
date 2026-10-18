@@ -4,7 +4,10 @@
 //     （Claude Code を Ollama の口へ向けて動かす。Claude のプラグインが受け持つ）
 //   - ログインは Ollama の /api/me：入っていなければ許可用の URL が返り、許可されると本人の情報が返る
 
+import fs from 'node:fs';
+import path from 'node:path';
 import type { IrisHost, IrisPlugin, LoginState } from '../../shared/plugin.ts';
+import type { UsageSnapshot, UsageWindow } from '../../shared/types.ts';
 
 const DEFAULT_OLLAMA = process.env.OLLAMA_HOST || 'http://127.0.0.1:11434';
 
@@ -20,6 +23,45 @@ async function me(host: IrisHost): Promise<{ user?: string; signinUrl?: string }
   if (res.ok) return { user: String(j.name || j.email || 'ログイン済み') };
   if (typeof j.signin_url === 'string') return { signinUrl: j.signin_url };
   throw new Error(`Ollama が答えなかった（${res.status}）`);
+}
+
+// 利用枠用の API キー（ollama.com の設定で作る）。環境変数 OLLAMA_API_KEY が先、無ければ貼ったもの
+const keyFile = (host: IrisHost) => path.join(host.home, 'api-key');
+const readKey = (host: IrisHost) => {
+  if (process.env.OLLAMA_API_KEY) return process.env.OLLAMA_API_KEY.trim();
+  try {
+    return fs.readFileSync(keyFile(host), 'utf8').trim() || undefined;
+  } catch {
+    return undefined;
+  }
+};
+
+const when = (iso?: string) => {
+  const d = iso ? new Date(iso) : undefined;
+  if (!d || isNaN(+d)) return '?';
+  const hm = d.toLocaleTimeString('ja-JP', { hour: 'numeric', minute: '2-digit', hour12: false });
+  return d.getTime() - Date.now() < 20 * 3600_000 ? hm : `${d.getMonth() + 1}/${d.getDate()} ${hm}`;
+};
+
+/** 残りのクレジットを ollama.com に聞く */
+async function checkUsage(host: IrisHost): Promise<UsageSnapshot | undefined> {
+  const key = readKey(host);
+  if (!key) return undefined;
+  const res = await fetch('https://ollama.com/api/balance', { headers: { Authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(15_000) });
+  if (!res.ok) return undefined;
+  const j: any = await res.json();
+  const pct = (n: number) => Math.max(0, Math.min(100, Math.round(n)));
+  const out: UsageSnapshot = { at: new Date().toISOString() };
+  const inc = j.included;
+  if (inc && Number(inc.allowance_usd) > 0) {
+    const used = Number(inc.allowance_usd) - Number(inc.balance_usd);
+    out.session = { percent: pct((used / Number(inc.allowance_usd)) * 100), resetsAt: when(j.period?.until), label: '月' };
+  }
+  const win = (w: any, label: string): UsageWindow | undefined =>
+    w && typeof w.remaining_percent === 'number' ? { percent: pct(100 - w.remaining_percent), resetsAt: when(w.resets_at), label } : undefined;
+  out.session ??= win(j.session, '5時間');
+  out.week = win(j.weekly, '週');
+  return out.session || out.week ? out : undefined;
 }
 
 let state: LoginState = { status: 'idle' };
@@ -44,7 +86,20 @@ const plugin: IrisPlugin = {
     },
   ],
 
+  checkUsage,
+  usagePollMs: 5 * 60_000,
+
   login: {
+    secret: {
+      label: '利用枠用の API キーを貼る',
+      placeholder: 'ollama.com の API キー',
+      help: 'ollama.com の設定で作る。貼ると画面上部に Ollama の残りクレジットが出る（環境変数 OLLAMA_API_KEY でも可）。',
+    },
+    async setSecret(host, value) {
+      const key = value.trim();
+      if (!key) return fs.rmSync(keyFile(host), { force: true });
+      fs.writeFileSync(keyFile(host), key, { mode: 0o600 });
+    },
     loggedIn: async (host) => !!(await me(host)).user,
     state: () => state,
     start: async (host) => {

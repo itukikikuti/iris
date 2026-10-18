@@ -282,6 +282,7 @@ export function startHttp(app: App): void {
     const { p, login, host } = loginOf(c.req.param('id'));
     if (!login.setSecret) throw new Error(`${p.label} には手で貼るものが無い`);
     await login.setSecret(host, String((await c.req.json()).value ?? ''));
+    void app.plugins.refreshUsage(p.id);
     app.touch();
     return c.json(await app.plugins.info());
   });
