@@ -299,20 +299,26 @@ function ReplyTools({
     retry: false,
   });
   // supportedModels の一覧。取れない間は、設定済みの Claude のモデルを出す
+  // Ollama のモデルは「ollama/モデル名」で扱う（設定画面で足したものも含める）
+  const nameOf = (m: { kind: string; name: string }) =>
+    m.kind === "ollama" ? `ollama/${m.name}` : m.name;
   const options: { name: string; label: string }[] = [
     ...(listed.data?.ok && listed.data.models.length
       ? listed.data.models
-      : state.models.filter((m) => m.head === "claude")),
+      : state.models.filter((m) => m.head === "claude").map((m) => ({ name: nameOf(m), label: m.label }))),
   ];
-  if (current && !options.some((o) => o.name === current.name))
-    options.unshift({ name: current.name, label: current.label });
+  for (const m of state.models)
+    if (m.kind === "ollama" && !options.some((o) => o.name === nameOf(m)))
+      options.push({ name: nameOf(m), label: m.label });
+  if (current && !options.some((o) => o.name === nameOf(current)))
+    options.unshift({ name: nameOf(current), label: current.label });
   if (!canPick && !showEffort) return null;
   return (
     <div className="reply-tools">
       {canPick && (
         <select
           className="tool-select"
-          value={current?.name ?? ""}
+          value={current ? nameOf(current) : ""}
           onChange={(e) => {
             const o = e.target.selectedOptions[0];
             const label = o?.textContent ?? "";

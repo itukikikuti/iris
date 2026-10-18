@@ -128,10 +128,13 @@ export function startHttp(app: App): void {
 
   // Claude のモデルを、モデル名（supportedModels の値）で切り替える。一覧に無ければ足す
   const claudeModelId = (body: any): string => {
-    const name = String(body.name ?? '').trim();
-    let m = app.runner.mainModels().find((x) => x.name === name);
+    const raw = String(body.name ?? '').trim();
+    // 「ollama/モデル名」は Ollama の種類のモデル
+    const isOllama = raw.startsWith('ollama/');
+    const name = isOllama ? raw.slice('ollama/'.length) : raw;
+    const kind = isOllama ? 'ollama' : (app.runner.mainModels().find((x) => x.kind !== 'ollama')?.kind ?? 'claude');
+    let m = app.runner.mainModels().find((x) => x.name === name && x.kind === kind);
     if (!m) {
-      const kind = app.runner.mainModels()[0]?.kind ?? 'claude';
       const id = `${kind}-${name || 'default'}`;
       const label = String(body.label ?? '').trim() || name || 'Claude';
       saveSettings(app.config, { models: [...app.config.models, { id, label, kind, name }], defaultModelId: app.config.defaultModelId });

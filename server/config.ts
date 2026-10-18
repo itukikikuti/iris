@@ -92,10 +92,10 @@ function readRaw(): any {
 
 /**
  * 古い形（ollama・claude・codex の欄、さらに古い command: ["claude", "--model", "opus"]）を、種類と名前の形に直す。
- * Ollama のモデルは、Claude Code ではなく OpenCode で動かす（OpenCode では「ollama/モデル名」）
+ * 最も古い形の ollama の欄は OpenCode で動かす（OpenCode では「ollama/モデル名」）。種類 ollama は Claude Code を Ollama に向けて動かす
  */
 function migrateModel(m: any): any {
-  const ollama = m.kind === 'ollama' ? m.name : m.kind ? undefined : m.ollama;
+  const ollama = m.kind ? undefined : m.ollama;
   if (ollama !== undefined) return { id: m.id, label: m.label, kind: 'opencode', name: `ollama/${ollama}` };
   if (m.kind) return { id: m.id, label: m.label, kind: m.kind, name: m.name ?? '' };
   if (m.codex !== undefined) return { id: m.id, label: m.label, kind: 'codex', name: m.codex };
