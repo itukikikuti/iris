@@ -126,29 +126,26 @@ export function startHttp(app: App): void {
     return c.json(app.runner.setMainModel(String(b.modelId ?? '')));
   });
 
-  // Claude のモデルを、モデル名（supportedModels の値）で切り替える。一覧に無ければ足す
-  const claudeModelId = (body: any): string => {
-    const raw = String(body.name ?? '').trim();
-    // 「ollama/モデル名」は Ollama の種類のモデル
-    const isOllama = raw.startsWith('ollama/');
-    const name = isOllama ? raw.slice('ollama/'.length) : raw;
-    const kind = isOllama ? 'ollama' : (app.runner.mainModels().find((x) => x.kind !== 'ollama')?.kind ?? 'claude');
-    let m = app.runner.mainModels().find((x) => x.name === name && x.kind === kind);
+  // モデルを種類とモデル名で指す。設定に無ければ足して、そのモデルの id を返す
+  const ensureModelId = (body: any): string => {
+    const kind = String(body.kind ?? '').trim() || 'claude';
+    const name = String(body.name ?? '').trim();
+    let m = app.config.models.find((x) => x.kind === kind && x.name === name);
     if (!m) {
-      const id = `${kind}-${name || 'default'}`;
-      const label = String(body.label ?? '').trim() || name || 'Claude';
+      const id = `${kind}-${name.replace(/[^\w.-]+/g, '-') || 'default'}`;
+      const label = String(body.label ?? '').trim() || name || kind;
       saveSettings(app.config, { models: [...app.config.models, { id, label, kind, name }], defaultModelId: app.config.defaultModelId });
       m = app.config.models.find((x) => x.id === id)!;
     }
     return m.id;
   };
   api.post('/main/claude-model', async (c) => {
-    const meta = app.runner.setMainModel(claudeModelId(await c.req.json()));
+    const meta = app.runner.setMainModel(ensureModelId(await c.req.json()));
     app.touch();
     return c.json(meta);
   });
   api.post('/sessions/:id/claude-model', async (c) => {
-    const meta = app.runner.setSessionModel(c.req.param('id'), claudeModelId(await c.req.json()));
+    const meta = app.runner.setSessionModel(c.req.param('id'), ensureModelId(await c.req.json()));
     app.touch();
     return c.json(meta);
   });
@@ -320,19 +317,8 @@ export function startHttp(app: App): void {
   });
   api.put('/settings/work-default', async (c) => {
     const b = await c.req.json();
-    // モデルは種類と名前で指せる。設定に無ければ足す
-    if (b.kind && b.modelId === undefined) {
-      const kind = String(b.kind);
-      const name = String(b.name ?? '').trim();
-      let m = app.config.models.find((x) => x.kind === kind && x.name === name);
-      if (!m) {
-        const id = `${kind}-${name.replace(/[^\w.-]+/g, '-') || 'default'}`;
-        const label = String(b.label ?? '').trim() || name || kind;
-        saveSettings(app.config, { models: [...app.config.models, { id, label, kind, name }], defaultModelId: app.config.defaultModelId });
-        m = app.config.models.find((x) => x.id === id)!;
-      }
-      b.modelId = m.id;
-    }
+    // モデルは種類と名前で指せる
+    if (b.kind && b.modelId === undefined) b.modelId = ensureModelId(b);
     saveWorkDefault(app.config, b);
     app.touch();
     return c.json(getSettings(app.config));

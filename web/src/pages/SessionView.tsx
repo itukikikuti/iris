@@ -6,6 +6,7 @@ import {
   type ReactNode,
 } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { modelKey, useModelChoices } from "../modelChoices.ts";
 import {
   ArrowUp,
   ChevronLeft,
@@ -291,46 +292,34 @@ function ReplyTools({
 }) {
   const canPick = main || meta.head === "claude";
   const current = state.models.find((m) => m.id === meta.modelId);
-  const listed = useQuery({
-    queryKey: ["claude-models"],
-    queryFn: () => api.listModels("claude"),
-    enabled: canPick,
-    staleTime: 10 * 60 * 1000,
-    retry: false,
-  });
-  // supportedModels の一覧。取れない間は、設定済みの Claude のモデルを出す
-  // Ollama のモデルは「ollama/モデル名」で扱う（設定画面で足したものも含める）
-  const nameOf = (m: { kind: string; name: string }) =>
-    m.kind === "ollama" ? `ollama/${m.name}` : m.name;
-  const options: { name: string; label: string }[] = [
-    ...(listed.data?.ok && listed.data.models.length
-      ? listed.data.models
-      : state.models.filter((m) => m.head === "claude").map((m) => ({ name: nameOf(m), label: m.label }))),
-  ];
-  for (const m of state.models)
-    if (m.kind === "ollama" && !options.some((o) => o.name === nameOf(m)))
-      options.push({ name: nameOf(m), label: m.label });
-  if (current && !options.some((o) => o.name === nameOf(current)))
-    options.unshift({ name: nameOf(current), label: current.label });
+  // Claude の頭で動くモデル（Claude・Ollama）。プラグインが出す実際の一覧に、設定で足したものを加える
+  const claudeModels = state.models.filter((m) => m.head === "claude");
+  const options = useModelChoices(
+    [...new Set(claudeModels.map((m) => m.kind))],
+    claudeModels,
+    canPick,
+  );
+  if (current && !options.some((o) => modelKey(o) === modelKey(current)))
+    options.unshift(current);
   if (!canPick && !showEffort) return null;
   return (
     <div className="reply-tools">
       {canPick && (
         <select
           className="tool-select"
-          value={current ? nameOf(current) : ""}
+          value={current ? modelKey(current) : ""}
           onChange={(e) => {
-            const o = e.target.selectedOptions[0];
-            const label = o?.textContent ?? "";
+            const picked = options.find((o) => modelKey(o) === e.target.value);
+            if (!picked) return;
             void (main
-              ? api.setMainClaudeModel(e.target.value, label)
-              : api.setSessionClaudeModel(meta.id, e.target.value, label));
+              ? api.setMainClaudeModel(picked)
+              : api.setSessionClaudeModel(meta.id, picked));
           }}
           aria-label="Claude のモデル（次のターンから）"
           title="Claude のモデル（次のターンから。Claude の中だけ切り替えられる）"
         >
           {options.map((m) => (
-            <option key={m.name} value={m.name}>
+            <option key={modelKey(m)} value={modelKey(m)}>
               {m.label}
             </option>
           ))}

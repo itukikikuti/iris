@@ -2,7 +2,7 @@
 // Claude のモデルを動かす。メインはいつもこのプラグインが受け持つ。
 //   メイン … 標準の道具は Web とファイル（専用フォルダの中だけ。iris の hook が見る）。利用者の設定は読ませない。送信は中継を通す
 //   作ったセッション … 制限なし。Stop hook で結果を必ず1件出させる。機器の上でも動かせる（SSH 越しに Claude Code を起こす）
-// Ollama のモデルは、名前を「ollama/モデル名」にする。そのターンだけ、Claude Code を Ollama の Anthropic 互換の口へ向けて起こす
+// Ollama のモデル（種類 ollama）は、そのターンだけ、Claude Code を Ollama の Anthropic 互換の口へ向けて起こす
 //   （ANTHROPIC_BASE_URL と ANTHROPIC_AUTH_TOKEN=ollama。メインでも中継は通さない）
 // ログインは `claude setup-token` で作る長期のトークン。このプラグインの置き場所に持ち、機器には「配る」で置く。
 
@@ -35,7 +35,6 @@ const MAIN_TOOLS = ['WebSearch', 'WebFetch', 'Read', 'Write', 'Edit', 'Grep', 'G
 const DISALLOWED_TOOLS = ['AskUserQuestion', 'EnterPlanMode', 'ExitPlanMode', 'CronCreate', 'CronDelete', 'CronList', 'ScheduleWakeup', 'PushNotification', 'RemoteTrigger'];
 
 const DEFAULT_OLLAMA = process.env.OLLAMA_HOST || 'http://127.0.0.1:11434';
-const OLLAMA_PREFIX = 'ollama/';
 
 /** Ollama の場所（Ollama プラグインの設定。入れていなければ既定） */
 const ollamaBase = (host: IrisHost) => {
@@ -107,11 +106,10 @@ const fallbacks = (d: Device) => [d.os === 'windows' ? '.local/bin/claude.exe' :
 
 function options(t: PluginTurn, host: IrisHost): Options {
   const { session, model } = t;
-  const ollama = model.kind === 'ollama' || model.name.startsWith(OLLAMA_PREFIX);
-  const modelName = model.name.startsWith(OLLAMA_PREFIX) ? model.name.slice(OLLAMA_PREFIX.length) : model.name;
+  const ollama = model.kind === 'ollama';
   const common: Options = {
     cwd: session.cwd,
-    model: modelName || undefined,
+    model: model.name || undefined,
     ...(session.effort && !ollama ? { effort: session.effort } : {}),
     ...(t.resumeId ? { resume: t.resumeId } : { sessionId: t.newSessionId }),
     permissionMode: 'bypassPermissions',
@@ -209,11 +207,10 @@ const plugin: IrisPlugin = {
     { key: 'ollama', label: 'Ollama', placeholder: 'モデル名（例: kimi-k3:cloud・クラウドのモデルは pull しなくても使える）', nameOptional: false, effort: false },
   ],
 
-  /** Claude Code に、このアカウントで使えるモデルを聞く（モデルには何も頼まない）。あわせて Ollama に入っているモデルも */
+  /** Claude Code に、このアカウントで使えるモデルを聞く（モデルには何も頼まない） */
   async listModels(kind, host) {
     // 設定画面の「Ollama」の候補は、Ollama に入っているモデルそのまま
     if (kind === 'ollama') return (await ollamaModels(host)).map((n) => ({ name: n, label: n }));
-    const ollama = (await ollamaModels(host)).map((n) => ({ name: OLLAMA_PREFIX + n, label: `Ollama: ${n}` }));
     const token = readToken(host);
     const abort = new AbortController();
     const timer = setTimeout(() => abort.abort(), 60_000);
@@ -235,11 +232,7 @@ const plugin: IrisPlugin = {
     try {
       const models = await q.supportedModels();
       // 「default」は、モデルの欄を空にしたとき（Claude Code の既定）
-      return [...models.map((m) => ({ name: m.value === 'default' ? '' : m.value, label: m.displayName, description: m.description })), ...ollama];
-    } catch (e) {
-      // Claude にログインしていなくても、Ollama のモデルは出す
-      if (ollama.length) return ollama;
-      throw e;
+      return [...models.map((m) => ({ name: m.value === 'default' ? '' : m.value, label: m.displayName, description: m.description }))];
     } finally {
       clearTimeout(timer);
       release();
