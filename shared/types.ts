@@ -277,7 +277,7 @@ export type ServerEvent =
 export interface ModelSetting {
   id: string;
   label: string;
-  /** 種類（プラグインが出す。例: claude・codex・opencode） */
+  /** 種類（プラグインが出す。例: claude・codex） */
   kind: string;
   /** その種類でのモデル名（空ならその頭の既定） */
   name: string;

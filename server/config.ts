@@ -10,7 +10,7 @@ import { HOME_DIR, LEGACY_HOME_DIR, moveLegacyHome } from './migrate.ts';
 export const APP_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 /**
- * セッションに使うモデル。種類（kind）はプラグインが出す（Claude プラグインは claude、Codex プラグインは codex、OpenCode プラグインは opencode）。
+ * セッションに使うモデル。種類（kind）はプラグインが出す（Claude プラグインは claude、Codex プラグインは codex）。
  * name はその種類でのモデル名（空ならその頭の既定）
  */
 const ModelSchema = z.object({
@@ -92,11 +92,11 @@ function readRaw(): any {
 
 /**
  * 古い形（ollama・claude・codex の欄、さらに古い command: ["claude", "--model", "opus"]）を、種類と名前の形に直す。
- * 最も古い形の ollama の欄は OpenCode で動かす（OpenCode では「ollama/モデル名」）。種類 ollama は Claude Code を Ollama に向けて動かす
+ * 最も古い形の ollama の欄は種類 ollama に直す。種類 ollama は Claude Code を Ollama に向けて動かす
  */
 function migrateModel(m: any): any {
   const ollama = m.kind ? undefined : m.ollama;
-  if (ollama !== undefined) return { id: m.id, label: m.label, kind: 'opencode', name: `ollama/${ollama}` };
+  if (ollama !== undefined) return { id: m.id, label: m.label, kind: 'ollama', name: ollama };
   if (m.kind) return { id: m.id, label: m.label, kind: m.kind, name: m.name ?? '' };
   if (m.codex !== undefined) return { id: m.id, label: m.label, kind: 'codex', name: m.codex };
   if (m.claude !== undefined) return { id: m.id, label: m.label, kind: 'claude', name: m.claude };
@@ -128,9 +128,9 @@ export function loadConfig(): Config {
   const raw = readRaw();
   fixLegacyDataDir(raw);
   const models = (raw.models?.length ? raw.models : [{ id: 'claude', label: 'Claude', kind: 'claude', name: '' }]).map(migrateModel);
-  // 以前は Ollama の場所を全体の設定に持っていた。今は OpenCode プラグインの設定
+  // 以前は Ollama の場所を全体の設定に持っていた。今は Ollama プラグインの設定
   const pluginSettings = { ...(raw.pluginSettings ?? {}) };
-  if (typeof raw.ollamaHost === 'string' && !pluginSettings.opencode?.ollamaHost) pluginSettings.opencode = { ...pluginSettings.opencode, ollamaHost: raw.ollamaHost };
+  if (typeof raw.ollamaHost === 'string' && !pluginSettings.ollama?.ollamaHost) pluginSettings.ollama = { ...pluginSettings.ollama, ollamaHost: raw.ollamaHost };
   const settings = SettingsSchema.parse({
     models,
     defaultModelId: raw.defaultModelId ?? models[0].id,

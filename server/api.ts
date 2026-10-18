@@ -285,7 +285,7 @@ export function startHttp(app: App): void {
     app.touch();
     return c.json(await app.plugins.info());
   });
-  // プラグインの設定（OpenCode の Ollama の場所など）
+  // プラグインの設定（Ollama の場所など）
   api.put('/plugins/:id/settings', async (c) => {
     app.plugins.setValues(pluginOf(c.req.param('id')).id, await c.req.json());
     return c.json(await app.plugins.info());

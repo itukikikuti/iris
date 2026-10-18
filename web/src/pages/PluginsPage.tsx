@@ -233,7 +233,7 @@ function SecretField({ plugin: p, onDone }: { plugin: PluginInfo; onDone: () => 
   );
 }
 
-/** プラグインの設定（OpenCode の Ollama の場所など）。空にすると既定の値 */
+/** プラグインの設定（Ollama の場所など）。空にすると既定の値 */
 function PluginSettings({ plugin: p, onDone }: { plugin: PluginInfo; onDone: () => void }) {
   const [values, setValues] = useState<Record<string, string>>(p.values);
   const [state, setState] = useState<'idle' | 'busy' | 'saved'>('idle');

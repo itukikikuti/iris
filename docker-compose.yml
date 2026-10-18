@@ -18,7 +18,7 @@ services:
     environment:
       # 入れ物の外から開けるように
       IRIS_HOST: 0.0.0.0
-      # OpenCode プラグインが使う Ollama の場所の既定（プラグインの画面で変えれば、そちらが優先）
+      # Ollama プラグインが使う Ollama の場所の既定（プラグインの画面で変えれば、そちらが優先）
       OLLAMA_HOST: http://ollama:11434
       # Claude Code の設定と記録も ~/.iris の中に置く（入れ物を作り直しても、メインが続きから再開できるように）
       CLAUDE_CONFIG_DIR: /home/node/.iris/.claude
