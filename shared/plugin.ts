@@ -100,6 +100,8 @@ export interface PluginTurn {
   prompt: string;
   /** この仕組みの約束（システムプロンプトに足す文） */
   instructions: string;
+  /** 会話を圧縮（要約）するときの指示。何を残し、何を忘れるか（頭が対応していれば使う） */
+  compactInstructions?: string;
   /** iris の道具。SDK の中に渡せる頭は server()、URL で渡す頭は url を使う */
   tools: { server: () => McpServer; url: string };
   /** hook。頭はターンの終わりと道具を使う前に、これに聞く */

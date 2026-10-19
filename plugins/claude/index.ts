@@ -135,6 +135,8 @@ function options(t: PluginTurn, host: IrisHost): Options {
       tools: MAIN_TOOLS,
       allowedTools: MAIN_TOOLS,
       hooks: {
+        // 圧縮（自動・手動）のとき、要約に残すこと・忘れることを伝える（systemMessage が圧縮の指示になる）
+        ...(t.compactInstructions ? { PreCompact: [{ hooks: [async () => ({ continue: true, systemMessage: t.compactInstructions })] }] } : {}),
         // 専用フォルダの外を指すファイルの道具などは、iris が断る
         PreToolUse: [
           {
