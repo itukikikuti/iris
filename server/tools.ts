@@ -12,7 +12,7 @@ import type { App } from './app.ts';
 import { listFolder, mainDir, relInside, resolveInside } from './folder.ts';
 import { checkBody } from './self.ts';
 import { checkFiles, withAttachments } from './uploads.ts';
-import { nowIso, shortId } from './util.ts';
+import { firstLine, nowIso, shortId } from './util.ts';
 
 type ToolResult = { content: { type: 'text'; text: string }[]; isError?: boolean };
 /** 道具1つ（名前・説明・入力の形・処理） */
@@ -118,6 +118,70 @@ export function createMainTools(app: App, sessionId: string) {
           if (!target || target.role === 'main') return fail(`セッションが見つからない: ${a.session_id}`);
           const r = runner.send(target.id, { text: a.message, source: 'session', at: nowIso(), fromSessionId: sessionId });
           return text(r === 'queued' ? '相手は作業中なので、区切りがついたら届く。' : '届けた（相手が動き出した）。');
+        }),
+      ),
+
+      // ---- タスク画面（ToDoと結果） ----
+      tool(
+        'list_todos',
+        'タスク画面の「あなたのToDo」の一覧（1件1行）。',
+        { status: z.enum(['open', 'done', 'all']).optional().describe('省略すると open（未完了）') },
+        guard(async (a) => {
+          const st = a.status ?? 'open';
+          const list = store.todos.filter((t) => st === 'all' || t.status === st);
+          if (!list.length) return text('該当なし');
+          return text(
+            list
+              .map((t) => `${t.id} [${t.status === 'done' ? '済' : '未'}] ${t.title}${t.due ? ` 期限=${t.due}` : ''}${t.body ? ` / ${firstLine(t.body, 60)}` : ''}${t.status === 'done' && t.answer ? ` → ${firstLine(t.answer, 40)}` : ''}`)
+              .join('\n'),
+          );
+        }),
+      ),
+      tool(
+        'finish_todo',
+        'ToDoを完了にする。ひとこと添えると、そのToDoを載せたセッションに届く。',
+        { todo_id: z.string(), comment: z.string().optional().describe('ひとこと') },
+        guard(async (a) => text(`完了にした: ${finishTodo(app, a.todo_id, { text: a.comment }).title}`)),
+      ),
+      tool(
+        'update_todo',
+        'ToDoのタイトル・詳細・期限を変える（指定したものだけ）。詳細や期限を空文字にすると消える。',
+        {
+          todo_id: z.string(),
+          title: z.string().optional(),
+          detail: z.string().optional(),
+          due: z.string().optional().describe('ISO 8601。空文字で消す'),
+        },
+        guard(async (a) => {
+          if (!store.todo(a.todo_id)) return fail(`ToDoが見つからない: ${a.todo_id}`);
+          const patch: Partial<Todo> = {};
+          if (a.title !== undefined) {
+            if (!a.title.trim()) return fail('タイトルは空にできない');
+            patch.title = a.title.trim();
+          }
+          if (a.detail !== undefined) patch.body = a.detail.trim() || undefined;
+          if (a.due !== undefined) patch.due = parseTime(a.due);
+          return text(`更新した: ${store.updateTodo(a.todo_id, patch).title}`);
+        }),
+      ),
+      tool(
+        'delete_todo',
+        'ToDoを削除する（元に戻せない）。',
+        { todo_id: z.string() },
+        guard(async (a) => (store.removeTodo(a.todo_id) ? text('削除した') : fail(`ToDoが見つからない: ${a.todo_id}`))),
+      ),
+      tool(
+        'list_results',
+        'タスク画面の結果（セッションごとの最新の完了・質問・途中）の一覧（1件1行）。',
+        { unseen_only: z.boolean().optional().describe('true なら、人がまだ片づけていないものだけ') },
+        guard(async (a) => {
+          const list = store.results.filter((r) => !a.unseen_only || !r.seen);
+          if (!list.length) return text('該当なし');
+          return text(
+            list
+              .map((r) => `${r.sessionId} 「${store.session(r.sessionId)?.title ?? ''}」 ${RESULT_LABEL[r.kind]}${r.seen ? '（確認済）' : ''} ${r.at}: ${firstLine(r.body, 80)}`)
+              .join('\n'),
+          );
         }),
       ),
   ]);

@@ -125,6 +125,14 @@ export class Store extends EventEmitter {
     return t;
   }
 
+  removeTodo(id: string): boolean {
+    const before = this.todos.length;
+    this.todos = this.todos.filter((t) => t.id !== id);
+    if (this.todos.length === before) return false;
+    this.save('todos');
+    return true;
+  }
+
   device(id: string): Device | undefined {
     return this.devices.find((d) => d.id === id);
   }
