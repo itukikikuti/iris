@@ -76,6 +76,19 @@ export function startHttp(app: App): void {
     return p;
   };
 
+  // Google フォトの認可から戻ってくる所。ブラウザが直接来るので、合言葉の確認より前に置く（state が合うものだけ受ける）
+  api.get('/photos/callback', async (c) => {
+    const page = (msg: string) => c.html(`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><body style="font-family:sans-serif;padding:2em"><p>${msg}</p><p><a href="/#/settings">iris の設定へ戻る</a></p>`);
+    const err = c.req.query('error');
+    if (err) return page(`認可されなかった（${err.replace(/[^\w.-]/g, '')}）`);
+    try {
+      await app.photos.callback(c.req.query('code') ?? '', c.req.query('state') ?? '');
+      return page('Google フォトの認可ができた。');
+    } catch (e) {
+      return page(String((e as Error).message).replace(/[<>&]/g, ''));
+    }
+  });
+
   // 合言葉（設定されているときだけ）
   api.use('*', async (c, next) => {
     const token = app.config.authToken;
@@ -353,7 +366,20 @@ export function startHttp(app: App): void {
     return c.json(results);
   });
 
-  // 設定
+  // ---- Google フォト ----
+  api.get('/photos', (c) => c.json({ ...app.photos.status(), imported: app.photos.list().slice(0, 20) }));
+  api.put('/photos/credentials', async (c) => {
+    const b = await c.req.json();
+    app.photos.setCredentials(String(b.clientId ?? ''), String(b.clientSecret ?? ''));
+    return c.json(app.photos.status());
+  });
+  api.post('/photos/auth-url', async (c) => c.json({ url: app.photos.authUrl(String((await c.req.json()).origin ?? '')) }));
+  api.post('/photos/disconnect', (c) => {
+    app.photos.disconnect();
+    return c.json(app.photos.status());
+  });
+  api.post('/photos/pick', async (c) => c.json(await app.photos.startPick()));
+
   // 設定
   api.get('/settings', (c) => c.json(getSettings(app.config)));
   api.put('/settings', async (c) => {

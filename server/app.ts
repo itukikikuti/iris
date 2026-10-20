@@ -3,6 +3,7 @@ import type { Config } from './config.ts';
 import { mainDir } from './folder.ts';
 import { irisDevice } from './devices.ts';
 import { McpHttp } from './mcp-http.ts';
+import { Photos } from './photos.ts';
 import { Plugins } from './plugins.ts';
 import { Runner } from './runner.ts';
 import { Store } from './store.ts';
@@ -16,6 +17,8 @@ export class App {
   mcpHttp = new McpHttp();
   /** プラグイン（頭） */
   plugins: Plugins;
+  /** Google フォトからの取り込み */
+  photos: Photos;
   /** 画面（SSE）への送り口。接続ごとに1つ */
   clients = new Set<(data: string) => void>();
   private stateTimer: NodeJS.Timeout | undefined;
@@ -24,6 +27,7 @@ export class App {
     this.config = config;
     this.store = new Store(config.dataDir);
     this.plugins = new Plugins(this);
+    this.photos = new Photos(this);
     this.runner = new Runner(this);
     this.store.on('change', () => this.touch());
   }
