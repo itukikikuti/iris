@@ -16,29 +16,6 @@ import type {
 } from '../../shared/types.ts';
 import { loadPref, savePref } from './util.ts';
 
-/** Google フォトの取り込みの進み具合 */
-export interface PhotosJob {
-  id: string;
-  status: 'waiting' | 'downloading' | 'done' | 'error';
-  pickerUri?: string;
-  message: string;
-  total?: number;
-  saved?: number;
-  dir?: string;
-}
-
-export interface PhotosState {
-  clientIdSet: boolean;
-  secretSet: boolean;
-  clientId: string;
-  authorized: boolean;
-  expired: boolean;
-  authorizedAt?: string;
-  testExpiresAt?: string;
-  job?: PhotosJob;
-  imported?: { dir: string; name: string; files: string[] }[];
-}
-
 export class UnauthorizedError extends Error {}
 
 /** 画面からの Claude のログインの様子 */
@@ -115,11 +92,6 @@ export const api = {
   setSecret: (plugin: string, value: string) => req<PluginInfo[]>('PUT', `/api/plugins/${plugin}/secret`, { value }),
   prepareDevices: (plugin: string) => req<Record<string, string>>('POST', `/api/plugins/${plugin}/prepare-devices`),
   savePluginSettings: (plugin: string, values: Record<string, string>) => req<PluginInfo[]>('PUT', `/api/plugins/${plugin}/settings`, values),
-  photos: () => req<PhotosState>('GET', '/api/photos'),
-  photosCredentials: (clientId: string, clientSecret: string) => req<PhotosState>('PUT', '/api/photos/credentials', { clientId, clientSecret }),
-  photosAuthUrl: (origin: string) => req<{ url: string }>('POST', '/api/photos/auth-url', { origin }),
-  photosDisconnect: () => req<PhotosState>('POST', '/api/photos/disconnect', {}),
-  photosPick: () => req<PhotosJob>('POST', '/api/photos/pick', {}),
   settings: () => req<Settings>('GET', '/api/settings'),
   saveSettings: (s: Settings) => req<Settings>('PUT', '/api/settings', s),
   saveWorkDefault: (w: NonNullable<Settings['workDefault']> & { kind?: string; name?: string; label?: string }) => req<Settings>('PUT', '/api/settings/work-default', w),

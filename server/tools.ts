@@ -61,34 +61,6 @@ function parseTime(s: string | undefined): string | undefined {
   return new Date(ms).toISOString();
 }
 
-/** Google フォトから写真を取り込む道具。メインにも作ったセッションにも同じものを渡す */
-function photoTools(app: App): ToolDef[] {
-  const { photos } = app;
-  return [
-    tool(
-      'photos_pick',
-      'Google フォトから、人に写真を選んでもらう。選ぶための URL を返すので、それを人に開いてもらう（人が選び終わると、裏で自動で取り込まれる）。進み具合と取り込み先は photos_list で見る。認可がまだなら、設定画面の「Google フォト」で認可するよう人に伝える。',
-      {},
-      guard(async () => {
-        const j = await photos.startPick();
-        return text(`人にこの URL を開いて写真を選んでもらって（選び終わると自動で取り込む）:\n${j.pickerUri}\n\n進み具合は photos_list で見られる。`);
-      }),
-    ),
-    tool(
-      'photos_list',
-      '取り込み済みの写真の一覧（取り込みごとのフォルダと、そのファイルの絶対パス）と、いま取り込み中のものの進み具合。パスは Read で画像として開ける。',
-      {},
-      guard(async () => {
-        const j = photos.job;
-        const head = j ? `【直近の取り込み】${j.status}: ${j.message}${j.dir ? ` → ${j.dir}` : ''}${j.status === 'waiting' && j.pickerUri ? `\n選ぶ URL: ${j.pickerUri}` : ''}\n\n` : '';
-        const sets = photos.list();
-        if (!sets.length) return text(head + '取り込み済みの写真は無い');
-        return text(head + sets.map((s) => `${s.dir}（${s.files.length}件）\n${s.files.map((f) => `  ${f}`).join('\n')}`).join('\n'));
-      }),
-    ),
-  ];
-}
-
 /**
  * メインセッションの道具。
  * 読む・書く・探すは Claude の標準の道具（専用フォルダの中だけに絞る）を使うので、ここには消すだけを置く
@@ -118,9 +90,6 @@ export function createMainTools(app: App, sessionId: string) {
           return text(`消した: ${relInside(root, file)}`);
         }),
       ),
-
-      // ---- Google フォト ----
-      ...photoTools(app),
 
       // ---- セッション ----
       tool(
@@ -237,7 +206,6 @@ export function createWorkTools(app: App, sessionId: string) {
   };
 
   return irisServer([
-      ...photoTools(app),
       tool(
         'submit_result',
         'このターンの結果を出す。ターンを終える前に必ず1回呼ぶ（何回か呼んだら最後の1件だけが残る）。結果はタスク画面に載り、このセッションを作ったメインセッションにも届く。呼んだら、そのままターンを終える。',
