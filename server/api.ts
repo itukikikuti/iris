@@ -89,6 +89,21 @@ export function startHttp(app: App): void {
 
   api.get('/state', (c) => c.json(app.state()));
 
+  // Create a work session for an external caller.
+  api.post('/sessions', async (c) => {
+    const b = await c.req.json();
+    if (!b || typeof b !== 'object' || Array.isArray(b)) throw new Error('Invalid input');
+    const allowed = new Set(['title', 'message', 'modelId', 'effort']);
+    if (Object.keys(b).some((key) => !allowed.has(key))) throw new Error('Unexpected field');
+    if (typeof b.title !== 'string' || !b.title.trim() || b.title.length > 200) throw new Error('Invalid title');
+    if (typeof b.message !== 'string' || !b.message.trim() || b.message.length > 8000) throw new Error('Invalid message');
+    if (b.modelId !== undefined && (typeof b.modelId !== 'string' || !b.modelId.trim() || b.modelId.length > 200)) throw new Error('Invalid modelId');
+    const effort = b.effort === undefined ? undefined : asEffort(b.effort);
+    if (b.effort !== undefined && effort === undefined) throw new Error('Invalid effort');
+    const session = app.runner.createSession({ title: b.title.trim(), message: b.message.trim(), modelId: b.modelId?.trim(), effort, source: 'user' });
+    return c.json({ id: session.id }, 201);
+  });
+
   // 状態の変化とセッションの動きを流し続ける
   api.get('/events', (c) =>
     streamSSE(c, async (stream) => {
