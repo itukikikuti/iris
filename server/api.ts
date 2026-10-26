@@ -100,7 +100,13 @@ export function startHttp(app: App): void {
     if (b.modelId !== undefined && (typeof b.modelId !== 'string' || !b.modelId.trim() || b.modelId.length > 200)) throw new Error('Invalid modelId');
     const effort = b.effort === undefined ? undefined : asEffort(b.effort);
     if (b.effort !== undefined && effort === undefined) throw new Error('Invalid effort');
-    const session = app.runner.createSession({ title: b.title.trim(), message: b.message.trim(), modelId: b.modelId?.trim(), effort, source: 'user' });
+    const session = app.runner.createSession({
+      title: b.title.trim(),
+      message: b.message.trim(),
+      modelId: b.modelId?.trim() ?? app.config.workDefault?.modelId,
+      effort: effort ?? app.config.workDefault?.effort,
+      source: 'user',
+    });
     return c.json({ id: session.id }, 201);
   });
 
