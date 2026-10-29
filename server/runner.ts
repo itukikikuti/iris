@@ -230,6 +230,16 @@ export class Runner {
     this.maybeRestart();
   }
 
+  /** 画面に出す、再起動が決まっていることと、その区切りを待つ数。決まっていなければ無し */
+  restartInfo(): { reason: string; active: number; queued: number } | undefined {
+    if (this.restartReason === null) return undefined;
+    return {
+      reason: this.restartReason,
+      active: this.active.size,
+      queued: this.app.store.sessions.reduce((n, s) => n + (s.queue?.length ?? 0), 0),
+    };
+  }
+
   private maybeRestart(): void {
     if (this.restartReason === null || this.active.size) return;
     console.log(`[iris] 再起動する: ${this.restartReason}`);

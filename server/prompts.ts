@@ -38,7 +38,7 @@ export function workAppend(app: App, device?: Device): string {
   const where = device
     ? `- このセッションは、登録された機器「${device.label}」（${device.os === 'windows' ? 'Windows' : 'Linux'}、${device.user}@${device.host}）の上で動いている。iris 本体とは別の機械なので、iris の記録や画面から預かったファイルはここからは見えない。`
     : `- 全セッションの記録は ${path.join(app.config.dataDir, 'sessions')}/<セッションID>/transcript.md にある。
-- iris 自身のソースコードは ${APP_DIR}（git のリポジトリ）。直したら restart_self で反映する。GitHub へは git push や gh で送れる。`;
+- iris 自身のソースコードは ${APP_DIR}（git のリポジトリ）。直したら、人が設定画面の「再起動」ボタンで反映する（押したあとも、確認が通って、動いているセッションが区切りになるまでは入り口が起き直らない）。GitHub へは git push や gh で送れる。`;
   return `# iris
 
 - このセッションは、iris のメインセッションに頼まれて動いている。

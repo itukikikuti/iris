@@ -103,7 +103,7 @@ function Shell() {
             <CallPage />
           </Route>
           <Route path="/settings">
-            <SettingsPage state={state} />
+            <SettingsPage state={state} online={online} />
           </Route>
           <Route path="/tasks">
             <TasksPage state={state} />

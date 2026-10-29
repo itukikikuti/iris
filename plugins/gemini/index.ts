@@ -26,7 +26,7 @@ const KNOWN_MODELS: ModelChoice[] = [
 ];
 
 /** iris の道具の名前（Gemini CLI は、ほかと名前がぶつからなければ MCP の道具を素の名前で出す） */
-const IRIS_TOOLS = new Set(['submit_result', 'add_user_todo', 'restart_self']);
+const IRIS_TOOLS = new Set(['submit_result', 'add_user_todo']);
 
 const keyFile = (host: IrisHost) => path.join(host.home, 'api-key');
 const readKey = (host: IrisHost) => {

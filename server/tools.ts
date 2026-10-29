@@ -1,6 +1,6 @@
 // セッションに渡す、この仕組みの道具（サーバーの中に置く MCP サーバー）と、タスク画面からの返事の処理。
 //   メイン … 専用フォルダの読み書きと、セッションを作る・送ることだけ（標準の道具は渡さない）
-//   作ったセッション … 結果を出す・あなたのToDo・仕組みの再起動（標準の道具はすべて使える）
+//   作ったセッション … 結果を出す・あなたのToDo（標準の道具はすべて使える）
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -10,7 +10,6 @@ import { IRIS_DEVICE_ID, RESULT_LABEL, type SessionResult, type Todo } from '../
 import { irisDevice } from './devices.ts';
 import type { App } from './app.ts';
 import { listFolder, mainDir, relInside, resolveInside } from './folder.ts';
-import { checkBody } from './self.ts';
 import { checkFiles, withAttachments } from './uploads.ts';
 import { firstLine, nowIso, shortId } from './util.ts';
 
@@ -229,17 +228,6 @@ export function createWorkTools(app: App, sessionId: string) {
           due: z.string().optional().describe('期限（ISO 8601。例: 2026-10-01T18:00:00+09:00）'),
         },
         guard(async (a) => text(`ToDoを載せた（todo_id=${addTodo(a.title, a.detail, parseTime(a.due)).id}）。`)),
-      ),
-      tool(
-        'restart_self',
-        'この仕組みのソースコードを書き換えたあと、変更を反映するために仕組みを再起動する。型チェック・画面のビルド・読み込みの確認がすべて通ったときだけ、動いているすべてのセッションが区切りに来たところで再起動する（このセッションもこのターンを終えてから）。',
-        { reason: z.string().describe('何を変えたか（ログに残る）') },
-        async (a) => {
-          const r = await checkBody();
-          if (!r.ok) return fail(`確認に失敗したので再起動しない。直してからもう一度呼んで。\n${r.log}`);
-          runner.restartWhenIdle(a.reason);
-          return text(`確認が通った。動いているセッションが区切りに来たら再起動する。\n${r.log}`);
-        },
       ),
   ]);
 }
