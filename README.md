@@ -85,12 +85,12 @@
 
 - セッションは頭（プラグイン）で動かす。1ターンごとに呼び、頭の側の会話の ID で続きを再開する。
 - システムプロンプトは Claude Code の標準に、この仕組みの約束を数行だけ足す（[server/prompts.ts](server/prompts.ts)）。人格や振る舞い、何を覚えるかの指示は含めない。
-- 道具は [server/tools.ts](server/tools.ts)。メイン：`delete_file`・`start_session`（機器を指せる。既定は iris 自身）・`send_to_session`（読む・書く・探すは標準の道具）。作ったセッション：`submit_result`・`add_user_todo`・`restart_self`。
+- 道具は [server/tools.ts](server/tools.ts)。メイン：`delete_file`・`start_session`（機器を指せる。既定は iris 自身）・`send_to_session`（読む・書く・探すは標準の道具）。作ったセッション：`submit_result`・`add_user_todo`。iris 自身の再起動は道具ではなく、設定画面の「再起動」ボタンで人が行う。
 - 全セッションの記録は `~/.iris/sessions/<ID>/` に残る（`transcript.md` が読みやすい形）。Claude Code 自身の自動メモリ（Markdown のメモ）は使わない。
 
 ## 入れ方（docker）
 
-iris と Ollama を docker で動かす。リポジトリは入れ物に焼き込まず差し込むので、セッションが iris 自身を直して `restart_self` すると、入れ物が起き直して反映される。
+iris と Ollama を docker で動かす。リポジトリは入れ物に焼き込まず差し込むので、設定画面の「再起動」ボタンを押して入れ物が起き直ると、ソースの変更が反映される。
 
 ```bash
 git clone https://github.com/itukikikuti/iris.git ~/iris
@@ -134,7 +134,7 @@ ollama signin              # Ollama のクラウドモデルを使うなら、�
 どちらも**初回の起動で、本体の依存（1GBほど）を自分で取ってくる**。窓に「初回の準備をしています…」と出て、5〜10分かかる。2回目からはすぐ開く。
 
 - 画面は `iris.exe` の窓に出る。トレイに常駐し、閉じても裏で動き続ける（終了はトレイの「終了」から）
-- **Linux の systemd がやっていたことは、この窓がやる**：落ちたら起こし直す、`restart_self` の受け皿になる、すぐ落ちる失敗が続いたら間隔を空ける
+- **Linux の systemd がやっていたことは、この窓がやる**：落ちたら起こし直す、設定画面の「再起動」ボタンの受け皿になる、すぐ落ちる失敗が続いたら間隔を空ける
 - Node.js はアプリに同梱のものを使う（本体は Node 24 で動く）。Claude Code も本体の依存として、win32 版の `claude.exe` ごと入る
 - Git for Windows と Ollama は入っていないと働かない所がある（Git が無いと Bash 道具、Ollama が無いと Ollama のモデル）。手で入れるなら公式のインストーラ、winget なら `winget install Git.Git Ollama.Ollama`
 - ログ：`%APPDATA%\iris\iris.log`、データと設定：`%USERPROFILE%\.iris`（`config.json` もここ。だから新しい版に入れ替えても、モデルの設定は残る）
@@ -152,7 +152,7 @@ cd $env:USERPROFILE\iris
 
 ### 自分を改良させるには
 
-セッションは `~/iris` のソースを書き換え、`restart_self` で反映する。型チェック・画面のビルド・読み込みの確認が通ったときだけ、動いているセッションが区切りに来たところで再起動する。人が手で反映するときは `npm run restart`。
+セッションは `~/iris` のソースを書き換えられる。反映は人が設定画面の「再起動」ボタンで行う。型チェック・画面のビルド・読み込みの確認が通ったときだけ、動いているセッションが区切りに来たところで再起動する。人が手で反映するときは `npm run restart`。
 
 ## 設定（config.json）
 

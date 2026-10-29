@@ -15,11 +15,11 @@ iris.exe                      … Electron の窓。トレイに常駐する
 | --- | --- |
 | `Restart=always` | 本体が終わったら起こし直す（`server-process.js`） |
 | `StartLimitBurst` | すぐ落ちる失敗が続いたら、1秒→2秒→4秒…最大30秒あける |
-| `restart_self` の `process.exit(0)` | 終わったのを見て起こし直す。だから本体側の変更は要らない |
+| 再起動（設定画面の「再起動」ボタン）の `process.exit(0)` | 終わったのを見て起こし直す。だから本体側の変更は要らない |
 | `journalctl --user -u iris` | `%APPDATA%\iris\iris.log` |
 
 - 窓を閉じても裏で動き続ける（終了はトレイの「終了」から）。トレイから `Windows にサインインしたら開く` を切り替えられる
-- 本体は asar の外（`resources/app`）に置く。秘書が自分の体を書き換えて `restart_self` できるようにするため
+- 本体は asar の外（`resources/app`）に置く。秘書が自分の体を書き換えて、設定画面の「再起動」ボタンで反映できるようにするため
 - **設定（`config.json`）はデータと同じ `%USERPROFILE%\.iris` に置く**。版のフォルダの中に置くと、新しい版の zip を別のフォルダに解いたときに設定（モデルなど）が既定に戻ってしまうため。前の版のフォルダに `resources\app\config.json` があれば、窓が起動時にそこへ移す（本体側 `server/config.ts` も同じ移行をする）
 
 ## 初回の準備（`install-deps.js`）

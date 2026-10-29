@@ -48,6 +48,8 @@ export class App {
       models: this.plugins.models(),
       defaultModelId: config.defaultModelId,
       usage: store.usage,
+      /** 再起動の予定（設定画面の「再起動」ボタン）。決まっていなければ無し */
+      restart: this.runner.restartInfo(),
     };
   }
 

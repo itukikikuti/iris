@@ -101,6 +101,7 @@ export const api = {
   saveWorkDefault: (w: NonNullable<Settings['workDefault']> & { kind?: string; name?: string; label?: string }) => req<Settings>('PUT', '/api/settings/work-default', w),
   checkModel: (model: ModelSetting) => req<CheckResult>('POST', '/api/settings/check-model', { model }),
   listModels: (kind: string) => req<{ ok: boolean; models: ModelChoice[]; message?: string }>('GET', `/api/settings/models/${encodeURIComponent(kind)}`),
+  restart: () => req<{ ok: boolean; log: string }>('POST', '/api/restart', {}),
 };
 
 type Listener = (ev: ServerEvent) => void;

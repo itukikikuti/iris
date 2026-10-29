@@ -249,6 +249,8 @@ export interface AppState {
   defaultModelId: string;
   /** 頭（プラグイン）ごとの利用枠。覗けたものだけ入る */
   usage?: Record<string, UsageSnapshot>;
+  /** 再起動の予定（設定画面の「再起動」ボタン）。決まっていなければ無し */
+  restart?: { reason: string; active: number; queued: number };
 }
 
 /** 専用フォルダの1件 */

@@ -14,6 +14,7 @@ import { DEVICE_ID, checkConnection, ensureKey } from './devices.ts';
 import { readTurns } from './transcript.ts';
 import { loadAsr, speakable, synthesize, transcribe } from './call.ts';
 import { answerResult, finishTodo } from './tools.ts';
+import { checkBody } from './self.ts';
 import { checkFiles, saveUpload, withAttachments } from './uploads.ts';
 
 /** 記憶画面で開けるファイルの大きさ */
@@ -436,6 +437,17 @@ export function startHttp(app: App): void {
     } catch (e) {
       return c.json({ ok: false, models: [], message: (e as Error).message });
     }
+  });
+
+  // 設定画面の「再起動」。確かめて（壊れていれば再起動しない）、動いているセッションの区切りで再起動する
+  api.post('/restart', async (c) => {
+    const b = await c.req.json().catch(() => ({}));
+    const reason = String(b?.reason ?? '設定画面の再起動ボタン').slice(0, 200);
+    const r = await checkBody();
+    if (!r.ok) throw new Error(`確認に失敗したので再起動しない\n${r.log}`);
+    app.runner.restartWhenIdle(reason);
+    app.touch();
+    return c.json({ ok: true, log: r.log });
   });
 
   // ~/.iris/files に置いた画像を返す。画面の Markdown から、そのまま画像として読める
