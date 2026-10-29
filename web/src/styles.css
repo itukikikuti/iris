@@ -172,6 +172,7 @@ button:disabled {
   max-width: 820px;
   margin: 0 auto;
   display: flex;
+  flex-wrap: nowrap;
   align-items: center;
   gap: 12px;
   padding: 8px 16px;
@@ -1755,43 +1756,111 @@ pre.json {
 }
 
 .usage {
+  position: relative;
+  flex: 0 0 auto;
+}
+
+.usage-strip {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 5px;
   margin-left: auto;
-  font-size: 12px;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.usage-strip::-webkit-scrollbar { display: none; }
+
+.usage-trigger {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 4px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
   color: var(--muted);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.usage-trigger:hover, .usage-trigger[aria-expanded="true"] {
+  background: var(--surface-2);
+}
+
+.usage-ring {
+  --usage-percent: 0%;
+  width: 30px;
+  height: 30px;
+  flex: 0 0 30px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: conic-gradient(var(--accent) var(--usage-percent), var(--surface-2) 0);
+  color: var(--text);
+  font-size: 9px;
+  font-variant-numeric: tabular-nums;
+  position: relative;
+  isolation: isolate;
+}
+
+.usage-ring::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 3px;
+  border-radius: inherit;
+  background: var(--bg);
+}
+
+.usage-ring.hot { background: conic-gradient(var(--err) var(--usage-percent), var(--surface-2) 0); }
+
+.usage-head {
+  max-width: 5em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 10px;
+}
+
+.usage-popover {
+  position: absolute;
+  z-index: 30;
+  top: calc(100% + 8px);
+  right: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 210px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow: var(--shadow);
+  color: var(--muted);
+  font-size: 12px;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 
+.usage-popover strong { color: var(--text); }
+
 .usage-win {
-  display: inline-flex;
-  gap: 4px;
+  display: flex;
+  gap: 5px;
 }
 
-.usage-win.hot {
-  color: var(--err);
-}
+.usage-win.hot { color: var(--err); }
 
-.usage-reset {
-  color: var(--muted);
-}
+.usage-reset { color: var(--muted); }
 
-/* 頭が複数あるときは、右寄せは先頭だけ */
-.usage ~ .usage {
-  margin-left: 0;
-}
-
-.usage-head {
-  color: var(--faint);
-}
-
-/* 画面が狭くなったら、戻る時刻の文字から先に省く */
-@media (max-width: 860px) {
-  .usage-reset {
-    display: none;
-  }
+@media (max-width: 560px) {
+  .topbar-inner { gap: 6px; padding: 6px 8px; }
+  .usage-head { display: none; }
+  .usage-trigger { gap: 3px; padding: 2px; }
+  .usage-ring { width: 27px; height: 27px; flex-basis: 27px; font-size: 8px; }
+  .usage-ring::before { inset: 3px; }
+  .usage-popover { right: -40px; }
 }
 
 /* ---- 考える量（エフォート） ---- */
@@ -1811,18 +1880,6 @@ pre.json {
   align-items: center;
   gap: 6px;
   flex-shrink: 0;
-}
-
-/* 狭い画面では「5時間/7日」の文字を省いて、数字だけにする */
-@media (max-width: 560px) {
-  .usage {
-    gap: 6px;
-    font-size: 11px;
-  }
-
-  .usage-label {
-    display: none;
-  }
 }
 
 /* ---- 機器 ---- */
