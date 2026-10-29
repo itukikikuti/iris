@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, Route, Router, Switch, useLocation } from 'wouter';
 import { useHashLocation } from 'wouter/use-hash-location';
@@ -78,9 +79,11 @@ function Shell() {
             {tab('/tasks', location === '/tasks', <>タスク{openCount > 0 && <span className="badge">{openCount}</span>}</>)}
             {tab('/sessions', location.startsWith('/sessions'), <>セッション{runningCount > 0 && <span className="badge live">{runningCount}</span>}</>)}
           </nav>
-          {Object.entries(state.usage ?? {}).map(([head, u]) => (
-            <UsageMeter key={head} u={u} />
-          ))}
+          <div className="usage-strip">
+            {Object.entries(state.usage ?? {}).map(([head, u]) => (
+              <UsageMeter key={head} u={u} />
+            ))}
+          </div>
           <Link href="/call" className={cx('icon-btn', location.startsWith('/call') && 'active')} title="通話">
             <Phone size={17} />
           </Link>
@@ -116,11 +119,65 @@ function Shell() {
 
 /** 頭ごとの利用枠。覗けたときの、最後に分かった値 */
 function UsageMeter({ u }: { u: UsageSnapshot }) {
+  const [open, setOpen] = useState(false);
+  const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
+  const ref = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const popoverRef = useRef<HTMLDivElement>(null);
+
+  // 上の帯は横スクロールする（overflow で中身が切られる）ので、
+  // popover は body に出し、画面内に収まる位置を毎回はかり直す
+  useLayoutEffect(() => {
+    if (!open) {
+      setPos(null);
+      return;
+    }
+    const place = () => {
+      const trigger = triggerRef.current?.getBoundingClientRect();
+      if (!trigger) return;
+      const popover = popoverRef.current?.getBoundingClientRect();
+      const width = popover?.width ?? 210;
+      const height = popover?.height ?? 0;
+      const margin = 8;
+      const maxLeft = Math.max(margin, window.innerWidth - width - margin);
+      const left = Math.min(Math.max(margin, trigger.right - width), maxLeft);
+      let top = trigger.bottom + 8;
+      if (top + height > window.innerHeight - margin && trigger.top - height - 8 >= margin) {
+        top = trigger.top - height - 8;
+      }
+      setPos((prev) => (prev && prev.top === top && prev.left === left ? prev : { top, left }));
+    };
+    place();
+    window.addEventListener('resize', place);
+    window.addEventListener('scroll', place, true);
+    return () => {
+      window.removeEventListener('resize', place);
+      window.removeEventListener('scroll', place, true);
+    };
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
+    const outside = (event: PointerEvent) => {
+      const target = event.target as Node;
+      if (!ref.current?.contains(target) && !popoverRef.current?.contains(target)) setOpen(false);
+    };
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setOpen(false);
+    };
+    document.addEventListener('pointerdown', outside);
+    document.addEventListener('keydown', escape);
+    return () => {
+      document.removeEventListener('pointerdown', outside);
+      document.removeEventListener('keydown', escape);
+    };
+  }, [open]);
+
   const win = (fallback: string, w?: UsageWindow) => {
     if (!w) return null;
     const label = w.label ?? fallback;
     return (
-      <span key={label} className={cx('usage-win', w.percent >= 90 && 'hot')} title={`${label}：${w.percent}% 使った（${w.resetsAt} に戻る）`}>
+      <span key={label} className={cx('usage-win', w.percent >= 90 && 'hot')}>
         <span className="usage-label">{label}</span>
         <span>{w.percent}%</span>
         <span className="usage-reset">（{w.resetsAt}）</span>
@@ -129,10 +186,27 @@ function UsageMeter({ u }: { u: UsageSnapshot }) {
   };
   if (!u.session && !u.week) return null;
   return (
-    <div className="usage" title={`${u.label ?? ''} の使用制限`}>
-      {u.label && <span className="usage-head">{u.label}</span>}
-      {win('5時間', u.session)}
-      {win('週', u.week)}
+    <div className="usage" ref={ref}>
+      <button ref={triggerRef} type="button" className="usage-trigger" aria-label={`${u.label ?? '利用枠'} の使用状況`} aria-expanded={open} onClick={() => setOpen((value) => !value)}>
+        {u.label && <span className="usage-head">{u.label}</span>}
+        {([['5時間', u.session], ['週', u.week]] as const).map(([fallback, w]) => w && (
+          <span key={fallback} className={cx('usage-ring', w.percent >= 90 && 'hot')} style={{ '--usage-percent': `${Math.max(0, Math.min(100, w.percent))}%` } as React.CSSProperties} title={`${w.label ?? fallback} ${w.percent}%`}>
+            <span>{w.percent}</span>
+          </span>
+        ))}
+      </button>
+      {open && createPortal(
+        <div
+          ref={popoverRef}
+          className="usage-popover"
+          style={pos ? { top: pos.top, left: pos.left } : { top: 0, left: 0, visibility: 'hidden' }}
+        >
+          <strong>{u.label ?? '使用状況'}</strong>
+          {win('5時間', u.session)}
+          {win('週', u.week)}
+        </div>,
+        document.body,
+      )}
     </div>
   );
 }
