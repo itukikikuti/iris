@@ -34,7 +34,7 @@
 - 毎ターン、起こすための小さなスクリプト（Linux は sh、Windows は cmd）を機器に置いて実行する。Windows で PowerShell を通さないのは、標準出力を書き換えて流れを壊すため
 - 機器の上で動かせるのは、今は Claude の頭だけ
 - 機器に要るもの：SSH サーバー・iris の公開鍵・Claude Code（iris と同じ版）・トークン。後ろの2つは、つながれば「機器」の画面のボタンで iris から入れられる
-- **トークン**はプラグインの画面で Claude にログインして預かり（`claude setup-token` で作る）、「ログインを配る」で機器の本人だけが読める所（`~/.config/iris/token`）に置く。毎回のスクリプトやコマンドラインには載せない
+- **トークン**は、プラグインの画面で「トークンでアカウントを足す」から貼り（ほかの端末で `claude setup-token` を動かして作る）、そのアカウントを使うアカウントにしてから「ログインを配る」で機器の本人だけが読める所（`~/.config/iris/token`）に置く。毎回のスクリプトやコマンドラインには載せない。画面からのログインのアカウントは、期限が来ると自分で更新するので、機器には配れない
 - 機器の上のセッションからは、iris の記録や画面から預かったファイルは見えない（別の機械なので）
 - 画面を見てクリックする操作（GUI）はまだできない。SSH の中には画面が無いので、コマンド・ファイル・スクリプトでの操作になる
 
@@ -44,13 +44,24 @@
 
 | プラグイン | 動かすもの | モデル | ログイン |
 |---|---|---|---|
-| Claude | Claude Agent SDK（Claude Code） | Claude のモデル。メインはいつもこれ | 画面から（`claude setup-token`） |
+| Claude | Claude Agent SDK（Claude Code） | Claude のモデル。メインはいつもこれ | 画面から（`claude auth login`）。機器に配るなら `claude setup-token` のトークンを貼る |
 | Codex | Codex SDK（`codex exec`） | ChatGPT のアカウントで使えるモデル | 画面から（`codex login --device-auth`） |
 | GitHub Copilot | GitHub Copilot SDK（Copilot CLI） | Copilot の契約で使えるモデル | GitHub のトークン（Copilot Requests の権限）を貼る |
 | Gemini CLI | Gemini CLI（`gemini -p … --output-format stream-json`） | Gemini のモデル | Gemini の API キーを貼る |
 
 - 設定画面でモデルを足すとき、モデルの名前はプラグインが出す一覧から選べる（Claude は Claude Code に、Codex は `codex debug models` に、Copilot は Copilot CLI に、Gemini は Gemini の API に聞く）
 - 結果を出し忘れたときは、Claude・Codex・Copilot は Stop hook で止め、Gemini はターンのあとで iris がもう一度頼む
+
+### アカウント（Orca と同じ形）
+
+Claude と Codex は、アカウントを複数持てる。プラグインの画面で、使うアカウントを選ぶだけで切り替わる（ログインし直さない。次に動くセッションから効く）。
+
+- アカウントごとに専用のフォルダを持ち、起こすときに Claude は `CLAUDE_CONFIG_DIR`、Codex は `CODEX_HOME` をそこへ向ける（`~/.iris/plugins/<頭>/accounts/<ID>/`）
+- 会話の記録はアカウントの間で共有する（Claude は `projects` などを、Codex は `sessions` を、共有の置き場所へのリンクにする）。アカウントを替えても続きから再開できる
+- 使用量はアカウントごとに取り、プラグインの画面に並べる。画面の上には、使っているアカウントの分が出る
+  - Claude（画面からのログイン）：そのアカウントのログインで Anthropic の使用量の口（`/api/oauth/usage`）に聞く。期限が切れていれば、そのアカウントで一度動かすと戻る
+  - Claude（トークン）：使い捨ての Claude Code で `/usage` を覗く
+  - Codex：そのアカウントの `CODEX_HOME` で app-server（`account/rateLimits/read`）に聞く
 
 ### 結果が必ず1件になるしくみ
 
