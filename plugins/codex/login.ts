@@ -35,13 +35,16 @@ export class CodexLogin {
   private out = '';
   private codexHome: string;
   private onDone: () => void;
+  private onFail: () => void;
 
   private codexJs: string;
 
-  constructor(codexJs: string, codexHome: string, onDone: () => void) {
+  /** onDone はログインできたら、onFail は止まったら呼ぶ（新しいアカウントのフォルダを片づける） */
+  constructor(codexJs: string, codexHome: string, onDone: () => void, onFail: () => void = () => {}) {
     this.codexJs = codexJs;
     this.codexHome = codexHome;
     this.onDone = onDone;
+    this.onFail = onFail;
   }
 
   /** ログインしてあるか（`codex login status` に聞く） */
@@ -81,6 +84,7 @@ export class CodexLogin {
         this.onDone();
       } else {
         this.state = { status: 'error', message: `ログインが終わらないまま止まった。\n${tail(plain(this.out))}`.trim() };
+        this.onFail();
       }
     });
     for (let i = 0; i < 60 && this.state.status === 'starting'; i++) await new Promise((r) => setTimeout(r, 250));

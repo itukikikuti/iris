@@ -3,7 +3,7 @@
 //   - この仕組みの約束は developer_instructions で渡す
 //   - hook（Stop）は「外のコマンド」なので、hook.mjs を挟んで iris に問い合わせる。
 //     iris が書いた hook を信頼させるため、codex に --dangerously-bypass-hook-trust を付けて起こす（入口のスクリプト）
-//   - ログイン（ChatGPT のアカウント）は、このプラグインの置き場所（CODEX_HOME）に持つ
+//   - アカウントは複数持てる（Orca と同じ形。accounts.ts）。使うアカウントの CODEX_HOME に向けて起こす
 //   - 出来事は Claude Code の stream-json の形に直して返す（iris の画面と記録はその形を読む）
 // 作ったセッションだけを受け持つ（メインは Claude）。制限なし（サンドボックスなし・確認なし）。Stop hook で結果を必ず1件出させる。
 // 機器の上ではまだ動かせない
@@ -16,6 +16,7 @@ import { fileURLToPath } from 'node:url';
 import { checkUsage as checkUsageProbe } from './usage.ts';
 import { Codex, type ThreadEvent, type ThreadItem, type ThreadOptions } from '@openai/codex-sdk';
 import type { IrisHost, IrisPlugin } from '../../shared/plugin.ts';
+import { activeHome, describeLogin, homeOf, migrateLegacyHome, prepareHome, store } from './accounts.ts';
 import { CodexLogin } from './login.ts';
 
 /** ターンの終わりに結果が無いときに頼む文（hook が使えない環境での頼み直しにも使う） */
@@ -23,8 +24,8 @@ const RESULT_NUDGE =
   'まだ submit_result で結果を出していない。このターンの結果を submit_result で1回だけ出してから終えて' +
   '（済んだなら done、返事が無いと進めないなら question、途中なら progress）。';
 
-/** このプラグインの Codex の置き場所（ログイン・スレッドの記録） */
-const codexHome = (host: IrisHost) => path.join(host.home, 'codex-home');
+/** 使うアカウントの Codex の置き場所（ログイン。会話の記録はアカウントの間で共有） */
+const codexHome = (host: IrisHost) => activeHome(host);
 
 /** 同梱の Codex の入口 */
 const codexJs = (host: IrisHost) => path.join(host.appDir, 'node_modules', '@openai', 'codex', 'bin', 'codex.js');
@@ -103,16 +104,35 @@ function* toEvents(item: ThreadItem, phase: 'started' | 'completed'): Generator<
 
 
 let login: CodexLogin | undefined;
-const loginOf = (host: IrisHost) => (login ??= new CodexLogin(codexJs(host), codexHome(host), () => host.changed()));
+/** ログインの途中のアカウント（新しく足すものなら、止めたときにフォルダを片づける） */
+let pending: { id: string; isNew: boolean; host: IrisHost } | undefined;
+
+/** そのアカウントの使用量を覗き、アカウントに残す */
+async function refreshAccountUsage(host: IrisHost, id: string) {
+  const s = store(host);
+  try {
+    const usage = await checkUsageProbe(codexJs(host), { ...cleanEnv(process.env), CODEX_HOME: prepareHome(host, homeOf(host, id)) });
+    if (usage) s.update(id, { usage, usageError: undefined });
+    return usage;
+  } catch (e) {
+    s.update(id, { usageError: (e as Error).message });
+    return undefined;
+  }
+}
 
 const plugin: IrisPlugin = {
   id: 'codex',
   label: 'Codex',
   kinds: [{ key: 'codex', label: 'Codex', placeholder: 'モデル（空なら既定。例: gpt-5.6）', nameOptional: true, effort: true }],
 
-  /** 利用枠（codex app-server のレート制限情報。ログインしていなければ取れない） */
+  setup(host) {
+    migrateLegacyHome(host);
+  },
+
+  /** 使うアカウントの利用枠（codex app-server のレート制限情報。ログインしていなければ取れない） */
   async checkUsage(host) {
-    return checkUsageProbe(codexJs(host), { ...cleanEnv(process.env), CODEX_HOME: codexHome(host) });
+    const acc = store(host).active();
+    return acc ? refreshAccountUsage(host, acc.id) : null;
   },
 
   /** Codex が持っているモデルの一覧（codex debug models。ログインしていれば、そのアカウントで使えるものに更新される） */
@@ -133,12 +153,78 @@ const plugin: IrisPlugin = {
   },
 
   login: {
-    loggedIn: (host) => loginOf(host).loggedIn(),
+    // 使うアカウントがあり、そのログインが生きているか
+    loggedIn: async (host) => {
+      const acc = store(host).active();
+      return acc ? new CodexLogin(codexJs(host), prepareHome(host, homeOf(host, acc.id)), () => {}).loggedIn() : false;
+    },
     state: () => login?.state ?? { status: 'idle' },
-    start: (host) => loginOf(host).start(),
+    // account を指せばそのアカウントのログインし直し、無ければアカウントを足す
+    start: async (host, account) => {
+      login?.stop();
+      const s = store(host);
+      if (pending?.isNew) s.discard(pending.id);
+      if (account && !s.get(account)) throw new Error(`アカウントが無い: ${account}`);
+      const target = account ? { id: account, isNew: false, host } : { id: s.reserve().id, isNew: true, host };
+      pending = target;
+      const home = prepareHome(host, homeOf(host, target.id));
+      login = new CodexLogin(
+        codexJs(host),
+        home,
+        () => {
+          const meta = { kind: 'chatgpt', ...describeLogin(home) };
+          if (target.isNew) s.add({ id: target.id, ...meta });
+          else s.update(target.id, meta);
+          s.activate(target.id);
+          pending = undefined;
+          host.changed();
+          void refreshAccountUsage(host, target.id).then(() => host.changed());
+        },
+        () => {
+          if (target.isNew) s.discard(target.id);
+          pending = undefined;
+        },
+      );
+      return login.start();
+    },
     cancel: () => {
       login?.stop();
       if (login) login.state = { status: 'idle' };
+      // 足している途中のアカウントは、フォルダごと片づける
+      if (pending?.isNew) store(pending.host).discard(pending.id);
+      pending = undefined;
+    },
+  },
+
+  accounts: {
+    async list(host) {
+      const s = store(host);
+      const active = s.active()?.id;
+      return s.list().map((a) => ({
+        id: a.id,
+        label: a.label,
+        active: a.id === active,
+        kindLabel: 'ChatGPT',
+        detail: a.detail,
+        usage: a.usage,
+        usageError: a.usageError,
+      }));
+    },
+    async activate(host, id) {
+      store(host).activate(id);
+      host.changed();
+    },
+    async remove(host, id) {
+      store(host).remove(id);
+      host.changed();
+    },
+    async rename(host, id, label) {
+      store(host).update(id, { label: label.trim() || 'ChatGPT' });
+      host.changed();
+    },
+    async refreshUsage(host, id) {
+      await refreshAccountUsage(host, id);
+      host.changed();
     },
   },
 
@@ -159,7 +245,6 @@ const plugin: IrisPlugin = {
           ...(hooks ? { hooks } : {}),
         },
       });
-      fs.mkdirSync(codexHome(host), { recursive: true });
       const opts: ThreadOptions = {
         model: t.model.name || undefined,
         workingDirectory: t.session.cwd || os.homedir(),

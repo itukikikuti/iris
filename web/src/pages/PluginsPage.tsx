@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { CircleAlert, CircleCheck, Loader2, Puzzle } from 'lucide-react';
-import type { CheckResult, ModelSetting, PluginInfo } from '../../../shared/types.ts';
+import { CircleAlert, CircleCheck, Loader2, Pencil, Plus, Puzzle, RefreshCw, Trash2 } from 'lucide-react';
+import type { AccountInfo, CheckResult, ModelSetting, PluginInfo, UsageWindow } from '../../../shared/types.ts';
 import { api, type LoginState } from '../api.ts';
 import { cx } from '../util.ts';
 
@@ -56,9 +56,19 @@ function PluginCard({ plugin: p }: { plugin: PluginInfo }) {
         <>
           <div className={cx('check', p.loggedIn ? 'ok' : 'ng')}>
             {p.loggedIn ? <CircleCheck size={13} /> : <CircleAlert size={13} />}{' '}
-            {!p.login ? 'ログインは要らない' : p.login.optional ? 'ログインしなくても動く（使うプロバイダーによってはキーが要る）' : p.loggedIn ? 'ログインしてある' : 'まだログインしていない'}
+            {!p.login
+              ? 'ログインは要らない'
+              : p.login.optional
+                ? 'ログインしなくても動く（使うプロバイダーによってはキーが要る）'
+                : p.accounts
+                  ? p.accounts.length
+                    ? `アカウント ${p.accounts.length}件・使うのは「${p.accounts.find((a) => a.active)?.label ?? ''}」${p.loggedIn ? '' : '（ログインし直しが要る）'}`
+                    : 'まだアカウントが無い（ログインして足す）'
+                  : p.loggedIn
+                    ? 'ログインしてある'
+                    : 'まだログインしていない'}
           </div>
-          {p.login?.start && <PluginLogin plugin={p} onDone={refresh} />}
+          {p.accounts ? <Accounts plugin={p} onDone={refresh} /> : p.login?.start && <PluginLogin plugin={p} onDone={refresh} />}
           {p.login?.secret && <SecretField plugin={p} onDone={refresh} />}
           {p.settings.length > 0 && <PluginSettings plugin={p} onDone={refresh} />}
           {p.id === 'ollama' && <OllamaModels />}
@@ -93,7 +103,7 @@ function PluginCard({ plugin: p }: { plugin: PluginInfo }) {
  *   needsCode … URL を開いて許可し、出たコードをここに貼る（Claude）
  *   それ以外  … URL を開き、ここに出たコードをその先で入れる。許可されたら自分で終わる（Codex）
  */
-function PluginLogin({ plugin: p, onDone }: { plugin: PluginInfo; onDone: () => void }) {
+function PluginLogin({ plugin: p, onDone, account, startLabel }: { plugin: PluginInfo; onDone: () => void; account?: string; startLabel?: string }) {
   const [state, setState] = useState<LoginState>({ status: 'idle' });
   const [code, setCode] = useState('');
   const [err, setErr] = useState('');
@@ -124,8 +134,8 @@ function PluginLogin({ plugin: p, onDone }: { plugin: PluginInfo; onDone: () => 
   return (
     <div className="login">
       {!active && (
-        <button type="button" className={cx(!p.loggedIn && 'primary')} onClick={() => void run(() => api.loginStart(p.id))}>
-          {p.loggedIn ? 'ログインし直す' : `${p.label} にログインする`}
+        <button type="button" className={cx(!p.loggedIn && 'primary')} onClick={() => void run(() => api.loginStart(p.id, account))}>
+          {startLabel ?? (p.loggedIn ? 'ログインし直す' : `${p.label} にログインする`)}
         </button>
       )}
       {state.status === 'starting' && (
@@ -358,4 +368,115 @@ function ModelCheck({ plugin: p }: { plugin: PluginInfo }) {
       })}
     </>
   );
+}
+
+/**
+ * 複数のアカウント（Orca と同じ形）。使うアカウントを選ぶだけで切り替わり、ログインし直さない。
+ * 切り替えは次に動くセッションから効く。アカウントごとの使用量も並べる
+ */
+function Accounts({ plugin: p, onDone }: { plugin: PluginInfo; onDone: () => void }) {
+  const [busy, setBusy] = useState<string | null>(null);
+  const [err, setErr] = useState('');
+  // ログインし直しの流れを出しているアカウント（new はアカウントを足す）
+  const [loginFor, setLoginFor] = useState<string | null>(null);
+  const act = async (key: string, fn: () => Promise<unknown>) => {
+    setBusy(key);
+    setErr('');
+    try {
+      await fn();
+      onDone();
+    } catch (e) {
+      setErr((e as Error).message);
+    } finally {
+      setBusy(null);
+    }
+  };
+  const accounts = p.accounts ?? [];
+  return (
+    <div className="accounts">
+      {accounts.map((a) => (
+        <div key={a.id} className={cx('account-row', a.active && 'active')}>
+          <div className="account-head">
+            <label className="radio" title="使うアカウント（次に動くセッションから）">
+              <input type="radio" name={`account-${p.id}`} checked={a.active} disabled={!!busy} onChange={() => void act(`use-${a.id}`, () => api.activateAccount(p.id, a.id))} />
+              <strong>{a.label}</strong>
+            </label>
+            <span className="muted small">
+              {a.kindLabel}
+              {a.detail ? `・${a.detail}` : ''}
+              {a.active ? '・使っている' : ''}
+            </span>
+            <span className="spacer" />
+            <button type="button" className="icon-btn" title="使用量を取り直す" disabled={!!busy} onClick={() => void act(`usage-${a.id}`, () => api.refreshAccountUsage(p.id, a.id))}>
+              {busy === `usage-${a.id}` ? <Loader2 className="spin" size={14} /> : <RefreshCw size={14} />}
+            </button>
+            <button
+              type="button"
+              className="icon-btn"
+              title="名前を変える"
+              disabled={!!busy}
+              onClick={() => {
+                const label = prompt('アカウントの名前', a.label);
+                if (label !== null) void act(`rename-${a.id}`, () => api.renameAccount(p.id, a.id, label));
+              }}
+            >
+              <Pencil size={14} />
+            </button>
+            <button
+              type="button"
+              className="icon-btn"
+              title="消す（ログインも消える）"
+              disabled={!!busy}
+              onClick={() => confirm(`アカウント「${a.label}」を消す？（このアカウントのログインも消える）`) && void act(`remove-${a.id}`, () => api.removeAccount(p.id, a.id))}
+            >
+              <Trash2 size={14} />
+            </button>
+          </div>
+          <AccountUsage account={a} />
+          {/* トークンのアカウントは、トークンを貼り直す（ここではログインし直さない） */}
+          {a.kindLabel !== 'トークン' &&
+            p.login?.start &&
+            (loginFor === a.id ? (
+              <PluginLogin plugin={p} account={a.id} startLabel="ログインし直す" onDone={onDone} />
+            ) : (
+              <button type="button" className="link-btn small" onClick={() => setLoginFor(a.id)}>
+                ログインし直す
+              </button>
+            ))}
+        </div>
+      ))}
+      {p.login?.start &&
+        (loginFor === 'new' ? (
+          <PluginLogin plugin={p} startLabel={`${p.label} にログインして足す`} onDone={onDone} />
+        ) : (
+          <div className="add-row">
+            <button type="button" className={cx(!accounts.length && 'primary')} onClick={() => setLoginFor('new')}>
+              <Plus size={14} /> アカウントを足す
+            </button>
+          </div>
+        ))}
+      {err && <div className="form-error">{err}</div>}
+    </div>
+  );
+}
+
+/** アカウントの使用量（最後に覗けた値） */
+function AccountUsage({ account: a }: { account: AccountInfo }) {
+  const win = (fallback: string, w?: UsageWindow) =>
+    w && (
+      <span key={fallback} className={cx('usage-win', w.percent >= 90 && 'hot')} title={`${w.label ?? fallback}：${w.percent}% 使った（${w.resetsAt} に戻る）`}>
+        <span className="usage-label">{w.label ?? fallback}</span>
+        <span>{w.percent}%</span>
+        <span className="usage-reset">（{w.resetsAt}）</span>
+      </span>
+    );
+  if (a.usage?.session || a.usage?.week)
+    return (
+      <div className="usage account-usage">
+        {win('5時間', a.usage.session)}
+        {win('週', a.usage.week)}
+        {a.usageError && <span className="muted small">（{a.usageError}）</span>}
+      </div>
+    );
+  return a.usageError ? <div className="muted small">使用量: {a.usageError}</div> : <div className="muted small">使用量はまだ取れていない</div>;
 }

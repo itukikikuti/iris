@@ -349,15 +349,7 @@ export class Runner {
     if (s.role === 'work') {
       this.deliverResult(s, turn, result, lastError);
       // 答えを出し終えたあと、そのセッションの頭の利用枠を覗く（返事そのものは待たせない）
-      const head = this.app.plugins.get(s.head ?? MAIN_HEAD);
-      if (head?.checkUsage) {
-        void head
-          .checkUsage(this.app.plugins.host(head.id))
-          .then((usage) => {
-            if (usage) store.setUsage(head.id, { ...usage, label: head.label });
-          })
-          .catch(() => {});
-      }
+      void this.app.plugins.refreshUsage(s.head ?? MAIN_HEAD);
     }
 
     if (s.queue.length) {

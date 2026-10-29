@@ -1956,3 +1956,43 @@ pre.json {
 .call-level { position: absolute; inset: 0; border-radius: 50%; border: 2px solid rgba(255, 255, 255, 0.5); pointer-events: none; transition: transform 0.1s; }
 .call-debug { font-size: 10px; color: #7b7973; white-space: pre-wrap; word-break: break-all; margin: 0; }
 .call-engine { align-self: center; background: #3a3a3c; color: #f2f0e8; border: 0; border-radius: 8px; padding: 8px; }
+
+/* 頭のアカウント（複数持って切り替える） */
+.accounts {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.account-row {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.account-row.active {
+  border-color: var(--accent);
+}
+
+.account-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.account-head .radio {
+  color: var(--text);
+}
+
+.account-head .spacer {
+  flex: 1;
+}
+
+.account-usage {
+  margin: 0;
+}

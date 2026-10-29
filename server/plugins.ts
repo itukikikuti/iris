@@ -133,11 +133,17 @@ export class Plugins {
     if (!p?.checkUsage || !this.isEnabled(id)) return;
     try {
       const usage = await p.checkUsage(this.host(id));
-      if (usage) this.app.store.setUsage(id, { ...usage, label: p.label });
+      if (usage) this.app.store.setUsage(id, { ...usage, label: await this.usageLabel(p) });
       else if (usage === null) this.app.store.clearUsage(id);
     } catch {
       // 取れなかったら前の値のまま
     }
+  }
+
+  /** 画面の上に出す利用枠の名前（アカウントを持つプラグインは、使っているアカウントも添える） */
+  async usageLabel(p: IrisPlugin): Promise<string> {
+    const active = p.accounts ? (await p.accounts.list(this.host(p.id)).catch(() => [])).find((a) => a.active) : undefined;
+    return active ? `${p.label}（${active.label}）` : p.label;
   }
 
   get(id: string): IrisPlugin | undefined {
@@ -202,6 +208,7 @@ export class Plugins {
         settings: p.settings ?? [],
         values: this.values(p.id),
         listModels: !!p.listModels,
+        accounts: p.accounts ? await p.accounts.list(this.host(p.id)).catch(() => []) : undefined,
       })),
     );
   }
