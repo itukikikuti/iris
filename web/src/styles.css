@@ -1824,10 +1824,8 @@ pre.json {
 }
 
 .usage-popover {
-  position: absolute;
+  position: fixed;
   z-index: 30;
-  top: calc(100% + 8px);
-  right: 0;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -1860,7 +1858,6 @@ pre.json {
   .usage-trigger { gap: 3px; padding: 2px; }
   .usage-ring { width: 27px; height: 27px; flex-basis: 27px; font-size: 8px; }
   .usage-ring::before { inset: 3px; }
-  .usage-popover { right: -40px; }
 }
 
 /* ---- 考える量（エフォート） ---- */
