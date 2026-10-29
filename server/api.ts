@@ -100,7 +100,13 @@ export function startHttp(app: App): void {
     if (b.modelId !== undefined && (typeof b.modelId !== 'string' || !b.modelId.trim() || b.modelId.length > 200)) throw new Error('Invalid modelId');
     const effort = b.effort === undefined ? undefined : asEffort(b.effort);
     if (b.effort !== undefined && effort === undefined) throw new Error('Invalid effort');
-    const session = app.runner.createSession({ title: b.title.trim(), message: b.message.trim(), modelId: b.modelId?.trim(), effort, source: 'user' });
+    const session = app.runner.createSession({
+      title: b.title.trim(),
+      message: b.message.trim(),
+      modelId: b.modelId?.trim() ?? app.config.workDefault?.modelId,
+      effort: effort ?? app.config.workDefault?.effort,
+      source: 'user',
+    });
     return c.json({ id: session.id }, 201);
   });
 
@@ -324,7 +330,9 @@ export function startHttp(app: App): void {
   api.post('/plugins/:id/login/start', async (c) => {
     const { p, login, host } = loginOf(c.req.param('id'));
     if (!login.start) throw new Error(`${p.label} は画面からはログインしない（キーを貼る）`);
-    return c.json(await login.start(host));
+    // account を指せば、そのアカウントのログインし直し。無ければアカウントを足す
+    const b = await c.req.json().catch(() => ({}));
+    return c.json(await login.start(host, typeof b?.account === 'string' ? b.account : undefined));
   });
   // 画面から貼ってもらったコード（Claude）。トークンを預かったら、登録してある機器にも配る
   api.post('/plugins/:id/login/code', async (c) => {
@@ -344,6 +352,34 @@ export function startHttp(app: App): void {
     await login.setSecret(host, String((await c.req.json()).value ?? ''));
     void app.plugins.refreshUsage(p.id);
     app.touch();
+    return c.json(await app.plugins.info());
+  });
+  // ---- アカウント（複数のアカウントを持てるプラグイン） ----
+  const accountsOf = (id: string) => {
+    const p = pluginOf(id);
+    if (!p.accounts) throw new Error(`${p.label} はアカウントを複数持てない`);
+    return { p, accounts: p.accounts, host: app.plugins.host(p.id) };
+  };
+  api.post('/plugins/:id/accounts/:account/activate', async (c) => {
+    const { p, accounts, host } = accountsOf(c.req.param('id'));
+    await accounts.activate(host, c.req.param('account'));
+    void app.plugins.refreshUsage(p.id);
+    return c.json(await app.plugins.info());
+  });
+  api.post('/plugins/:id/accounts/:account/rename', async (c) => {
+    const { accounts, host } = accountsOf(c.req.param('id'));
+    await accounts.rename(host, c.req.param('account'), String((await c.req.json()).label ?? ''));
+    return c.json(await app.plugins.info());
+  });
+  api.post('/plugins/:id/accounts/:account/usage', async (c) => {
+    const { accounts, host } = accountsOf(c.req.param('id'));
+    await accounts.refreshUsage(host, c.req.param('account'));
+    return c.json(await app.plugins.info());
+  });
+  api.delete('/plugins/:id/accounts/:account', async (c) => {
+    const { p, accounts, host } = accountsOf(c.req.param('id'));
+    await accounts.remove(host, c.req.param('account'));
+    void app.plugins.refreshUsage(p.id);
     return c.json(await app.plugins.info());
   });
   // プラグインの設定（Ollama の場所など）

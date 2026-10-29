@@ -4,7 +4,8 @@
 //   作ったセッション … 制限なし。Stop hook で結果を必ず1件出させる。機器の上でも動かせる（SSH 越しに Claude Code を起こす）
 // Ollama のモデル（種類 ollama）は、そのターンだけ、Claude Code を Ollama の Anthropic 互換の口へ向けて起こす
 //   （ANTHROPIC_BASE_URL と ANTHROPIC_AUTH_TOKEN=ollama）
-// ログインは `claude setup-token` で作る長期のトークン。このプラグインの置き場所に持ち、機器には「配る」で置く。
+// アカウントは複数持てる（Orca と同じ形。accounts.ts）。使うアカウントのフォルダに CLAUDE_CONFIG_DIR を向けて起こす。
+//   ログインは画面から `claude auth login`（login.ts）か、`claude setup-token` で作ったトークンを貼る（機器に配れるのはトークンだけ）
 
 import fs from 'node:fs';
 import os from 'node:os';
@@ -13,8 +14,8 @@ import { createRequire } from 'node:module';
 import { query, type Options } from '@anthropic-ai/claude-agent-sdk';
 import type { IrisHost, IrisPlugin, PluginTurn } from '../../shared/plugin.ts';
 import type { Device } from '../../shared/types.ts';
-import { ClaudeLogin } from './login.ts';
-import { checkUsage as checkUsageProbe } from './usage.ts';
+import { accountEnv, addTokenAccount, configDir, migrateLegacyToken, prepareProfile, readToken, refreshAccountUsage, store } from './accounts.ts';
+import { ClaudeLogin, bundledClaude } from './login.ts';
 
 /** SDK が同梱している Claude Code の版。機器の上もこれに揃える（やり取りの形が版で変わることがあるため） */
 const BUNDLED_VERSION: string = (() => {
@@ -57,18 +58,8 @@ async function ollamaModels(host: IrisHost): Promise<string[]> {
 /** 機器の上に置くトークンの場所（ホームから） */
 const DEVICE_TOKEN = '.config/iris/token';
 
-const tokenFile = (host: IrisHost) => path.join(host.home, 'token');
-export const readToken = (host: IrisHost) => {
-  try {
-    return fs.readFileSync(tokenFile(host), 'utf8').trim() || undefined;
-  } catch {
-    return undefined;
-  }
-};
-const writeToken = (host: IrisHost, token: string) => {
-  if (!token) return fs.rmSync(tokenFile(host), { force: true });
-  fs.writeFileSync(tokenFile(host), token, { mode: 0o600 });
-};
+/** 使うアカウントで Claude Code を起こすときの環境変数 */
+const activeEnv = (host: IrisHost) => accountEnv(host, handEnv(process.env), store(host).active());
 
 /** 利用者が自分で設定しうる CLAUDE_* は残す */
 const KEEP_ENV = new Set([
@@ -122,11 +113,10 @@ function options(t: PluginTurn, host: IrisHost): Options {
     mcpServers: { iris: { type: 'sdk', name: 'iris', instance: t.tools.server() } },
     systemPrompt: { type: 'preset', preset: 'claude_code', append: t.instructions },
   };
-  // 預かっているトークン（あれば）。iris の中で動く Claude Code に渡す
-  const token = readToken(host);
-  const tokenEnv = token && !ollama ? { CLAUDE_CODE_OAUTH_TOKEN: token } : {};
-  // Ollama のモデルは、Ollama の口へ直接向ける（Anthropic のトークンは渡さない）
-  const ollamaEnv = ollama ? { ANTHROPIC_BASE_URL: ollamaBase(host), ANTHROPIC_AUTH_TOKEN: 'ollama', ANTHROPIC_API_KEY: '' } : {};
+  // Claude のモデルは使うアカウントで。Ollama のモデルは、Ollama の口へ直接向ける（Anthropic のログインは渡さない）
+  const env = ollama
+    ? { ...accountEnv(host, handEnv(process.env), undefined), ANTHROPIC_BASE_URL: ollamaBase(host), ANTHROPIC_AUTH_TOKEN: 'ollama', ANTHROPIC_API_KEY: '' }
+    : activeEnv(host);
 
   if (session.role === 'main') {
     fs.mkdirSync(session.cwd, { recursive: true });
@@ -154,7 +144,7 @@ function options(t: PluginTurn, host: IrisHost): Options {
       strictMcpConfig: true,
       // 利用者の設定（CLAUDE.md・プラグイン・hook）は何も読ませない
       settingSources: [],
-      env: { ...handEnv(process.env), ...tokenEnv, ...(ollama ? ollamaEnv : {}) },
+      env,
     };
   }
   const work: Options = {
@@ -174,7 +164,7 @@ function options(t: PluginTurn, host: IrisHost): Options {
       ],
     },
     settingSources: ['user', 'project', 'local'],
-    env: { ...handEnv(process.env), ...tokenEnv, ...ollamaEnv },
+    env,
   };
   const device = session.device;
   if (!device) return work;
@@ -198,6 +188,8 @@ function options(t: PluginTurn, host: IrisHost): Options {
 }
 
 let login: ClaudeLogin | undefined;
+/** ログインの途中のアカウント（新しく足すものなら、止めたときにフォルダを片づける） */
+let pending: { id: string; isNew: boolean; host: IrisHost } | undefined;
 
 const plugin: IrisPlugin = {
   id: 'claude',
@@ -212,7 +204,6 @@ const plugin: IrisPlugin = {
   async listModels(kind, host) {
     // 設定画面の「Ollama」の候補は、Ollama に入っているモデルそのまま
     if (kind === 'ollama') return (await ollamaModels(host)).map((n) => ({ name: n, label: n }));
-    const token = readToken(host);
     const abort = new AbortController();
     const timer = setTimeout(() => abort.abort(), 60_000);
     // 頼みを送らずに待たせておき、その間に一覧だけ聞く
@@ -226,7 +217,7 @@ const plugin: IrisPlugin = {
         tools: [],
         settingSources: [],
         abortController: abort,
-        env: { ...handEnv(process.env), ...(token ? { CLAUDE_CODE_OAUTH_TOKEN: token } : {}) },
+        env: activeEnv(host),
         stderr: () => {},
       },
     });
@@ -241,12 +232,48 @@ const plugin: IrisPlugin = {
     }
   },
 
+  setup(host) {
+    migrateLegacyToken(host);
+  },
+
   login: {
-    loggedIn: async (host) => !!readToken(host),
+    // 使うアカウントがあり、そのログインがあるか
+    loggedIn: async (host) => {
+      const acc = store(host).active();
+      if (!acc) return false;
+      return acc.kind === 'token' ? !!readToken(host, acc.id) : fs.existsSync(path.join(configDir(host, acc.id), '.credentials.json'));
+    },
     state: () => login?.state ?? { status: 'idle' },
-    start: async (host) => {
-      login ??= new ClaudeLogin(host.appDir, (token) => writeToken(host, token), () => host.changed());
-      return { ...(await login.start()), needsCode: true };
+    // account を指せばそのアカウントのログインし直し、無ければアカウントを足す
+    start: async (host, account) => {
+      login?.stop();
+      const s = store(host);
+      if (pending?.isNew) s.discard(pending.id);
+      if (account && !s.get(account)) throw new Error(`アカウントが無い: ${account}`);
+      const target = account ? { id: account, isNew: false, host } : { id: s.reserve().id, isNew: true, host };
+      pending = target;
+      const dir = configDir(host, target.id);
+      prepareProfile(dir);
+      const claude = bundledClaude(host.appDir);
+      if (!claude) throw new Error('同梱の Claude Code が見つからない');
+      login = new ClaudeLogin(
+        claude,
+        { ...accountEnv(host, handEnv(process.env), undefined), CLAUDE_CONFIG_DIR: dir },
+        (st) => {
+          const meta = { label: st.email ?? 'Claude', kind: 'oauth', detail: st.subscriptionType ?? undefined };
+          if (target.isNew) s.add({ id: target.id, ...meta });
+          else s.update(target.id, meta);
+          s.activate(target.id);
+          pending = undefined;
+          void refreshAccountUsage(host, target.id).then(() => host.changed());
+        },
+        () => {
+          if (target.isNew) s.discard(target.id);
+          pending = undefined;
+        },
+        () => host.changed(),
+      );
+      return login.start();
     },
     submit: (code) => {
       if (!login) throw new Error('ログインを始めていない（もう一度始めて）');
@@ -255,8 +282,54 @@ const plugin: IrisPlugin = {
     cancel: () => {
       login?.stop();
       if (login) login.state = { status: 'idle' };
+      // 足している途中のアカウントは、フォルダごと片づける
+      if (pending?.isNew) store(pending.host).discard(pending.id);
+      pending = undefined;
     },
-    setSecret: async (host, value) => writeToken(host, value.trim()),
+    // `claude setup-token` で作ったトークンを貼ると、トークンのアカウントが1つ増える
+    secret: {
+      label: 'トークンでアカウントを足す（機器に配るとき）',
+      placeholder: 'sk-ant-oat…',
+      help: 'ほかの端末で claude setup-token を動かして作ったトークン。機器に配れるのは、トークンのアカウントだけ（画面からのログインは、期限が来ると自分で更新するので、複数の機械には配れない）。',
+    },
+    setSecret: async (host, value) => {
+      const token = value.trim();
+      if (!token) throw new Error('トークンが空');
+      addTokenAccount(host, token);
+      host.changed();
+    },
+  },
+
+  accounts: {
+    async list(host) {
+      const s = store(host);
+      const active = s.active()?.id;
+      return s.list().map((a) => ({
+        id: a.id,
+        label: a.label,
+        active: a.id === active,
+        kindLabel: a.kind === 'token' ? 'トークン' : 'ログイン',
+        detail: a.detail,
+        usage: a.usage,
+        usageError: a.usageError,
+      }));
+    },
+    async activate(host, id) {
+      store(host).activate(id);
+      host.changed();
+    },
+    async remove(host, id) {
+      store(host).remove(id);
+      host.changed();
+    },
+    async rename(host, id, label) {
+      store(host).update(id, { label: label.trim() || 'Claude' });
+      host.changed();
+    },
+    async refreshUsage(host, id) {
+      await refreshAccountUsage(host, id);
+      host.changed();
+    },
   },
 
   async *run(t, host) {
@@ -268,12 +341,15 @@ const plugin: IrisPlugin = {
   },
 
   async checkModel(model, host) {
-    if (model.kind === 'ollama') return checkClaude(model.name, undefined, { ANTHROPIC_BASE_URL: ollamaBase(host), ANTHROPIC_AUTH_TOKEN: 'ollama', ANTHROPIC_API_KEY: '' });
-    return checkClaude(model.name, readToken(host));
+    if (model.kind === 'ollama')
+      return checkClaude(model.name, { ...accountEnv(host, handEnv(process.env), undefined), ANTHROPIC_BASE_URL: ollamaBase(host), ANTHROPIC_AUTH_TOKEN: 'ollama', ANTHROPIC_API_KEY: '' });
+    return checkClaude(model.name, activeEnv(host));
   },
 
+  /** 使うアカウントの使用量 */
   async checkUsage(host) {
-    return checkUsageProbe(host, readToken(host));
+    const acc = store(host).active();
+    return acc ? refreshAccountUsage(host, acc.id) : null;
   },
 
   device: {
@@ -312,10 +388,11 @@ const plugin: IrisPlugin = {
       if (r.code !== 0) throw new Error(`入れられなかった: ${out.slice(-800)}`);
       return out.slice(-800);
     },
-    // 預かっているトークンを機器に置く（本人だけが読める所に）
+    // 使うアカウントのトークンを機器に置く（本人だけが読める所に）。配れるのはトークンのアカウントだけ
     async prepare(d, host) {
-      const token = readToken(host);
-      if (!token) throw new Error('Claude にまだログインしていない（プラグインの画面でログインする）');
+      const acc = store(host).active();
+      const token = acc?.kind === 'token' ? readToken(host, acc.id) : undefined;
+      if (!token) throw new Error('機器に配れるのはトークンのアカウントだけ（プラグインの画面でトークンのアカウントを足して、使うアカウントにする）');
       const r =
         d.os === 'windows'
           ? await host.ssh.run(
@@ -335,7 +412,7 @@ const plugin: IrisPlugin = {
 export default plugin;
 
 /** Claude のモデルに短い質問をして、答えが返るか見る（セッションと同じ道を通す） */
-async function checkClaude(model: string, token: string | undefined, extraEnv: Record<string, string> = {}): Promise<{ ok: boolean; message: string }> {
+async function checkClaude(model: string, env: Record<string, string>): Promise<{ ok: boolean; message: string }> {
   const abort = new AbortController();
   const timer = setTimeout(() => abort.abort(), 90_000);
   let result: any;
@@ -348,7 +425,7 @@ async function checkClaude(model: string, token: string | undefined, extraEnv: R
         tools: [],
         settingSources: ['user', 'project', 'local'],
         abortController: abort,
-        env: { ...handEnv(process.env), ...(token ? { CLAUDE_CODE_OAUTH_TOKEN: token } : {}), ...extraEnv },
+        env,
         stderr: () => {},
       },
     });

@@ -144,6 +144,22 @@ export interface PluginInfo {
   values: Record<string, string>;
   /** 選べるモデルの一覧を出せるか */
   listModels: boolean;
+  /** 複数のアカウントを持てるプラグインなら、そのアカウント */
+  accounts?: AccountInfo[];
+}
+
+/** 頭のアカウントの1つ（画面に出す形） */
+export interface AccountInfo {
+  id: string;
+  label: string;
+  /** 使うアカウントか */
+  active: boolean;
+  /** ログインの種類（例: ログイン・トークン） */
+  kindLabel: string;
+  /** 契約の種類など */
+  detail?: string;
+  usage?: UsageSnapshot;
+  usageError?: string;
 }
 
 /** プラグインの設定の1項目（プラグインの画面に並ぶ） */

@@ -9,7 +9,7 @@
 // プラグインは本体の中身には触らず、本体が渡すもの（IrisHost・PluginTurn）だけを使う。
 
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import type { CheckResult, Device, EffortLevel, ModelChoice, PluginSettingField, UsageSnapshot } from './types.ts';
+import type { AccountInfo, CheckResult, Device, EffortLevel, ModelChoice, PluginSettingField, UsageSnapshot } from './types.ts';
 
 export type { ModelChoice, PluginSettingField };
 
@@ -149,16 +149,29 @@ export interface IrisPlugin {
     loggedIn(host: IrisHost): Promise<boolean>;
     /** ログインしていなくても動く（キーは要るときだけ貼る）か */
     optional?: boolean;
-    /** 画面からのログインの流れ（できるプラグインだけ） */
+    /** 画面からのログインの流れ（できるプラグインだけ）。account を指せばそのアカウントのログインし直し、無ければアカウントを足す */
     state?(): LoginState;
-    start?(host: IrisHost): Promise<LoginState>;
+    start?(host: IrisHost, account?: string): Promise<LoginState>;
     /** 画面から貼ってもらったコード */
     submit?(code: string): LoginState;
     cancel?(): void;
-    /** 手でトークンやキーを貼る（できるプラグインだけ） */
+    /** 手でトークンやキーを貼る（できるプラグインだけ）。アカウントを持つプラグインでは、貼るとアカウントが1つ増える */
     setSecret?(host: IrisHost, value: string): Promise<void>;
     /** 貼る欄の説明 */
     secret?: { label: string; placeholder: string; help?: string };
+  };
+
+  /**
+   * 複数のアカウント（Orca と同じ形。アカウントごとに専用のフォルダを持ち、使うアカウントを切り替える）。
+   * 切り替えは次に起こすものから効く
+   */
+  accounts?: {
+    list(host: IrisHost): Promise<AccountInfo[]>;
+    activate(host: IrisHost, id: string): Promise<void>;
+    remove(host: IrisHost, id: string): Promise<void>;
+    rename(host: IrisHost, id: string, label: string): Promise<void>;
+    /** そのアカウントの使用量を覗き直す */
+    refreshUsage(host: IrisHost, id: string): Promise<void>;
   };
 
   /** 1ターン動かし、出来事（Claude Code の stream-json の形）を順に返す。最後に type: 'result' を1つ出す */
