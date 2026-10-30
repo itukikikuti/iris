@@ -146,7 +146,7 @@ export function ToolCallView({ call, live, renderItems }: { call: ToolCall; live
 
   return (
     <div className={cx('tool', d.head && 'tool-head', state === 'error' && 'is-error', open && 'open')}>
-      <button type="button" className="tool-row" onClick={() => setOpen(!open)}>
+      <button type="button" className="tool-row" aria-expanded={open} onClick={() => setOpen(!open)}>
         <Icon className="tool-icon" size={15} />
         <span className="tool-label">{d.label}</span>
         {d.summary && <span className={cx('tool-summary', d.mono && 'mono')}>{d.summary}</span>}

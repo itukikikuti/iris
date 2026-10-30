@@ -113,13 +113,24 @@ function PluginLogin({ plugin: p, onDone, account, startLabel }: { plugin: Plugi
   // 動いている間は様子を見に行く（許可されるのを・コードを確かめ終わるのを待つ）
   useEffect(() => {
     if (!active) return;
+    // 止めたあとに返ってきた古い様子で、表示を戻さない
+    let stopped = false;
     const t = setInterval(() => {
-      void api.loginState(p.id).then((s) => {
-        setState(s);
-        if (s.status === 'done') onDone();
-      });
+      api
+        .loginState(p.id)
+        .then((s) => {
+          if (stopped) return;
+          setState(s);
+          if (s.status === 'done') onDone();
+        })
+        .catch(() => {
+          // 一度取れなくても、次の回にまた見に行く
+        });
     }, 1500);
-    return () => clearInterval(t);
+    return () => {
+      stopped = true;
+      clearInterval(t);
+    };
   }, [active, p.id, onDone]);
 
   const run = async (fn: () => Promise<LoginState>) => {
@@ -248,7 +259,9 @@ function PluginSettings({ plugin: p, onDone }: { plugin: PluginInfo; onDone: () 
   const [values, setValues] = useState<Record<string, string>>(p.values);
   const [state, setState] = useState<'idle' | 'busy' | 'saved'>('idle');
   const [err, setErr] = useState('');
-  useEffect(() => setValues(p.values), [p.values]);
+  // 一覧を取り直すたびに p.values は別のものになる。中身が変わったときだけ入れ直す（書きかけを、ほかの操作で消さない）
+  const saved = JSON.stringify(p.values);
+  useEffect(() => setValues(JSON.parse(saved)), [saved]);
   const save = async () => {
     setState('busy');
     setErr('');

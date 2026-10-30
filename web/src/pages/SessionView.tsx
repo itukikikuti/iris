@@ -197,7 +197,7 @@ export function SessionView({
 
   const stop = async () => {
     if (!confirm("このセッションを止める？")) return;
-    await api.stop(meta.id).catch(() => {});
+    await api.stop(meta.id).catch((e) => alert(`止められなかった: ${(e as Error).message}`));
   };
 
   return (
@@ -319,7 +319,8 @@ function ReplyTools({
           onPick={(m) =>
             void (main
               ? api.setMainClaudeModel(m)
-              : api.setSessionClaudeModel(meta.id, m))
+              : api.setSessionClaudeModel(meta.id, m)
+            ).catch((e) => alert(`モデルを切り替えられなかった: ${(e as Error).message}`))
           }
           aria-label="Claude のモデル（次のターンから）"
           title="Claude のモデル（次のターンから。Claude の中だけ切り替えられる）"
@@ -328,7 +329,11 @@ function ReplyTools({
       {showEffort && (
         <EffortPicker
           value={meta.effort}
-          onChange={(v) => void api.setEffort(meta.id, v)}
+          onChange={(v) =>
+            void api
+              .setEffort(meta.id, v)
+              .catch((e) => alert(`考える量を切り替えられなかった: ${(e as Error).message}`))
+          }
         />
       )}
     </div>
@@ -403,7 +408,7 @@ function ReplyBar({
         <button
           type="button"
           className="send-btn"
-          disabled={(!text.trim() && !up.files.length) || busy}
+          disabled={(!text.trim() && !up.files.length) || busy || up.busy}
           onClick={send}
           title="送る（Ctrl+Enter）"
         >

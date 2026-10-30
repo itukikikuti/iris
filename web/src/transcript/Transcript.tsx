@@ -109,7 +109,7 @@ function Thinking({ text }: { text: string }) {
   const preview = text.trim().split('\n')[0];
   return (
     <div className={cx('thinking', open && 'open')}>
-      <button type="button" onClick={() => setOpen(!open)}>
+      <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}>
         <Brain size={14} />
         <span className="thinking-preview">{open ? '考えたこと' : preview}</span>
         <ChevronRight className="chev" size={14} />
