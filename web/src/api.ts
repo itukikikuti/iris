@@ -112,26 +112,76 @@ export function onServerEvent(fn: Listener): () => void {
   return () => listeners.delete(fn);
 }
 
-let source: EventSource | null = null;
+const reconnectListeners = new Set<() => void>();
 
-/** サーバーからの知らせを受け取り続ける（切れたら自動で繋ぎ直す） */
+/** 切れていたのが繋ぎ直されたときに呼ぶ（切れていた間の動きを取り直すため）。最初に繋がったときは呼ばない */
+export function onReconnect(fn: () => void): () => void {
+  reconnectListeners.add(fn);
+  return () => reconnectListeners.delete(fn);
+}
+
+let reopen: (() => void) | null = null;
+
+/** 合言葉を変えたときなどに、新しい合言葉で繋ぎ直す */
+export function reconnectEvents(): void {
+  reopen?.();
+}
+
+/**
+ * サーバーからの知らせを受け取り続ける（切れたら繋ぎ直す）。
+ * EventSource は、200 以外が返る（Cloudflare の 502、合言葉違いの 401 など）と自分では繋ぎ直さずに止まるので、
+ * 止まったら間を空けながらこちらで繋ぎ直す。画面に戻ってきたとき（スマホで裏から戻る）もすぐ繋ぎ直す
+ */
 export function connectEvents(onStatus: (online: boolean) => void): () => void {
-  const token = getToken();
-  source?.close();
-  const es = new EventSource(`/api/events${token ? `?token=${encodeURIComponent(token)}` : ''}`);
-  source = es;
-  es.onopen = () => onStatus(true);
-  es.onerror = () => onStatus(false);
-  es.onmessage = (m) => {
-    let ev: ServerEvent;
-    try {
-      ev = JSON.parse(m.data);
-    } catch {
-      return;
-    }
-    for (const l of listeners) l(ev);
+  let es: EventSource | null = null;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let delay = 1000;
+  let opened = false;
+  let stopped = false;
+  const open = () => {
+    clearTimeout(timer);
+    es?.close();
+    const token = getToken();
+    const cur = new EventSource(`/api/events${token ? `?token=${encodeURIComponent(token)}` : ''}`);
+    es = cur;
+    cur.onopen = () => {
+      delay = 1000;
+      onStatus(true);
+      if (opened) for (const l of reconnectListeners) l();
+      opened = true;
+    };
+    cur.onerror = () => {
+      onStatus(false);
+      if (cur.readyState !== EventSource.CLOSED || stopped || es !== cur) return;
+      timer = setTimeout(open, delay);
+      delay = Math.min(delay * 2, 30_000);
+    };
+    cur.onmessage = (m) => {
+      let ev: ServerEvent;
+      try {
+        ev = JSON.parse(m.data);
+      } catch {
+        return;
+      }
+      for (const l of listeners) l(ev);
+    };
   };
-  return () => es.close();
+  const onVisible = () => {
+    if (document.visibilityState === 'visible' && es?.readyState === EventSource.CLOSED) {
+      delay = 1000;
+      open();
+    }
+  };
+  document.addEventListener('visibilitychange', onVisible);
+  reopen = open;
+  open();
+  return () => {
+    stopped = true;
+    clearTimeout(timer);
+    document.removeEventListener('visibilitychange', onVisible);
+    if (reopen === open) reopen = null;
+    es?.close();
+  };
 }
 
 // ---- 通話 ----

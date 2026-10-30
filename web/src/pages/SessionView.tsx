@@ -23,7 +23,7 @@ import {
   type ServerEvent,
   type TurnData,
 } from "../../../shared/types.ts";
-import { api, onServerEvent } from "../api.ts";
+import { api, onReconnect, onServerEvent } from "../api.ts";
 import {
   AttachButton,
   AttachChips,
@@ -96,12 +96,23 @@ export function SessionView({
   const nearBottom = useRef(true);
   const firstPaint = useRef(true);
 
+  // 知らせの流れが切れていた間の動きは届かないので、繋ぎ直したら記録を取り直す
+  const [epoch, setEpoch] = useState(0);
+  useEffect(() => onReconnect(() => setEpoch((n) => n + 1)), []);
+  const loadedId = useRef<string | null>(null);
+
   useEffect(() => {
     // 読み込み中に届いた知らせは貯めておき、読み込み後に重ねる
     let buffer: LiveEvent[] | null = [];
-    setTurns(null);
+    // 前の読み込み（別のセッション・取り直し前）の返事が後から来ても使わない
+    let cancelled = false;
+    // 取り直しのときは、読み込み終わるまで今の記録を出したままにする
+    if (loadedId.current !== id) {
+      setTurns(null);
+      firstPaint.current = true;
+    }
+    loadedId.current = id;
     setErr("");
-    firstPaint.current = true;
     const off = onServerEvent((ev) => {
       if (
         (ev.type !== "turn-start" && ev.type !== "session-event") ||
@@ -124,19 +135,22 @@ export function SessionView({
     api
       .transcript(id)
       .then((d) => {
+        if (cancelled) return;
         let list = d.turns;
         for (const ev of buffer ?? []) list = applyEvent(list, ev);
         buffer = null;
         setTurns(list);
       })
       .catch((e) => {
+        if (cancelled) return;
         buffer = null;
         setErr((e as Error).message);
       });
     return () => {
+      cancelled = true;
       off();
     };
-  }, [id]);
+  }, [id, epoch]);
 
   useEffect(() => {
     const onScroll = () => {

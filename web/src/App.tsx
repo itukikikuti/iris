@@ -5,7 +5,7 @@ import { Link, Route, Router, Switch, useLocation } from 'wouter';
 import { useHashLocation } from 'wouter/use-hash-location';
 import { Phone, Settings as SettingsIcon } from 'lucide-react';
 import type { UsageSnapshot, UsageWindow } from '../../shared/types.ts';
-import { UnauthorizedError, api, connectEvents, onServerEvent, setToken } from './api.ts';
+import { UnauthorizedError, api, connectEvents, onServerEvent, reconnectEvents, setToken } from './api.ts';
 import { MainPage, SessionView } from './pages/SessionView.tsx';
 import { SessionsPage } from './pages/SessionsPage.tsx';
 import { CallPage } from './pages/CallPage.tsx';
@@ -218,6 +218,8 @@ function TokenForm({ onDone }: { onDone: () => void }) {
       onSubmit={(e) => {
         e.preventDefault();
         setToken(String(new FormData(e.currentTarget).get('token') ?? ''));
+        // 前の合言葉（空）で開いた知らせの流れは 401 で止まっているので、新しい合言葉で開き直す
+        reconnectEvents();
         onDone();
       }}
     >
