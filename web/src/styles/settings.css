@@ -62,8 +62,10 @@
 }
 
 .settings-nav-item.active {
-  background: var(--surface-3);
+  background: var(--rainbow-soft) 0 0 / var(--rainbow-size);
   color: var(--text);
+  animation: var(--rainbow-anim);
+  animation-delay: var(--rainbow-delay, 0s);
 }
 
 .settings-nav-item.active > svg {
@@ -379,9 +381,21 @@
   font-weight: 600;
 }
 
-/* プロバイダーの札は文字を読ませる。虹は使わない */
+/* プロバイダーの札も虹にする。文字は暗い色で読ませる */
 .provider-card .provider-mark {
-  color: var(--text);
+  background: var(--rainbow) 0 0 / var(--rainbow-size);
+  color: var(--accent-fg);
+  animation: var(--rainbow-anim);
+  animation-delay: var(--rainbow-delay, 0s);
+}
+
+/* 並んだプロバイダーの札を少しずつずらす */
+.provider-card:nth-child(2) .provider-mark {
+  --rainbow-delay: -1.7s;
+}
+
+.provider-card:nth-child(3) .provider-mark {
+  --rainbow-delay: -3.4s;
 }
 
 .provider-head {
@@ -513,9 +527,26 @@
   border-top: 1px solid var(--border);
 }
 
-/* 使用中のアカウントは面を塗らず、左端の細い虹だけで示す */
+/* 使用中のアカウントは淡い虹の面と左端の帯で示す */
 .account.active {
-  background: var(--surface-2);
+  /* 面の上の補助文字は虹の淡い面用の色にする（コントラスト確保） */
+  --muted: var(--soft-muted);
+  --faint: var(--soft-muted);
+  background: var(--rainbow-soft) 0 0 / var(--rainbow-size);
+  animation: var(--rainbow-anim);
+  animation-delay: var(--rainbow-delay, 0s);
+}
+
+/* 虹の面の上では虹の文字をやめ、単色にして読めることを優先する */
+.account.active .btn-link,
+.account.active .link-btn {
+  background: none;
+  -webkit-text-fill-color: currentColor;
+  animation: none;
+}
+
+.account:nth-of-type(2) {
+  --rainbow-delay: -2.5s;
 }
 
 .account.active::before {
@@ -524,8 +555,8 @@
   top: 10px;
   bottom: 10px;
   left: 0;
-  width: 2px;
-  border-radius: 0 2px 2px 0;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
   background: var(--rainbow-v) 0 0 / var(--rainbow-v-size);
   animation: var(--rainbow-anim-v);
   animation-delay: var(--rainbow-delay, 0s);
@@ -746,10 +777,16 @@
   width: 22px;
   height: 22px;
   border-radius: 50%;
-  background: var(--accent-soft);
-  color: var(--accent-text);
+  background: var(--rainbow) 0 0 / var(--rainbow-size);
+  color: var(--accent-fg);
   font-size: var(--fs-xs);
-  font-weight: 600;
+  font-weight: 700;
+  animation: var(--rainbow-anim);
+  animation-delay: var(--rainbow-delay, 0s);
+}
+
+.step:nth-child(2) .step-num {
+  --rainbow-delay: -2.5s;
 }
 
 .step-body {

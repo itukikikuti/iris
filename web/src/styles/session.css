@@ -99,13 +99,19 @@
 }
 
 .sh-meta-link:hover {
-  color: var(--accent-text);
+  background: var(--rainbow-ink) 0 0 / var(--rainbow-size);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
   text-decoration: underline;
+  text-decoration-color: var(--accent);
+  text-decoration-thickness: 1.5px;
   text-underline-offset: 2px;
+  animation: var(--rainbow-anim);
 }
 
 .sh-meta-link:hover svg {
-  stroke: currentColor;
+  stroke: var(--rainbow-stroke);
 }
 
 /* ---- 返信待ちのお知らせ ---- */
@@ -120,10 +126,11 @@
   border-radius: var(--radius-md);
   background:
     var(--rainbow-soft) padding-box,
-    var(--rainbow-line) border-box;
+    var(--rainbow) border-box;
   background-size: var(--rainbow-size);
   color: var(--text);
   text-decoration: none;
+  --rainbow-delay: -2.5s;
   animation: var(--rainbow-anim);
   animation-delay: var(--rainbow-delay, 0s);
 }
@@ -204,18 +211,26 @@
 }
 
 .bubble {
+  /* 面の上の補助文字は虹の淡い面用の色にする（コントラスト確保） */
+  --muted: var(--soft-muted);
   max-width: min(85%, 620px);
   padding: 9px 14px;
+  border: 1px solid transparent;
   border-radius: 18px 18px 6px 18px;
-  background: color-mix(in srgb, var(--surface-3) 75%, var(--bg));
+  background:
+    var(--rainbow-soft) padding-box,
+    var(--rainbow-line) border-box;
+  background-size: var(--rainbow-size);
   line-height: 1.6;
   overflow-wrap: anywhere;
+  animation: var(--rainbow-anim);
+  animation-delay: var(--rainbow-delay, 0s);
 }
 
 .bubble.answer {
   border: 1px solid transparent;
   background:
-    linear-gradient(var(--surface-2) 0 0) padding-box,
+    var(--rainbow-soft) padding-box,
     var(--rainbow) border-box;
   background-size: var(--rainbow-size);
   animation: var(--rainbow-anim);
@@ -227,12 +242,18 @@
   align-items: center;
   gap: 4px;
   font-size: var(--fs-xs);
-  font-weight: 500;
+  font-weight: 600;
   color: var(--accent-text);
+  background: var(--rainbow-ink) 0 0 / var(--rainbow-size);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  animation: var(--rainbow-anim);
+  animation-delay: var(--rainbow-delay, 0s);
 }
 
 .bubble-label svg {
-  stroke: currentColor;
+  stroke: var(--rainbow-stroke);
 }
 
 .input-text {
@@ -392,7 +413,8 @@
 
 .tool-state {
   flex-shrink: 0;
-  color: var(--accent);
+  color: var(--accent-text);
+  stroke: var(--rainbow-stroke);
 }
 
 .tool-error-tag {
@@ -420,7 +442,8 @@ details[open] > summary .chev {
 
 /* iris のツール（結果の送信やセッションの作成）はアクセント色 */
 .tool-head .tool-icon {
-  color: var(--accent);
+  color: var(--accent-text);
+  stroke: var(--rainbow-stroke);
 }
 
 .is-error > .tool-row .tool-icon {
@@ -490,8 +513,14 @@ details[open] > summary .chev {
 }
 
 a.path:hover {
-  color: var(--accent-text);
+  background: var(--rainbow-ink) 0 0 / var(--rainbow-size);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
   text-decoration: underline;
+  text-decoration-color: var(--accent);
+  text-decoration-thickness: 1.5px;
+  animation: var(--rainbow-anim);
 }
 
 /* ---- コマンド・出力・コード ---- */
@@ -1006,7 +1035,8 @@ pre.json {
 
 .run-status > svg {
   flex-shrink: 0;
-  color: var(--accent);
+  color: var(--accent-text);
+  stroke: var(--rainbow-stroke);
 }
 
 .run-label {
@@ -1191,6 +1221,15 @@ pre.json {
   align-items: flex-start;
   gap: var(--space-3);
   padding: var(--space-3) var(--space-3) var(--space-3) var(--space-4);
+}
+
+/* 返信待ちの点も一覧で波になるようにずらす */
+.session-row:nth-child(2) {
+  --rainbow-delay: -1.7s;
+}
+
+.session-row:nth-child(3) {
+  --rainbow-delay: -3.4s;
 }
 
 .session-row .list-row-main {
@@ -1390,17 +1429,28 @@ pre.json {
 
 .md a {
   color: var(--accent-text);
-  text-decoration: none;
-  background: var(--rainbow-line) 0 100% no-repeat;
-  background-size: 200% 2px;
-  -webkit-box-decoration-break: clone;
-  box-decoration-break: clone;
-  animation: var(--rainbow-anim-underline);
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--accent) 60%, transparent);
+  text-decoration-thickness: 1.5px;
+  text-underline-offset: 2px;
+  background: var(--rainbow-ink) 0 0 / var(--rainbow-size);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  animation: var(--rainbow-anim);
   animation-delay: var(--rainbow-delay, 0s);
 }
 
 .md a:hover {
-  background-image: var(--rainbow);
+  text-decoration-color: var(--accent);
+}
+
+/* 虹の面の上では虹の文字をやめ、単色にして読めることを優先する */
+.bubble a:not([class]),
+.bubble .md a {
+  background: none;
+  -webkit-text-fill-color: currentColor;
+  animation: none;
 }
 
 .md strong {

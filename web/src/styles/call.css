@@ -107,7 +107,13 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-.call-line.me { align-self: flex-end; background: var(--surface-2); color: var(--text); }
+.call-line.me {
+  align-self: flex-end;
+  background: var(--rainbow-soft) 0 0 / var(--rainbow-size);
+  color: var(--text);
+  animation: var(--rainbow-anim);
+  animation-delay: var(--rainbow-delay, 0s);
+}
 .call-line.iris { align-self: flex-start; background: var(--surface); border: 1px solid var(--border); color: var(--text); }
 .call-line.interim { opacity: 0.6; }
 
