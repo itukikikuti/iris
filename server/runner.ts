@@ -388,7 +388,7 @@ export class Runner {
           model: { id: model.id, kind: model.kind, name: model.name },
           prompt: input.text,
           instructions: isMain ? mainAppend(this.app) : workAppend(this.app, device),
-          ...(isMain ? { compactInstructions: mainCompactInstructions() } : {}),
+          ...(isMain ? { compactInstructions: mainCompactInstructions(this.app) } : {}),
           tools: { server: tools, url: ends.mcpUrl },
           hooks: { ...hooks, url: (name) => ends.hookUrl(name) },
           abort,
