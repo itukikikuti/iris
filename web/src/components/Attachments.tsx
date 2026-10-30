@@ -9,7 +9,7 @@ export interface Attachments {
   files: UploadedFile[];
   busy: boolean;
   error: string;
-  pick: (list: FileList | null) => Promise<void>;
+  pick: (list: File[]) => Promise<void>;
   remove: (path: string) => void;
   clear: () => void;
 }
@@ -19,12 +19,12 @@ export function useAttachments(): Attachments {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
-  const pick = async (list: FileList | null) => {
-    if (!list?.length) return;
+  const pick = async (list: File[]) => {
+    if (!list.length) return;
     setBusy(true);
     setError('');
     try {
-      for (const file of Array.from(list)) {
+      for (const file of list) {
         const up = await uploadFile(file);
         setFiles((cur) => [...cur, up]);
       }
@@ -56,8 +56,9 @@ export function AttachButton({ up }: { up: Attachments }) {
         multiple
         hidden
         onChange={(e) => {
-          void up.pick(e.target.files);
+          const picked = Array.from(e.target.files ?? []);
           e.target.value = '';
+          void up.pick(picked);
         }}
       />
       <button

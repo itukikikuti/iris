@@ -5,11 +5,49 @@
 
 import type { TurnData, TurnInput } from '../../../shared/types.ts';
 
+/** ツールの入力は道具ごとに形が違うので、キーで引くだけにする */
+export type ToolInput = Record<string, any>;
+
+/** stream-json の中身のかたまり。使うものだけ */
+interface Block {
+  type?: string;
+  text?: string;
+  thinking?: string;
+  id?: string;
+  name?: string;
+  input?: ToolInput;
+  tool_use_id?: string;
+  content?: unknown;
+  is_error?: boolean;
+}
+
+/** stream-json のイベント。使うものだけ */
+export interface StreamEvent {
+  type?: string;
+  subtype?: string;
+  parent_tool_use_id?: string | null;
+  uuid?: string;
+  model?: string;
+  tool_use_id?: string;
+  status?: string;
+  summary?: string;
+  description?: string;
+  error?: unknown;
+  error_status?: unknown;
+  attempt?: number;
+  max_retries?: number;
+  is_api_error_message?: boolean;
+  isReplay?: boolean;
+  message?: { content?: string | Block[] };
+  tool_use_result?: unknown;
+  [key: string]: unknown;
+}
+
 export interface ToolCall {
   id: string;
   name: string;
-  input: any;
-  result?: { content: any; isError: boolean; meta?: any };
+  input: ToolInput;
+  result?: { content: unknown; isError: boolean; meta?: any };
   children: Item[];
   agent?: { status?: string; summary?: string; progress?: string };
 }
@@ -21,13 +59,13 @@ export type Item =
   | { kind: 'tool'; call: ToolCall }
   | { kind: 'error'; text: string }
   | { kind: 'note'; text: string }
-  | { kind: 'result'; turn: number; ev: any; model?: string };
+  | { kind: 'result'; turn: number; ev: StreamEvent; model?: string };
 
 const AGENT_TOOLS = new Set(['Agent', 'Task']);
 
-function blockText(content: any): string {
+function blockText(content: unknown): string {
   if (typeof content === 'string') return content;
-  if (Array.isArray(content)) return content.map((b) => (b?.type === 'text' ? b.text : '')).join('');
+  if (Array.isArray(content)) return content.map((b: Block | null) => (b?.type === 'text' ? b.text : '')).join('');
   return '';
 }
 
@@ -41,7 +79,8 @@ export function buildItems(turns: TurnData[]): Item[] {
     items.push({ kind: 'input', turn: turn.turn, input: turn.input });
     let model: string | undefined;
 
-    for (const ev of turn.events) {
+    for (const raw of turn.events) {
+      const ev: StreamEvent = raw;
       const parent: string | null | undefined = ev.parent_tool_use_id;
       const target = parent ? agents.get(parent)?.children ?? items : items;
 
@@ -70,7 +109,8 @@ export function buildItems(turns: TurnData[]): Item[] {
           target.push({ kind: 'error', text: blockText(content) || String(ev.error) });
           continue;
         }
-        for (const b of content) {
+        const blocks = Array.isArray(content) ? content : [];
+        for (const b of blocks) {
           if (b.type === 'text' && b.text?.trim()) {
             const last = target[target.length - 1];
             // 同じ返答の続きの文章は1つにまとめる
@@ -79,9 +119,11 @@ export function buildItems(turns: TurnData[]): Item[] {
           } else if (b.type === 'thinking' && b.thinking?.trim()) {
             target.push({ kind: 'thinking', text: b.thinking });
           } else if (b.type === 'tool_use' || b.type === 'server_tool_use') {
-            const call: ToolCall = { id: b.id, name: b.name, input: b.input ?? {}, children: [] };
-            calls.set(key(parent, b.id), call);
-            if (AGENT_TOOLS.has(b.name)) agents.set(b.id, call);
+            const id = b.id ?? '';
+            const name = b.name ?? '';
+            const call: ToolCall = { id, name, input: b.input ?? {}, children: [] };
+            calls.set(key(parent, id), call);
+            if (AGENT_TOOLS.has(name)) agents.set(id, call);
             target.push({ kind: 'tool', call });
           }
         }
@@ -96,7 +138,7 @@ export function buildItems(turns: TurnData[]): Item[] {
         }
         for (const b of content ?? []) {
           if (b.type === 'tool_result') {
-            const call = calls.get(key(parent, b.tool_use_id));
+            const call = calls.get(key(parent, b.tool_use_id ?? ''));
             if (call) call.result = { content: b.content, isError: !!b.is_error, meta: ev.tool_use_result };
           }
         }

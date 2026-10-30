@@ -45,7 +45,7 @@ export function DevicesSection({ state }: { state: AppState }) {
         <div className="field-row">
           <code className="pubkey">{key.data?.publicKey ?? (key.error ? (key.error as Error).message : '…')}</code>
           {key.data && (
-            <button type="button" className="icon-btn" title="写す" onClick={() => void navigator.clipboard?.writeText(key.data.publicKey)}>
+            <button type="button" className="icon-btn" title="写す" onClick={() => void navigator.clipboard?.writeText(key.data.publicKey).catch(() => {})}>
               <Copy size={14} />
             </button>
           )}
@@ -203,7 +203,9 @@ function DeviceForm({ device, onDone }: { device?: Device; onDone: () => void })
     setBusy(true);
     setErr('');
     try {
-      const body = { ...f, port: f.port ? Number(f.port) : undefined };
+      const port = f.port.trim() ? Number(f.port) : undefined;
+      if (port !== undefined && !Number.isFinite(port)) throw new Error('ポートは数字で入れる');
+      const body = { ...f, port };
       const saved = device ? await api.updateDevice(device.id, body) : await api.addDevice(body);
       // 登録したら、そのまま一度確かめる（鍵がまだ貼られていなくても、結果に出るだけ）
       void api.checkDevice(saved.id).catch(() => {});

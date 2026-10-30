@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { CircleCheck, Loader2 } from 'lucide-react';
 import type { AppState } from '../../../shared/types.ts';
 import { api } from '../api.ts';
-import { ago, cx } from '../util.ts';
+import { ago } from '../util.ts';
 
 /** iris 自身の再起動。ソースコードの変更を反映するときに、人が押す */
 export function RestartSection({ state, online }: { state: AppState; online: boolean }) {
