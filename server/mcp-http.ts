@@ -25,7 +25,14 @@ export class McpHttp {
 
   start(): Promise<void> {
     return new Promise((resolve, reject) => {
-      const server = http.createServer((req, res) => void this.handle(req, res));
+      const server = http.createServer((req, res) => {
+        // 本文を読む途中で切れた（頭が止められた等）ときなども、プロセスごと落とさずに、その1件だけ失敗にする
+        this.handle(req, res).catch((err: Error) => {
+          console.error(`[iris] 道具・hook の入り口で失敗した: ${err.message}`);
+          if (!res.headersSent) res.writeHead(500);
+          res.end();
+        });
+      });
       server.on('error', reject);
       server.listen(0, '127.0.0.1', () => {
         this.port = (server.address() as { port: number }).port;
@@ -72,7 +79,12 @@ export class McpHttp {
 
     if (m[1] === 'hook') {
       const fn = e.hooks?.[m[3] ?? ''];
-      const out = fn ? await Promise.resolve(fn(body)).catch(() => ({})) : {};
+      const out = fn
+        ? await Promise.resolve(fn(body)).catch((err: Error) => {
+            console.error(`[iris] hook「${m[3]}」で失敗した: ${err.message}`);
+            return {};
+          })
+        : {};
       res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(out ?? {}));
       return;
     }

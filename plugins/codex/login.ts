@@ -80,8 +80,13 @@ export class CodexLogin {
       if (this.child !== child) return;
       this.child = undefined;
       if (code === 0 && fs.existsSync(path.join(this.codexHome, 'auth.json'))) {
-        this.state = { status: 'done', message: 'ログインした' };
-        this.onDone();
+        // 登録の途中の失敗（その間にアカウントが消された等）で、プロセスごと落ちないように
+        try {
+          this.onDone();
+          this.state = { status: 'done', message: 'ログインした' };
+        } catch (e) {
+          this.state = { status: 'error', message: `ログインを登録できなかった: ${(e as Error).message}` };
+        }
       } else {
         this.state = { status: 'error', message: `ログインが終わらないまま止まった。\n${tail(plain(this.out))}`.trim() };
         this.onFail();

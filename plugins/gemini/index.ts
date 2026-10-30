@@ -85,6 +85,11 @@ async function* runGemini(o: { home: string; key?: string; cwd: string; prompt: 
   const onAbort = () => child.kill('SIGTERM');
   o.signal.addEventListener('abort', onAbort, { once: true });
   let stderr = '';
+  // 起こせなかったとき。聞き手が無いとプロセスごと落ちる（終わりは close で伝わる）
+  child.on('error', (e) => {
+    stderr = `${stderr}\n${e.message}`.slice(-2000);
+    o.log(`${e.message}\n`);
+  });
   child.stderr!.on('data', (b: Buffer) => {
     stderr = (stderr + b.toString()).slice(-2000);
     o.log(b.toString());

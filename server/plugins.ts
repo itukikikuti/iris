@@ -94,6 +94,25 @@ export class Plugins {
     return out;
   }
 
+  /**
+   * 起き直した直後に名前が引けるまで待つ相手（入れているプラグインの設定にある URL の名前。docker の ollama など）。
+   * IP で書いたものと localhost は名前を引かないので外す
+   */
+  hostsToWaitFor(): string[] {
+    const names = new Set<string>();
+    for (const p of this.enabled()) {
+      for (const v of Object.values(this.values(p.id))) {
+        try {
+          const { hostname } = new URL(v);
+          if (hostname && hostname !== 'localhost' && !/^[\d.]+$|:/.test(hostname)) names.add(hostname);
+        } catch {
+          // URL でない設定
+        }
+      }
+    }
+    return [...names];
+  }
+
   /** プラグインの設定を変える（項目に無いものは捨てる） */
   setValues(id: string, input: Record<string, unknown>): Record<string, string> {
     const p = this.get(id);

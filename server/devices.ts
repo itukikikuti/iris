@@ -174,14 +174,17 @@ class RemoteProcess extends EventEmitter {
 
   constructor(start: () => Promise<ChildProcess>, signal?: AbortSignal) {
     super();
-    signal?.addEventListener('abort', () => this.kill('SIGTERM'), { once: true });
+    if (signal?.aborted) this.killed = true;
+    else signal?.addEventListener('abort', () => this.kill('SIGTERM'), { once: true });
     start().then(
       (child) => {
         this.child = child;
         if (this.killed) child.kill('SIGTERM');
+        // ssh が先に終わったあとに書くと EPIPE になる。受け皿が無いとプロセスごと落ちるので、ここで受ける（終わりは exit で伝わる）
+        child.stdin!.on('error', () => {});
         this.stdin.pipe(child.stdin!);
         child.stdout!.pipe(this.stdout);
-        child.on('error', (e) => this.emit('error', e));
+        child.on('error', (e) => this.emitError(e));
         child.on('exit', (code, sig) => {
           this.exitCode = code;
           this.signalCode = sig;
@@ -191,10 +194,16 @@ class RemoteProcess extends EventEmitter {
       (e: Error) => {
         this.exitCode = 1;
         this.stdout.end();
-        this.emit('error', e);
+        this.emitError(e);
         this.emit('exit', 1, null);
       },
     );
+  }
+
+  /** 'error' は聞き手がいないと投げられてプロセスごと落ちるので、いないときは記録だけにする */
+  private emitError(e: Error): void {
+    if (this.listenerCount('error')) this.emit('error', e);
+    else console.error(`[iris] 機器の上の頭を起こせなかった: ${e.message}`);
   }
 
   kill(signal: NodeJS.Signals): boolean {

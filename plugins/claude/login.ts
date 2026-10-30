@@ -137,6 +137,8 @@ export class ClaudeLogin {
     child.stdout!.on('data', read);
     child.stderr!.on('data', read);
     child.on('error', (e) => this.fail(`Claude Code を起こせなかった: ${e.message}`));
+    // 子が先に終わったあとにコードを書くと EPIPE になる。受け皿が無いとプロセスごと落ちる
+    child.stdin?.on('error', () => {});
     child.on('close', (code) => {
       if (this.child !== child) return;
       this.child = undefined;
@@ -146,12 +148,16 @@ export class ClaudeLogin {
           this.codeSent ? 'コードが受け付けられなかった。もう一度ログインを始めて。' : `ログインが終わらないまま止まった（終了コード ${code}）。\n${tail(plain(this.out))}`.trim(),
         );
       }
-      void authStatus(this.claude, this.env).then((s) => {
-        if (!s.loggedIn) return this.fail('ログインが書かれていなかった。もう一度ログインを始めて。');
-        this.state = { status: 'done', message: `ログインした${s.email ? `（${s.email}）` : ''}` };
-        this.onDone(s);
-        this.onChange();
-      });
+      // 確かめる・登録する途中の失敗（その間にアカウントが消された等）で、プロセスごと落ちないように
+      authStatus(this.claude, this.env)
+        .then((s) => {
+          if (this.state.status === 'idle' || this.child) return; // 確かめている間に、やめた・やり直された
+          if (!s.loggedIn) return this.fail('ログインが書かれていなかった。もう一度ログインを始めて。');
+          this.onDone(s);
+          this.state = { status: 'done', message: `ログインした${s.email ? `（${s.email}）` : ''}` };
+          this.onChange();
+        })
+        .catch((e: Error) => this.fail(`ログインを登録できなかった: ${e.message}`));
     });
     this.timer = setTimeout(() => {
       this.stop();

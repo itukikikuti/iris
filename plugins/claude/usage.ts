@@ -121,6 +121,8 @@ async function run(host: IrisHost, token: string): Promise<UsageSnapshot | undef
       if (snap?.session && snap?.week) finish(snap);
     });
     child.on('error', () => finish(undefined));
+    // 子が先に終わったあとに書くと EPIPE になる。受け皿が無いとプロセスごと落ちる
+    child.stdin.on('error', () => {});
     child.on('exit', () => finish(askedUsage ? parseUsage(plain(acc)) : undefined));
   });
 }

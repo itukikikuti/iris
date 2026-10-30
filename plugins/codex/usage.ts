@@ -64,6 +64,8 @@ export function checkUsage(codexJs: string, env: NodeJS.ProcessEnv): Promise<Usa
       }
     });
     child.on('error', () => finish(undefined));
+    // 子が先に終わったあとに書くと EPIPE になる。受け皿が無いとプロセスごと落ちる
+    child.stdin.on('error', () => {});
     child.on('exit', () => finish(undefined));
     send({ id: 1, method: 'initialize', params: { clientInfo: { name: 'iris', version: '1' } } });
   });

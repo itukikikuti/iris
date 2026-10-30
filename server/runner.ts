@@ -3,6 +3,7 @@
 //   作ったセッション … メインが作る。制限はかけない。1ターンの終わりに必ず1件の結果を出し、それがメインに届く
 // 頭ごとの違い（起こし方・道具の渡し方・hook）はプラグイン（plugins/）が受け持つ。
 
+import dns from 'node:dns/promises';
 import fs from 'node:fs';
 import path from 'node:path';
 import { IRIS_DEVICE_ID, type EffortLevel, type InputSource, type ResultKind, type SessionMeta, type SessionResult, type SessionStatus, type TurnInput } from '../shared/types.ts';
@@ -46,6 +47,24 @@ function fallbackBody(result: any, error: string | undefined): string {
   return said || '（結果も返答も無いまま、ターンが終わった）';
 }
 
+/** 名前がどれも引けるまで待つ（最長 timeoutMs）。引けない名前があっても、時間が来たら戻る */
+async function waitForDns(hosts: string[], timeoutMs = 30_000): Promise<void> {
+  const until = Date.now() + timeoutMs;
+  const pending = new Set(hosts);
+  while (pending.size && Date.now() < until) {
+    for (const h of [...pending]) {
+      try {
+        await dns.lookup(h);
+        pending.delete(h);
+      } catch {
+        // まだ引けない
+      }
+    }
+    if (pending.size) await new Promise((r) => setTimeout(r, 1000));
+  }
+  if (pending.size) console.error(`[iris] 名前が引けないまま、待たせていたメッセージを始める: ${[...pending].join(', ')}`);
+}
+
 export class Runner {
   app: App;
   private active = new Map<string, AbortController>();
@@ -79,18 +98,45 @@ export class Runner {
       store.updateSession(main.id, { cwd: dir }, false);
     }
     for (const s of store.sessions) {
-      // 読みやすい記録が無い分を作っておく
+      // 読みやすい記録が無い分を作っておく（作れなくても起動は続ける）
       const file = path.join(sessionDir(config.dataDir, s.id), 'transcript.md');
-      if (s.turns > 0 && !fs.existsSync(file)) this.writeTranscript(s);
+      if (s.turns > 0 && !fs.existsSync(file)) {
+        try {
+          this.writeTranscript(s);
+        } catch (e) {
+          console.error(`[iris] ${s.id} の読みやすい記録を作れなかった: ${(e as Error).message}`);
+        }
+      }
       // サーバーが止まったときに動いていたターンは、そこで途切れている
       if (s.status === 'running') store.updateSession(s.id, { status: 'error', lastError: 'サーバーの再起動で中断された' });
     }
-    // 再起動を待つ間に届いたメッセージを、ここで渡す
-    for (const s of store.sessions) {
-      const queued = s.queue;
-      if (!queued.length) continue;
-      store.updateSession(s.id, { queue: [] });
+  }
+
+  /**
+   * 再起動を待つ間に届いたメッセージを渡す（起動のとき、start のあとに1回）。
+   * 起き直した直後は名前解決がまだ通らないことがある（docker の中の ollama や API の名前が EAI_AGAIN になる）ので、
+   * 渡すものがあるときだけ、少し待ってから始める。待っても通らなければ、そのまま始める
+   */
+  async resumeQueued(): Promise<void> {
+    const waiting = this.app.store.sessions.filter((s) => s.queue.length);
+    if (!waiting.length) return;
+    await waitForDns(['api.anthropic.com', ...this.app.plugins.hostsToWaitFor()]);
+    for (const s of this.app.store.sessions) this.flushQueue(s.id);
+  }
+
+  /** 待たせているメッセージを1ターンにまとめて始める。始められなかったら、待たせたまま戻す（メッセージを失わないように） */
+  private flushQueue(sessionId: string): void {
+    const { store } = this.app;
+    const s = store.session(sessionId);
+    // 動いている最中なら、そのターンが終わったときに渡る
+    if (!s?.queue.length || this.active.has(s.id)) return;
+    const queued = s.queue;
+    store.updateSession(s.id, { queue: [] });
+    try {
       this.startTurn(s, mergeInputs(queued));
+    } catch (e) {
+      console.error(`[iris] ${s.id} の待たせていたメッセージを始められなかった: ${(e as Error).message}`);
+      store.updateSession(s.id, { queue: [...queued, ...(store.session(s.id)?.queue ?? [])], status: 'error', lastError: (e as Error).message });
     }
   }
 
@@ -261,7 +307,18 @@ export class Runner {
     this.submitted.delete(meta.id);
     store.updateSession(meta.id, { turns: turn, status: 'running', lastError: undefined });
     this.app.emit({ type: 'turn-start', sessionId: meta.id, turn, input });
-    void this.runTurn(meta, input, turn, abort);
+    this.runTurn(meta, input, turn, abort).catch((e: Error) => {
+      // ここに来るのは、ターンの後始末（記録・結果・次のターン）で投げたとき。プロセスごと落とさず、記録して区切りにする
+      console.error(`[iris] ${meta.id} のターン ${turn} の後始末で失敗した: ${e.stack ?? e.message}`);
+      this.active.delete(meta.id);
+      this.live.delete(meta.id);
+      try {
+        if (store.session(meta.id)?.status === 'running') store.updateSession(meta.id, { status: 'error', lastError: e.message });
+      } catch {
+        // 保存もできないときは、記録に残すだけ
+      }
+      this.maybeRestart();
+    });
   }
 
   private async runTurn(meta: SessionMeta, input: TurnInput, turn: number, abort: AbortController): Promise<void> {
@@ -270,10 +327,11 @@ export class Runner {
     let result: any;
     let lastRetry: any;
     let error: string | undefined;
-    const out = fs.openSync(f('out.jsonl'), 'a');
+    let out: number | undefined;
     // そのターンの iris の道具と hook の入り口（URL で受け取る頭のため。ターンが終わったら捨てる）
     let close = () => {};
     try {
+      out = fs.openSync(f('out.jsonl'), 'a');
       const cur = store.session(meta.id)!;
       const model = config.models.find((m) => m.id === cur.modelId) ?? config.models[0];
       const plugin = this.app.plugins.forModel(model);
@@ -326,7 +384,7 @@ export class Runner {
       for await (const msg of events) {
         const ev = msg as any;
         // 「考え中のトークン数」は大量に出るので、画面に流すだけで残さない
-        if (!(ev.type === 'system' && ev.subtype === 'thinking_tokens')) fs.writeSync(out, `${JSON.stringify(ev)}\n`);
+        if (!(ev.type === 'system' && ev.subtype === 'thinking_tokens')) fs.writeSync(out!, `${JSON.stringify(ev)}\n`);
         if (ev.type === 'result') result = ev;
         if (ev.type === 'system' && ev.subtype === 'api_retry') lastRetry = ev;
         if (ev.type === 'system' && ev.subtype === 'post_turn_summary' && ev.status_detail) {
@@ -337,8 +395,12 @@ export class Runner {
     } catch (e) {
       error = abort.signal.aborted ? '止めた' : (e as Error).message;
     } finally {
-      close();
-      fs.closeSync(out);
+      try {
+        close();
+        if (out !== undefined) fs.closeSync(out);
+      } catch (e) {
+        console.error(`[iris] ${meta.id} のターンの片づけで失敗した: ${(e as Error).message}`);
+      }
       this.active.delete(meta.id);
       this.live.delete(meta.id);
     }
@@ -355,19 +417,21 @@ export class Runner {
     store.updateSession(meta.id, { status, lastError, lastCostUsd: result?.total_cost_usd });
 
     const s = store.session(meta.id)!;
-    this.writeTranscript(s);
-    if (s.role === 'work') {
-      this.deliverResult(s, turn, result, lastError);
-      // 答えを出し終えたあと、そのセッションの頭の利用枠を覗く（返事そのものは待たせない）
-      void this.app.plugins.refreshUsage(s.head ?? MAIN_HEAD);
+    try {
+      this.writeTranscript(s);
+    } catch (e) {
+      console.error(`[iris] ${s.id} の読みやすい記録を書けなかった: ${(e as Error).message}`);
     }
-
-    if (s.queue.length) {
-      const queued = s.queue;
-      store.updateSession(s.id, { queue: [] });
-      this.startTurn(s, mergeInputs(queued));
+    try {
+      if (s.role === 'work') {
+        this.deliverResult(s, turn, result, lastError);
+        // 答えを出し終えたあと、そのセッションの頭の利用枠を覗く（返事そのものは待たせない）
+        void this.app.plugins.refreshUsage(s.head ?? MAIN_HEAD);
+      }
+      this.flushQueue(s.id);
+    } finally {
+      this.maybeRestart();
     }
-    this.maybeRestart();
   }
 
   /** このターンの結果を1件だけ残し、メインに届ける。出ていなければ、仕組みが「途中」として作る */
