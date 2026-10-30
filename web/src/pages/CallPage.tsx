@@ -382,7 +382,7 @@ function CallInner({ sessionId }: { sessionId?: string }) {
       <audio ref={audioEl} playsInline />
       <header className="call-head">
         <div className="call-who">iris</div>
-        <div className={cx('call-state', live && 'live')}>{live ? mmss(secs) : '準備完了'}</div>
+        <div className={cx('call-state', live && 'live')}>{live ? mmss(secs) : '音声通話'}</div>
       </header>
       <div className="call-stage">
         <button
@@ -395,7 +395,7 @@ function CallInner({ sessionId }: { sessionId?: string }) {
           <Mic size={40} />
         </button>
         <div className="call-phase" aria-live="polite">
-          {live ? LABEL[phase] : '通話を開始してください'}
+          {live ? LABEL[phase] : '下のボタンで通話を開始します'}
         </div>
         {live && <div className="call-engine-tag">音声認識: {engine === 'chrome' ? 'ブラウザ' : 'Whisper'}</div>}
         {error && <div className="call-error" role="alert">{error}</div>}
