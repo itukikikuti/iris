@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
+import { writeJsonFile } from '../shared/jsonfile.ts';
 import { EFFORT_LEVELS } from '../shared/types.ts';
 import { HOME_DIR, LEGACY_HOME_DIR, moveLegacyHome } from './migrate.ts';
 
@@ -113,9 +114,7 @@ function fixLegacyDataDir(raw: any): void {
   if (path.resolve(APP_DIR, expandHome(raw.dataDir)) !== LEGACY_HOME_DIR) return;
   raw.dataDir = '~/.iris';
   try {
-    const file = configFile();
-    fs.writeFileSync(`${file}.tmp`, `${JSON.stringify(raw, null, 2)}\n`);
-    fs.renameSync(`${file}.tmp`, file);
+    writeConfigFile(raw);
     console.log(`[iris] config.json の dataDir を ~/.iris に直した`);
   } catch (e: any) {
     console.log(`[iris] config.json の dataDir を直せなかった（今回は ~/.iris を使う）: ${e.message}`);
@@ -159,10 +158,12 @@ export function getSettings(cfg: Config): { models: ModelConfig[]; defaultModelI
 function writeRaw(patch: Record<string, unknown>): void {
   const raw = { ...readRaw(), ...patch };
   for (const k of ['ownerName', 'memory', 'fallbackPatrolHours', 'ollamaHost']) delete raw[k];
-  const file = configFile();
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(`${file}.tmp`, `${JSON.stringify(raw, null, 2)}\n`);
-  fs.renameSync(`${file}.tmp`, file);
+  writeConfigFile(raw);
+}
+
+/** config.json を書く。合言葉が入りうるので本人だけが読めるようにし、途中で落ちても壊れないように置き換える */
+function writeConfigFile(raw: unknown): void {
+  writeJsonFile(configFile(), raw, { mode: 0o600, trailingNewline: true });
 }
 
 /** 入れているプラグインを変えて config.json に書く */
