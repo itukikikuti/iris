@@ -23,8 +23,10 @@ function chunks(text: string, max = 180): string[] {
     }
     cur += part;
     while (cur.length > max) {
-      out.push(cur.slice(0, max));
-      cur = cur.slice(max);
+      // サロゲートペア（絵文字など）の途中で切ると、encodeURIComponent が投げるので、その手前で切る
+      const cut = /[\uD800-\uDBFF]/.test(cur[max - 1]) ? max - 1 : max;
+      out.push(cur.slice(0, cut));
+      cur = cur.slice(cut);
     }
   }
   if (cur.trim()) out.push(cur);
@@ -33,8 +35,11 @@ function chunks(text: string, max = 180): string[] {
 
 /** 文字を mp3 にする（Google 翻訳の読み上げ。キー不要。Edge の読み上げはこのサーバーから 403 で弾かれた） */
 export async function synthesize(text: string): Promise<Buffer> {
+  const qs = chunks(text);
+  // 空の mp3 を返さない
+  if (!qs.length) throw new Error('読み上げるテキストがありません');
   const parts = await Promise.all(
-    chunks(text).map(async (q) => {
+    qs.map(async (q) => {
       const res = await fetch(`https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl=ja&q=${encodeURIComponent(q)}`, {
         headers: { 'user-agent': 'Mozilla/5.0' },
         signal: AbortSignal.timeout(15_000),
@@ -50,11 +55,17 @@ export async function synthesize(text: string): Promise<Buffer> {
 let asr: Promise<(audio: Float32Array, opts: object) => Promise<{ text: string }>> | undefined;
 
 export function loadAsr(dataDir: string) {
-  asr ??= import('@huggingface/transformers').then(async ({ pipeline, env }) => {
-    env.cacheDir = path.join(dataDir, 'models');
-    return (await pipeline('automatic-speech-recognition', 'onnx-community/whisper-base', { dtype: 'q8' })) as any;
-  });
-  asr.catch(() => (asr = undefined));
+  if (!asr) {
+    const p = import('@huggingface/transformers').then(async ({ pipeline, env }) => {
+      env.cacheDir = path.join(dataDir, 'models');
+      return (await pipeline('automatic-speech-recognition', 'onnx-community/whisper-base', { dtype: 'q8' })) as any;
+    });
+    asr = p;
+    // 失敗したら次に呼ばれたときにやり直す（受け皿は作ったときに1回だけ付ける。あとで作り直したものは消さない）
+    p.catch(() => {
+      if (asr === p) asr = undefined;
+    });
+  }
   return asr;
 }
 

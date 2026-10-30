@@ -2,6 +2,7 @@
 
 import { spawn } from 'node:child_process';
 import type { UsageSnapshot, UsageWindow } from '../../shared/types.ts';
+import { clockText } from '../../shared/term.ts';
 
 type RawWindow = { usedPercent?: number; windowDurationMins?: number | null; resetsAt?: number | null };
 
@@ -16,9 +17,7 @@ function labelOf(mins: number | null | undefined): string | undefined {
 function resetText(sec: number | null | undefined): string {
   if (!sec) return '?';
   const d = new Date(sec * 1000);
-  const hm = d.toLocaleTimeString('ja-JP', { hour: 'numeric', minute: '2-digit', hour12: false });
-  if (d.getTime() - Date.now() < 20 * 3600_000) return hm;
-  return `${d.getMonth() + 1}/${d.getDate()} ${hm}`;
+  return clockText(d);
 }
 
 function toWindow(w: RawWindow | null | undefined): UsageWindow | undefined {
@@ -64,6 +63,8 @@ export function checkUsage(codexJs: string, env: NodeJS.ProcessEnv): Promise<Usa
       }
     });
     child.on('error', () => finish(undefined));
+    // 子が先に終わったあとに書くと EPIPE になる。受け皿が無いとプロセスごと落ちる
+    child.stdin.on('error', () => {});
     child.on('exit', () => finish(undefined));
     send({ id: 1, method: 'initialize', params: { clientInfo: { name: 'iris', version: '1' } } });
   });

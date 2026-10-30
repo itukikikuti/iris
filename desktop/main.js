@@ -112,6 +112,25 @@ function show() {
   win.focus();
 }
 
+/** iris の画面（本体の口）か、読み込み中の頁か */
+function isOwnPage(u) {
+  try {
+    const p = new URL(u);
+    if (p.protocol === 'file:') return p.pathname.endsWith('/loading.html');
+    return !!url && p.origin === new URL(url).origin;
+  } catch {
+    return false;
+  }
+}
+
+function openOutside(u) {
+  try {
+    if (['http:', 'https:', 'mailto:'].includes(new URL(u).protocol)) void shell.openExternal(u);
+  } catch {
+    // URL でないものは開かない
+  }
+}
+
 function createWindow() {
   win = new BrowserWindow({
     width: 1280,
@@ -126,11 +145,20 @@ function createWindow() {
     webPreferences: { contextIsolation: true, nodeIntegration: false, spellcheck: false },
   });
   win.once('ready-to-show', () => win.show());
-  // 窓の中で別の頁を開かせない。外のリンクは既定のブラウザへ
+  // 窓の中で別の頁を開かせない。外のリンクは既定のブラウザへ（http・https・mailto だけ。
+  // 画面にはセッションの出力のリンクも出るので、file: やほかのアプリを起こす書き方は開かない）
   win.webContents.setWindowOpenHandler(({ url: u }) => {
-    void shell.openExternal(u);
+    openOutside(u);
     return { action: 'deny' };
   });
+  win.webContents.on('will-navigate', (e, u) => {
+    if (isOwnPage(u)) return;
+    e.preventDefault();
+    openOutside(u);
+  });
+  // マイクなどの許可は、iris の画面にだけ出す（窓の中に外の頁が開いても、勝手に許さない）
+  win.webContents.session.setPermissionRequestHandler((wc, _permission, callback) => callback(isOwnPage(wc.getURL())));
+  win.webContents.session.setPermissionCheckHandler((_wc, _permission, origin) => isOwnPage(origin));
   win.on('close', (e) => {
     if (quitting) return;
     e.preventDefault();
@@ -228,8 +256,19 @@ async function boot() {
     nodeExe,
     logFile,
     onExit: ({ failures, wait }) => {
-      void win?.loadFile(path.join(here, 'loading.html'));
-      setStatus(`本体が止まりました。${Math.round(wait / 1000)}秒後に起こし直します（${failures}回目の失敗）`);
+      const text = `本体が止まりました。${Math.round(wait / 1000)}秒後に起こし直します（${failures}回目の失敗）`;
+      void win
+        ?.loadFile(path.join(here, 'loading.html'))
+        .then(() => setStatus(text))
+        .catch(() => {});
+    },
+    // 起こし直したとき（落ちた・設定画面の「再起動」・トレイの「本体を起こし直す」）は、応答し始めたら画面を出し直す。
+    // 最初に起こしたときは、下で待って出す
+    onStart: ({ first }) => {
+      if (first) return;
+      void waitForServer(`${url}api/state`)
+        .then(() => win?.loadURL(url))
+        .catch((e) => setStatus(e.message));
     },
   });
   server.start();

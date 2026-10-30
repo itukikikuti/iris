@@ -8,35 +8,12 @@
 // と書き、その入口が IrisPlugin を default export する。
 // プラグインは本体の中身には触らず、本体が渡すもの（IrisHost・PluginTurn）だけを使う。
 
+import type { Readable, Writable } from 'node:stream';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import type { AccountInfo, CheckResult, Device, EffortLevel, ModelChoice, PluginSettingField, UsageSnapshot } from './types.ts';
+import type { AccountInfo, CheckResult, Device, EffortLevel, HeadEvent, LoginState, ModelChoice, ModelKind, PluginSettingField, UsageSnapshot } from './types.ts';
 
-export type { ModelChoice, PluginSettingField };
-
-/** ログインの様子（画面に出す） */
-export interface LoginState {
-  status: 'idle' | 'starting' | 'waiting' | 'checking' | 'done' | 'error';
-  /** 開いて許可してもらう URL */
-  url?: string;
-  /** URL の先で入れてもらうコード */
-  code?: string;
-  /** 画面からコードを貼ってもらう必要があるか */
-  needsCode?: boolean;
-  message?: string;
-}
-
-/** プラグインが出すモデルの種類（設定画面の「種類」に並ぶ） */
-export interface ModelKind {
-  /** 設定に書く名前（例: claude・ollama・codex） */
-  key: string;
-  label: string;
-  /** モデル名の欄の例 */
-  placeholder: string;
-  /** モデル名を空にしてよいか（空なら頭の既定） */
-  nameOptional: boolean;
-  /** 考える量（エフォート）を選べるか */
-  effort: boolean;
-}
+// ログインの様子・モデルの種類・出来事は画面でも使うので、types.ts に置いている
+export type { HeadEvent, LoginState, ModelChoice, ModelKind, PluginSettingField };
 
 /** 本体がプラグインに渡すもの */
 export interface IrisHost {
@@ -64,7 +41,23 @@ export interface SshTools {
    * 機器の上でプログラムを起こし、標準入出力でつなぐ（Claude Code の spawnClaudeCodeProcess の形の戻り値）。
    * 起こす前にスクリプトを置き、作業フォルダへ移り、環境変数を置いてから起こす
    */
-  spawn(o: RemoteProgram): any;
+  spawn(o: RemoteProgram): SpawnedProgram;
+}
+
+/** 機器の上で起こしたプログラム（Claude Code の SDK の SpawnedProcess と同じ形。ChildProcess もこの形を満たす） */
+export interface SpawnedProgram {
+  stdin: Writable;
+  stdout: Readable;
+  readonly killed: boolean;
+  readonly exitCode: number | null;
+  readonly signalCode?: NodeJS.Signals | null;
+  kill(signal: NodeJS.Signals): boolean;
+  on(event: 'exit', listener: (code: number | null, signal: NodeJS.Signals | null) => void): void;
+  on(event: 'error', listener: (error: Error) => void): void;
+  once(event: 'exit', listener: (code: number | null, signal: NodeJS.Signals | null) => void): void;
+  once(event: 'error', listener: (error: Error) => void): void;
+  off(event: 'exit', listener: (code: number | null, signal: NodeJS.Signals | null) => void): void;
+  off(event: 'error', listener: (error: Error) => void): void;
 }
 
 export interface RemoteProgram {
@@ -175,7 +168,7 @@ export interface IrisPlugin {
   };
 
   /** 1ターン動かし、出来事（Claude Code の stream-json の形）を順に返す。最後に type: 'result' を1つ出す */
-  run(turn: PluginTurn, host: IrisHost): AsyncGenerator<any>;
+  run(turn: PluginTurn, host: IrisHost): AsyncGenerator<HeadEvent>;
 
   /** 設定画面の「確かめる」 */
   checkModel?(model: { kind: string; name: string }, host: IrisHost): Promise<CheckResult>;

@@ -1,28 +1,28 @@
 // セッションに渡す、この仕組みの道具（サーバーの中に置く MCP サーバー）と、タスク画面からの返事の処理。
-//   メイン … 専用フォルダの読み書きと、セッションを作る・送ることだけ（標準の道具は渡さない）
+//   メイン … 専用フォルダのファイルを消す・セッションを作る/送る・タスク画面（ToDo と結果）を見る/片づける
+//            （読む・書く・探すは標準の道具。専用フォルダの外は hook で断る）
 //   作ったセッション … 結果を出す・あなたのToDo（標準の道具はすべて使える）
 
 import fs from 'node:fs';
-import path from 'node:path';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { IRIS_DEVICE_ID, RESULT_LABEL, type SessionResult, type Todo } from '../shared/types.ts';
 import { irisDevice } from './devices.ts';
 import type { App } from './app.ts';
-import { listFolder, mainDir, relInside, resolveInside } from './folder.ts';
+import { mainDir, relInside, resolveInside } from './folder.ts';
 import { checkFiles, withAttachments } from './uploads.ts';
 import { firstLine, nowIso, shortId } from './util.ts';
 
 type ToolResult = { content: { type: 'text'; text: string }[]; isError?: boolean };
-/** 道具1つ（名前・説明・入力の形・処理） */
-interface ToolDef {
+/** 道具1つ（名前・説明・入力の形・処理）。並べるときは入力の形を問わないので、処理はメソッドの形で書く（引数の型を広げて受けられるように） */
+interface ToolDef<S extends z.ZodRawShape = z.ZodRawShape> {
   name: string;
   description: string;
-  shape: z.ZodRawShape;
-  handler: (args: any) => Promise<ToolResult>;
+  shape: S;
+  handler(args: z.infer<z.ZodObject<S>>): Promise<ToolResult>;
 }
 
-const tool = <S extends z.ZodRawShape>(name: string, description: string, shape: S, handler: (args: z.infer<z.ZodObject<S>>) => Promise<ToolResult>): ToolDef => ({
+const tool = <S extends z.ZodRawShape>(name: string, description: string, shape: S, handler: (args: z.infer<z.ZodObject<S>>) => Promise<ToolResult>): ToolDef<S> => ({
   name,
   description,
   shape,
@@ -32,15 +32,12 @@ const tool = <S extends z.ZodRawShape>(name: string, description: string, shape:
 /** iris の道具の MCP サーバー。どの頭にも同じものを渡す（SDK の中に入れるか、HTTP で出すかは頭の側が決める） */
 function irisServer(tools: ToolDef[]): McpServer {
   const server = new McpServer({ name: 'iris', version: '0.5.0' });
-  for (const t of tools) server.registerTool(t.name, { description: t.description, inputSchema: t.shape }, t.handler as any);
+  for (const t of tools) server.registerTool(t.name, { description: t.description, inputSchema: t.shape }, t.handler);
   return server;
 }
 
 const text = (t: string): ToolResult => ({ content: [{ type: 'text', text: t }] });
 const fail = (t: string): ToolResult => ({ content: [{ type: 'text', text: t }], isError: true });
-
-/** 一度に読めるファイルの大きさ */
-const READ_LIMIT = 512 * 1024;
 
 /** 道具の中で投げられたものは、道具のエラーとして返す */
 const guard =
@@ -69,7 +66,6 @@ export function createMainTools(app: App, sessionId: string) {
   const root = mainDir(config);
   const at = (p: string) => resolveInside(root, p);
   const models = config.models.map((m) => `${m.id}（${m.label}）`).join('、');
-  // 登録した機器。セッションをその機器の上で動かせる
   // 使える機器。最初にあるのが iris 自身（既定）
   const devices = [irisDevice(config), ...store.devices]
     .map((d) => `- ${d.id}: ${d.label}（${d.os === 'windows' ? 'Windows' : 'Linux'}、作業フォルダの既定 ${d.defaultCwd || 'ホーム'}）${d.note ? ` … ${d.note}` : ''}`)
@@ -191,6 +187,7 @@ export function createWorkTools(app: App, sessionId: string) {
   const { store, runner } = app;
 
   const addTodo = (title: string, body?: string, due?: string): Todo => {
+    if (!title.trim()) throw new Error('やること（title）が空');
     const now = nowIso();
     return store.addTodo({
       id: shortId(),
@@ -248,7 +245,7 @@ export function answerResult(app: App, sessionId: string, body: { text?: string;
   const files = checkFiles(config, body.files);
   if (!t && !files.length) throw new Error('返信を入力してください');
   runner.send(sessionId, {
-    text: withAttachments(`【タスク画面からの返信】（${RESULT_LABEL[r.kind]}「${r.body.split('\n')[0].slice(0, 60)}」に）\n${t}`, files),
+    text: withAttachments(`【タスク画面からの返信】（${RESULT_LABEL[r.kind]}「${firstLine(r.body, 60)}」に）\n${t}`, files),
     source: 'answer',
     at: nowIso(),
   });
@@ -264,7 +261,7 @@ export function finishTodo(app: App, id: string, body: { text?: string; files?: 
   if (todo.status === 'done') throw new Error('この ToDo はすでに完了しています');
   const t = body.text?.trim() ?? '';
   const files = checkFiles(config, body.files);
-  const updated = store.updateTodo(id, { status: 'done', answer: t || '完了', closedAt: nowIso() });
+  // 先に届けてから済みにする（届けられなかったときに、済んだのにコメントだけ失われないように）
   if ((t || files.length) && store.session(todo.sessionId)) {
     runner.send(todo.sessionId, {
       text: withAttachments(`【ToDoについて】\nToDo: ${todo.title}\n完了した。${t ? `コメント: ${t}` : ''}\n（todo_id=${todo.id}）`, files),
@@ -272,6 +269,6 @@ export function finishTodo(app: App, id: string, body: { text?: string; files?: 
       at: nowIso(),
     });
   }
-  return updated;
+  return store.updateTodo(id, { status: 'done', answer: t || '完了', closedAt: nowIso() });
 }
 

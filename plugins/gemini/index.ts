@@ -9,11 +9,12 @@
 // 作ったセッションだけを受け持つ（メインは Claude）。機器の上ではまだ動かせない。
 
 import { spawn, type ChildProcess } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
-import type { IrisHost, IrisPlugin, ModelChoice, PluginTurn } from '../../shared/plugin.ts';
+import type { HeadEvent, IrisHost, IrisPlugin, ModelChoice, PluginTurn } from '../../shared/plugin.ts';
 
 /** API キーが無いとき（Google のアカウントでのログイン）に出す、Gemini CLI が知っているモデル */
 const KNOWN_MODELS: ModelChoice[] = [
@@ -85,6 +86,11 @@ async function* runGemini(o: { home: string; key?: string; cwd: string; prompt: 
   const onAbort = () => child.kill('SIGTERM');
   o.signal.addEventListener('abort', onAbort, { once: true });
   let stderr = '';
+  // 起こせなかったとき。聞き手が無いとプロセスごと落ちる（終わりは close で伝わる）
+  child.on('error', (e) => {
+    stderr = `${stderr}\n${e.message}`.slice(-2000);
+    o.log(`${e.message}\n`);
+  });
   child.stderr!.on('data', (b: Buffer) => {
     stderr = (stderr + b.toString()).slice(-2000);
     o.log(b.toString());
@@ -122,7 +128,7 @@ function toolName(name: string): string {
 }
 
 /** 1回分の出来事を、Claude Code の形に直す */
-async function* toEvents(t: PluginTurn, run: AsyncGenerator<any>, state: { lastText: string; sessionId?: string; usage: any; error?: string }): AsyncGenerator<any> {
+async function* toEvents(t: PluginTurn, run: AsyncGenerator<any>, state: { lastText: string; sessionId?: string; usage: unknown; error?: string }): AsyncGenerator<HeadEvent> {
   let text = '';
   const flush = function* () {
     if (text.trim()) {
@@ -204,7 +210,7 @@ const plugin: IrisPlugin = {
   async *run(t, host) {
     const started = Date.now();
     const cwd = t.session.cwd || os.homedir();
-    const state: { lastText: string; sessionId?: string; usage: any; error?: string } = { lastText: '', usage: undefined };
+    const state: { lastText: string; sessionId?: string; usage: unknown; error?: string } = { lastText: '', usage: undefined };
     try {
       const key = readKey(host);
       if (!key) throw new Error('Gemini の API キーが未設定です（プラグイン画面で貼り付けてください）');
@@ -243,8 +249,9 @@ const plugin: IrisPlugin = {
     if (!key) return { ok: false, message: 'Gemini の API キーが未設定です（プラグイン画面で貼り付けてください）' };
     const abort = new AbortController();
     const timer = setTimeout(() => abort.abort(), 120_000);
+    // 同時の確認がぶつからないよう、確認ごとに置き場所を分ける
+    const home = prepareHome(host, `check-${randomUUID()}`, {});
     try {
-      const home = prepareHome(host, 'check', {});
       let said = '';
       let error = '';
       for await (const ev of runGemini({ home, key, cwd: os.tmpdir(), prompt: 'Reply with exactly: ok', model: model.name || undefined, signal: abort.signal, log: () => {} })) {
@@ -256,6 +263,7 @@ const plugin: IrisPlugin = {
       return error ? { ok: false, message: `利用できません: ${error.slice(0, 300)}` } : { ok: true, message: `応答がありました（${said.trim().slice(0, 40)}）` };
     } finally {
       clearTimeout(timer);
+      fs.rmSync(home, { recursive: true, force: true });
     }
   },
 };

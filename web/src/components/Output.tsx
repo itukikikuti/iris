@@ -19,7 +19,7 @@ export function Output({ text, lang, maxLines = 24 }: { text: string; lang?: str
   );
 }
 
-export function contentText(content: any): string {
+export function contentText(content: unknown): string {
   if (typeof content === 'string') return content;
   if (Array.isArray(content)) {
     return content
@@ -30,7 +30,7 @@ export function contentText(content: any): string {
   return content == null ? '' : JSON.stringify(content, null, 2);
 }
 
-export function ContentImages({ content }: { content: any }) {
+export function ContentImages({ content }: { content: unknown }) {
   if (!Array.isArray(content)) return null;
   const images = content.filter((c) => c?.type === 'image' && c.source?.type === 'base64');
   if (!images.length) return null;

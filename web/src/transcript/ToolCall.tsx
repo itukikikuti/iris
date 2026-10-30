@@ -25,7 +25,7 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import { RESULT_LABEL, type ResultKind } from '../../../shared/types.ts';
-import type { Item, ToolCall } from './build.ts';
+import type { Item, ToolCall, ToolInput } from './build.ts';
 import { Diff } from '../components/Diff.tsx';
 import { ContentImages, Output, contentText } from '../components/Output.tsx';
 import { Markdown } from '../components/Markdown.tsx';
@@ -40,7 +40,7 @@ interface Desc {
   mono?: boolean;
 }
 
-type HeadDesc = [LucideIcon, string, (i: any) => string | undefined];
+type HeadDesc = [LucideIcon, string, (i: ToolInput) => string | undefined];
 
 const firstLine = (s: unknown) => String(s ?? '').split('\n')[0];
 
@@ -62,7 +62,7 @@ const HEAD_TOOLS: Record<string, HeadDesc> = {
   delete_file: [Trash2, 'ワークスペース: 削除', (i) => i.path],
 };
 
-const firstString = (i: any): string | undefined => {
+const firstString = (i: ToolInput | null | undefined): string | undefined => {
   if (!i || typeof i !== 'object') return undefined;
   const v = Object.values(i).find((x) => typeof x === 'string');
   return v as string | undefined;
@@ -238,7 +238,7 @@ function Detail({ call, live, renderItems }: { call: ToolCall; live: boolean; re
           ) : r?.meta?.structuredPatch?.length ? (
             <Diff hunks={r.meta.structuredPatch} />
           ) : (
-            (i.edits ?? []).map((e: any, k: number) => <Diff key={k} oldText={e.old_string} newText={e.new_string} />)
+            (i.edits ?? []).map((e: { old_string?: string; new_string?: string }, k: number) => <Diff key={k} oldText={e.old_string} newText={e.new_string} />)
           )}
         </>
       );
@@ -288,7 +288,7 @@ function Detail({ call, live, renderItems }: { call: ToolCall; live: boolean; re
   }
 }
 
-function HeadDetail({ name, input, resultText, isError }: { name: string; input: any; resultText: string; isError: boolean }) {
+function HeadDetail({ name, input, resultText, isError }: { name: string; input: ToolInput; resultText: string; isError: boolean }) {
   const title = input.question ?? input.title ?? input.text ?? input.query ?? input.message ?? input.prompt ?? (name === 'submit_result' ? undefined : input.path);
   const body = input.detail ?? input.body;
   return (

@@ -8,6 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { IrisHost, IrisPlugin, LoginState } from '../../shared/plugin.ts';
 import type { UsageSnapshot, UsageWindow } from '../../shared/types.ts';
+import { clockText } from '../../shared/term.ts';
 
 const DEFAULT_OLLAMA = process.env.OLLAMA_HOST || 'http://127.0.0.1:11434';
 
@@ -39,8 +40,7 @@ const readKey = (host: IrisHost) => {
 const when = (iso?: string) => {
   const d = iso ? new Date(iso) : undefined;
   if (!d || isNaN(+d)) return '?';
-  const hm = d.toLocaleTimeString('ja-JP', { hour: 'numeric', minute: '2-digit', hour12: false });
-  return d.getTime() - Date.now() < 20 * 3600_000 ? hm : `${d.getMonth() + 1}/${d.getDate()} ${hm}`;
+  return clockText(d);
 };
 
 /** 残りのクレジットを ollama.com に聞く */
@@ -113,7 +113,10 @@ const plugin: IrisPlugin = {
       }
       // 許可されたかを見に行く（10分で諦める）
       const until = Date.now() + 10 * 60_000;
+      let busy = false; // 前の確認が終わっていなければ飛ばす
       timer = setInterval(async () => {
+        if (busy) return;
+        busy = true;
         try {
           const r = await me(host);
           if (r.user) {
@@ -126,6 +129,8 @@ const plugin: IrisPlugin = {
           }
         } catch {
           // つながらない間は待つ
+        } finally {
+          busy = false;
         }
       }, 2000);
       return state;
@@ -137,7 +142,7 @@ const plugin: IrisPlugin = {
   },
 
   async *run() {
-    throw new Error('Ollama プラグインはモデルを直接実行できません（Claude のモデルとして「ollama/モデル名」を選択してください）');
+    throw new Error('Ollama プラグインはモデルを直接実行できません（Claude のセッションで、種類が Ollama のモデルを選択してください）');
   },
 };
 

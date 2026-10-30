@@ -13,5 +13,5 @@
     "types": []
   },
   "include": ["src", "../shared"],
-  "exclude": ["../shared/accounts.ts", "../shared/jsonfile.ts"]
+  "exclude": ["../shared/accounts.ts", "../shared/jsonfile.ts", "../shared/plugin.ts"]
 }

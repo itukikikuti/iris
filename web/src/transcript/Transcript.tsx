@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Brain, ChevronRight, CircleAlert, Inbox, Layers, MessageSquareReply, RotateCw, Send } from 'lucide-react';
 import type { TurnData, TurnInput } from '../../../shared/types.ts';
-import { buildItems, type Item } from './build.ts';
+import { buildItems, type Item, type StreamEvent } from './build.ts';
 import { ToolCallView } from './ToolCall.tsx';
 import { Markdown } from '../components/Markdown.tsx';
 import { cx, dateTime, duration } from '../util.ts';
@@ -13,10 +13,13 @@ export function Transcript({ turns, running, lookup }: { turns: TurnData[]; runn
   const items = useMemo(() => buildItems(turns), [turns]);
   // 動いているのは最後のターンだけ。それより前の「結果待ち」は中断されたもの
   const lastInput = items.map((it) => it.kind).lastIndexOf('input');
+  // key は全体の中の番号（項目は後ろに足されるだけなので変わらない）。ターンの区切りで分けて番号を振り直すと、
+  // 新しいターンが始まったときに開いていたツールなどが閉じたり、別の項目に開閉が移ったりする
   return (
     <div className="transcript">
-      <ItemList items={items.slice(0, lastInput)} live={false} lookup={lookup} />
-      <ItemList items={items.slice(lastInput)} live={running} lookup={lookup} />
+      {items.map((it, k) => (
+        <ItemView key={k} item={it} prev={items[k - 1]} live={running && k >= lastInput} lookup={lookup} />
+      ))}
     </div>
   );
 }
@@ -139,7 +142,7 @@ function Thinking({ text }: { text: string }) {
   );
 }
 
-function TurnFooter({ ev, model, shownError }: { ev: any; model?: string; shownError?: string }) {
+function TurnFooter({ ev, model, shownError }: { ev: StreamEvent; model?: string; shownError?: string }) {
   if (ev.is_error) {
     const detail = String(ev.result ?? ev.subtype ?? '');
     return (

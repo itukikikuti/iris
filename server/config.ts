@@ -3,7 +3,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
-import { EFFORT_LEVELS } from '../shared/types.ts';
+import { writeJsonFile } from '../shared/jsonfile.ts';
+import { EFFORT_LEVELS, type Settings } from '../shared/types.ts';
 import { HOME_DIR, LEGACY_HOME_DIR, moveLegacyHome } from './migrate.ts';
 
 /** この仕組みのソースコードの場所 */
@@ -41,9 +42,10 @@ const SettingsSchema = z
 
 export type ModelConfig = z.infer<typeof ModelSchema>;
 export type WorkDefault = z.infer<typeof WorkDefaultSchema>;
-export type Settings = z.infer<typeof SettingsSchema>;
+/** config.json の設定の部分（SettingsSchema で確かめた形）。画面に渡すのは、その一部の Settings（shared/types.ts） */
+export type ConfigSettings = z.infer<typeof SettingsSchema>;
 
-export interface Config extends Settings {
+export interface Config extends ConfigSettings {
   host: string;
   port: number;
   dataDir: string;
@@ -80,12 +82,45 @@ function migrateConfigFile(): void {
     fs.copyFileSync(legacy, file);
     fs.unlinkSync(legacy);
     console.log(`[iris] 設定を ${file} へ移した`);
-  } catch (e: any) {
-    console.log(`[iris] 設定を移せなかった（${legacy}）: ${e.message}`);
+  } catch (e) {
+    console.log(`[iris] 設定を移せなかった（${legacy}）: ${(e as Error).message}`);
   }
 }
 
-function readRaw(): any {
+/**
+ * config.json の中身そのまま。人が手で書くこともあり、ここでは形を確かめない
+ * （設定の部分は loadConfig で SettingsSchema に通す。ほかの欄は書いてあるものを信じて使う）
+ */
+interface RawConfig {
+  models?: RawModel[];
+  defaultModelId?: string;
+  plugins?: unknown;
+  pluginSettings?: Record<string, Record<string, string>>;
+  workDefault?: unknown;
+  /** 以前の、全体の設定にあった Ollama の場所 */
+  ollamaHost?: unknown;
+  host?: string;
+  port?: number;
+  dataDir?: string;
+  defaultCwd?: string;
+  timezone?: string;
+  authToken?: string;
+  [key: string]: unknown;
+}
+
+/** config.json のモデルの1件（古い形も含む） */
+interface RawModel {
+  id?: string;
+  label?: string;
+  kind?: string;
+  name?: string;
+  ollama?: string;
+  codex?: string;
+  claude?: string;
+  command?: string[];
+}
+
+function readRaw(): RawConfig {
   const file = configFile();
   return fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : {};
 }
@@ -94,7 +129,7 @@ function readRaw(): any {
  * 古い形（ollama・claude・codex の欄、さらに古い command: ["claude", "--model", "opus"]）を、種類と名前の形に直す。
  * 最も古い形の ollama の欄は種類 ollama に直す。種類 ollama は Claude Code を Ollama に向けて動かす
  */
-function migrateModel(m: any): any {
+function migrateModel(m: RawModel): RawModel {
   const ollama = m.kind ? undefined : m.ollama;
   if (ollama !== undefined) return { id: m.id, label: m.label, kind: 'ollama', name: ollama };
   if (m.kind) return { id: m.id, label: m.label, kind: m.kind, name: m.name ?? '' };
@@ -108,17 +143,15 @@ function migrateModel(m: any): any {
  * 置き場所を移したあとも、config.json の dataDir が以前の場所（~/.allama）を指していたら、新しい場所に直す。
  * そのままだと、移したデータを置き去りにして空の ~/.allama で始めてしまう
  */
-function fixLegacyDataDir(raw: any): void {
+function fixLegacyDataDir(raw: RawConfig): void {
   if (typeof raw.dataDir !== 'string' || homeDir() !== HOME_DIR) return;
   if (path.resolve(APP_DIR, expandHome(raw.dataDir)) !== LEGACY_HOME_DIR) return;
   raw.dataDir = '~/.iris';
   try {
-    const file = configFile();
-    fs.writeFileSync(`${file}.tmp`, `${JSON.stringify(raw, null, 2)}\n`);
-    fs.renameSync(`${file}.tmp`, file);
+    writeConfigFile(raw);
     console.log(`[iris] config.json の dataDir を ~/.iris に直した`);
-  } catch (e: any) {
-    console.log(`[iris] config.json の dataDir を直せなかった（今回は ~/.iris を使う）: ${e.message}`);
+  } catch (e) {
+    console.log(`[iris] config.json の dataDir を直せなかった（今回は ~/.iris を使う）: ${(e as Error).message}`);
   }
 }
 
@@ -151,7 +184,7 @@ export function loadConfig(): Config {
 }
 
 /** 設定画面で扱う分（モデルの一覧と既定） */
-export function getSettings(cfg: Config): { models: ModelConfig[]; defaultModelId: string; workDefault: WorkDefault } {
+export function getSettings(cfg: Config): Settings {
   return { models: cfg.models, defaultModelId: cfg.defaultModelId, workDefault: cfg.workDefault ?? {} };
 }
 
@@ -159,10 +192,12 @@ export function getSettings(cfg: Config): { models: ModelConfig[]; defaultModelI
 function writeRaw(patch: Record<string, unknown>): void {
   const raw = { ...readRaw(), ...patch };
   for (const k of ['ownerName', 'memory', 'fallbackPatrolHours', 'ollamaHost']) delete raw[k];
-  const file = configFile();
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(`${file}.tmp`, `${JSON.stringify(raw, null, 2)}\n`);
-  fs.renameSync(`${file}.tmp`, file);
+  writeConfigFile(raw);
+}
+
+/** config.json を書く。合言葉が入りうるので本人だけが読めるようにし、途中で落ちても壊れないように置き換える */
+function writeConfigFile(raw: unknown): void {
+  writeJsonFile(configFile(), raw, { mode: 0o600, trailingNewline: true });
 }
 
 /** 入れているプラグインを変えて config.json に書く */

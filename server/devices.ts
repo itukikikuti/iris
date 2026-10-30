@@ -44,22 +44,43 @@ const keyFile = (dataDir: string) => path.join(sshDir(dataDir), 'id_ed25519');
 function exec(cmd: string, args: string[], input?: string | Uint8Array, timeoutMs = 60_000): Promise<{ code: number; stdout: string; stderr: string }> {
   return new Promise((resolve) => {
     const child = execFile(cmd, args, { timeout: timeoutMs, maxBuffer: 16 * 1024 * 1024, windowsHide: true }, (err, stdout, stderr) => {
-      const code = err ? (typeof (err as any).code === 'number' ? (err as any).code : 1) : 0;
+      const code = err ? (typeof err.code === 'number' ? err.code : 1) : 0;
       resolve({ code, stdout: String(stdout), stderr: String(stderr || (err && !stderr ? err.message : '')) });
     });
     child.stdin?.end(input ?? '');
   });
 }
 
+/** 作っている途中の鍵（同時に呼ばれても ssh-keygen を2回走らせない） */
+const keyJobs = new Map<string, Promise<string>>();
+
 /** iris の SSH 鍵。無ければ作る。戻り値は公開鍵（機器の authorized_keys に貼るもの） */
-export async function ensureKey(dataDir: string): Promise<string> {
+export function ensureKey(dataDir: string): Promise<string> {
   const key = keyFile(dataDir);
+  let job = keyJobs.get(key);
+  if (!job) {
+    // 終わったら捨てる（あとで鍵が消されたときに、また確かめ直せるように）
+    job = makeKey(dataDir, key).finally(() => keyJobs.delete(key));
+    keyJobs.set(key, job);
+  }
+  return job;
+}
+
+async function makeKey(dataDir: string, key: string): Promise<string> {
   if (!fs.existsSync(key)) {
     fs.mkdirSync(sshDir(dataDir), { recursive: true, mode: 0o700 });
     const r = await exec('ssh-keygen', ['-t', 'ed25519', '-N', '', '-C', 'iris', '-q', '-f', key]);
     if (r.code !== 0) throw new Error(`SSH の鍵を作成できませんでした: ${r.stderr.trim()}`);
   }
-  return fs.readFileSync(`${key}.pub`, 'utf8').trim();
+  const pub = `${key}.pub`;
+  if (!fs.existsSync(pub)) {
+    // 秘密鍵だけ残っている（.pub が消えた・作る途中で切れた）ときは、秘密鍵から公開鍵を作り直す
+    const r = await exec('ssh-keygen', ['-y', '-f', key]);
+    const line = r.stdout.trim();
+    if (r.code !== 0 || !line) throw new Error(`SSH の公開鍵を作成できませんでした: ${r.stderr.trim()}`);
+    fs.writeFileSync(pub, `${line}\n`, { mode: 0o644 });
+  }
+  return fs.readFileSync(pub, 'utf8').trim();
 }
 
 function sshArgs(dataDir: string, d: Device, extra: string[] = []): string[] {
@@ -75,6 +96,8 @@ function sshArgs(dataDir: string, d: Device, extra: string[] = []): string[] {
     '-o', 'ServerAliveCountMax=4',
     '-p', String(d.port || 22),
     ...extra,
+    // ここから先はオプションとして読ませない（- で始まる名前が ssh のオプションに化けないように）
+    '--',
     `${d.user}@${d.host}`,
   ];
 }
@@ -139,7 +162,14 @@ function linuxScript(l: Launch): string {
   return `${lines.join('\n')}\n`;
 }
 
+/** バッチファイルは行ごとに読まれるので、値に改行が入ると続きが別のコマンドとして動いてしまう。そういう値は断る */
+function assertOneLine(l: Launch): void {
+  const values = [l.program, l.cwd ?? '', ...l.args, ...Object.values(l.env), ...Object.values(l.envFiles ?? {})];
+  if (values.some((v) => /[\r\n\0]/.test(v))) throw new Error('Windows のデバイスには、改行を含む値（作業ディレクトリ・引数・環境変数）を渡せません');
+}
+
 function windowsScript(l: Launch): string {
+  assertOneLine(l);
   const winPath = (f: string) => f.replace(/\//g, '\\');
   const lines = [
     '@echo off',
@@ -152,8 +182,13 @@ function windowsScript(l: Launch): string {
     ...Object.entries(l.env).map(([k, v]) => `set "${k}=${cmdValue(v)}"`),
     `set "C=${cmdValue(l.program)}"`,
   ];
-  if (isBareName(l.program))
-    for (const f of l.fallbacks) lines.push(`where "%C%" >nul 2>nul || if exist "%USERPROFILE%\\${winPath(f)}" set "C=%USERPROFILE%\\${winPath(f)}"`);
+  if (isBareName(l.program) && l.fallbacks.length) {
+    // 最初に見つかったものを使う（Linux と同じ）。C を書き換えると次の行の where が場所付きの名前を探して失敗し、
+    // 後ろの候補で上書きされてしまうので、見つかったものは IRIS_FOUND に置いて、最後に C へ移す
+    lines.push('set "IRIS_FOUND="', 'where "%C%" >nul 2>nul && set "IRIS_FOUND=%C%"');
+    for (const f of l.fallbacks) lines.push(`if not defined IRIS_FOUND if exist "%USERPROFILE%\\${winPath(f)}" set "IRIS_FOUND=%USERPROFILE%\\${winPath(f)}"`);
+    lines.push('if defined IRIS_FOUND set "C=%IRIS_FOUND%"', 'set "IRIS_FOUND="');
+  }
   if (l.cwd) {
     const dir = l.cwd === '~' ? '%USERPROFILE%' : l.cwd.startsWith('~\\') || l.cwd.startsWith('~/') ? `%USERPROFILE%\\${cmdValue(l.cwd.slice(2))}` : cmdValue(l.cwd);
     lines.push(`cd /d "${dir}" || (echo iris: no such directory 1>&2 & exit /b 1)`);
@@ -174,14 +209,17 @@ class RemoteProcess extends EventEmitter {
 
   constructor(start: () => Promise<ChildProcess>, signal?: AbortSignal) {
     super();
-    signal?.addEventListener('abort', () => this.kill('SIGTERM'), { once: true });
+    if (signal?.aborted) this.killed = true;
+    else signal?.addEventListener('abort', () => this.kill('SIGTERM'), { once: true });
     start().then(
       (child) => {
         this.child = child;
         if (this.killed) child.kill('SIGTERM');
+        // ssh が先に終わったあとに書くと EPIPE になる。受け皿が無いとプロセスごと落ちるので、ここで受ける（終わりは exit で伝わる）
+        child.stdin!.on('error', () => {});
         this.stdin.pipe(child.stdin!);
         child.stdout!.pipe(this.stdout);
-        child.on('error', (e) => this.emit('error', e));
+        child.on('error', (e) => this.emitError(e));
         child.on('exit', (code, sig) => {
           this.exitCode = code;
           this.signalCode = sig;
@@ -191,10 +229,16 @@ class RemoteProcess extends EventEmitter {
       (e: Error) => {
         this.exitCode = 1;
         this.stdout.end();
-        this.emit('error', e);
+        this.emitError(e);
         this.emit('exit', 1, null);
       },
     );
+  }
+
+  /** 'error' は聞き手がいないと投げられてプロセスごと落ちるので、いないときは記録だけにする */
+  private emitError(e: Error): void {
+    if (this.listenerCount('error')) this.emit('error', e);
+    else console.error(`[iris] 機器の上の頭を起こせなかった: ${e.message}`);
   }
 
   kill(signal: NodeJS.Signals): boolean {

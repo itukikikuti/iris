@@ -12,6 +12,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { AccountStore, linkInto, type AccountMeta } from '../../shared/accounts.ts';
 import type { IrisHost } from '../../shared/plugin.ts';
+import { clockText } from '../../shared/term.ts';
 import type { UsageSnapshot, UsageWindow } from '../../shared/types.ts';
 import { checkUsage as checkUsageProbe } from './usage.ts';
 
@@ -110,8 +111,7 @@ function resetText(at: string | number | undefined): string {
   if (at === undefined || at === null || at === '') return '?';
   const d = new Date(typeof at === 'number' ? (at < 1e12 ? at * 1000 : at) : at);
   if (Number.isNaN(d.getTime())) return String(at);
-  const hm = d.toLocaleTimeString('ja-JP', { hour: 'numeric', minute: '2-digit', hour12: false });
-  return d.getTime() - Date.now() < 20 * 3600_000 ? hm : `${d.getMonth() + 1}/${d.getDate()} ${hm}`;
+  return clockText(d);
 }
 
 function toWindow(raw: any, label: string): UsageWindow | undefined {

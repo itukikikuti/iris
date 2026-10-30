@@ -3,6 +3,7 @@ import type {
   CheckResult,
   Device,
   EffortLevel,
+  LoginState,
   ModelChoice,
   ModelSetting,
   PluginInfo,
@@ -17,15 +18,6 @@ import type {
 import { loadPref, savePref } from './util.ts';
 
 export class UnauthorizedError extends Error {}
-
-/** 画面からの Claude のログインの様子 */
-export interface LoginState {
-  status: 'idle' | 'starting' | 'waiting' | 'checking' | 'done' | 'error';
-  url?: string;
-  /** URL の先で入れるコード（Codex のように、iris が出したコードを URL の先で入れる頭） */
-  code?: string;
-  message?: string;
-}
 
 export const getToken = () => loadPref('token');
 export const setToken = (t: string) => savePref('token', t);
@@ -66,7 +58,6 @@ export const api = {
     req<{ result: 'started' | 'queued' }>('POST', '/api/main/message', { text, files }),
   setMainClaudeModel: (m: { kind: string; name: string; label: string }) => req<SessionMeta>('POST', '/api/main/claude-model', m),
   setSessionClaudeModel: (id: string, m: { kind: string; name: string; label: string }) => req<SessionMeta>('POST', `/api/sessions/${id}/claude-model`, m),
-  setMainModel: (modelId: string) => req<SessionMeta>('POST', '/api/main/model', { modelId }),
   setEffort: (id: string, effort: EffortLevel | null) => req<SessionMeta>('POST', `/api/sessions/${id}/effort`, { effort }),
   stop: (id: string) => req<{ ok: boolean }>('POST', `/api/sessions/${id}/stop`),
   sendMessage: (id: string, text: string, files?: string[]) =>
@@ -75,7 +66,6 @@ export const api = {
     req<SessionResult>('POST', `/api/results/${sessionId}/answer`, { text, files }),
   seenResult: (sessionId: string) => req<{ ok: boolean }>('POST', `/api/results/${sessionId}/seen`),
   finishTodo: (id: string, text: string, files?: string[]) => req<Todo>('POST', `/api/todos/${id}/done`, { text, files }),
-  upload: uploadFile,
   deviceKey: () => req<{ publicKey: string }>('GET', '/api/devices/key'),
   addDevice: (d: Partial<Device>) => req<Device>('POST', '/api/devices', d),
   updateDevice: (id: string, d: Partial<Device>) => req<Device>('PUT', `/api/devices/${id}`, d),
@@ -97,7 +87,8 @@ export const api = {
   prepareDevices: (plugin: string) => req<Record<string, string>>('POST', `/api/plugins/${plugin}/prepare-devices`),
   savePluginSettings: (plugin: string, values: Record<string, string>) => req<PluginInfo[]>('PUT', `/api/plugins/${plugin}/settings`, values),
   settings: () => req<Settings>('GET', '/api/settings'),
-  saveSettings: (s: Settings) => req<Settings>('PUT', '/api/settings', s),
+  // workDefault はここでは変えない（saveWorkDefault で変える）
+  saveSettings: (s: Pick<Settings, 'models' | 'defaultModelId'>) => req<Settings>('PUT', '/api/settings', s),
   saveWorkDefault: (w: NonNullable<Settings['workDefault']> & { kind?: string; name?: string; label?: string }) => req<Settings>('PUT', '/api/settings/work-default', w),
   checkModel: (model: ModelSetting) => req<CheckResult>('POST', '/api/settings/check-model', { model }),
   listModels: (kind: string) => req<{ ok: boolean; models: ModelChoice[]; message?: string }>('GET', `/api/settings/models/${encodeURIComponent(kind)}`),
@@ -112,26 +103,76 @@ export function onServerEvent(fn: Listener): () => void {
   return () => listeners.delete(fn);
 }
 
-let source: EventSource | null = null;
+const reconnectListeners = new Set<() => void>();
 
-/** サーバーからの知らせを受け取り続ける（切れたら自動で繋ぎ直す） */
+/** 切れていたのが繋ぎ直されたときに呼ぶ（切れていた間の動きを取り直すため）。最初に繋がったときは呼ばない */
+export function onReconnect(fn: () => void): () => void {
+  reconnectListeners.add(fn);
+  return () => reconnectListeners.delete(fn);
+}
+
+let reopen: (() => void) | null = null;
+
+/** 合言葉を変えたときなどに、新しい合言葉で繋ぎ直す */
+export function reconnectEvents(): void {
+  reopen?.();
+}
+
+/**
+ * サーバーからの知らせを受け取り続ける（切れたら繋ぎ直す）。
+ * EventSource は、200 以外が返る（Cloudflare の 502、合言葉違いの 401 など）と自分では繋ぎ直さずに止まるので、
+ * 止まったら間を空けながらこちらで繋ぎ直す。画面に戻ってきたとき（スマホで裏から戻る）もすぐ繋ぎ直す
+ */
 export function connectEvents(onStatus: (online: boolean) => void): () => void {
-  const token = getToken();
-  source?.close();
-  const es = new EventSource(`/api/events${token ? `?token=${encodeURIComponent(token)}` : ''}`);
-  source = es;
-  es.onopen = () => onStatus(true);
-  es.onerror = () => onStatus(false);
-  es.onmessage = (m) => {
-    let ev: ServerEvent;
-    try {
-      ev = JSON.parse(m.data);
-    } catch {
-      return;
-    }
-    for (const l of listeners) l(ev);
+  let es: EventSource | null = null;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let delay = 1000;
+  let opened = false;
+  let stopped = false;
+  const open = () => {
+    clearTimeout(timer);
+    es?.close();
+    const token = getToken();
+    const cur = new EventSource(`/api/events${token ? `?token=${encodeURIComponent(token)}` : ''}`);
+    es = cur;
+    cur.onopen = () => {
+      delay = 1000;
+      onStatus(true);
+      if (opened) for (const l of reconnectListeners) l();
+      opened = true;
+    };
+    cur.onerror = () => {
+      onStatus(false);
+      if (cur.readyState !== EventSource.CLOSED || stopped || es !== cur) return;
+      timer = setTimeout(open, delay);
+      delay = Math.min(delay * 2, 30_000);
+    };
+    cur.onmessage = (m) => {
+      let ev: ServerEvent;
+      try {
+        ev = JSON.parse(m.data);
+      } catch {
+        return;
+      }
+      for (const l of listeners) l(ev);
+    };
   };
-  return () => es.close();
+  const onVisible = () => {
+    if (document.visibilityState === 'visible' && es?.readyState === EventSource.CLOSED) {
+      delay = 1000;
+      open();
+    }
+  };
+  document.addEventListener('visibilitychange', onVisible);
+  reopen = open;
+  open();
+  return () => {
+    stopped = true;
+    clearTimeout(timer);
+    document.removeEventListener('visibilitychange', onVisible);
+    if (reopen === open) reopen = null;
+    es?.close();
+  };
 }
 
 // ---- 通話 ----

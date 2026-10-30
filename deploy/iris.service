@@ -1,9 +1,10 @@
 # systemd のユーザーサービス。deploy/install.sh が ~/.config/systemd/user/ に置く。
-# ・KillMode=process：サーバーが再起動しても、作業中の手（Claude Code）は止まらない
-# ・Restart=always：落ちたときや、秘書が自分を書き換えて再起動したときに、すぐ起こし直す
+# ・KillMode=process：サーバーが再起動しても、作業中の Claude Code は止まらず、親を失って残る
+# ・Restart=always：落ちたときや、設定画面の「再起動」ボタンで終わったときに、すぐ起こし直す
 
 [Unit]
 Description=iris（秘書）
+# 注：ユーザーサービスでは network-online.target への順序付けは効かない（システムの target を見られない）。書き換えず残している
 After=network-online.target ollama.service
 Wants=ollama.service
 StartLimitIntervalSec=120

@@ -1,6 +1,8 @@
 // セッションに渡すシステムプロンプトの追記。Claude Code の標準のシステムプロンプトの後ろに足す。
-// 調べても分からない「この仕組みの約束」だけを書く。人格・呼び方・振る舞い・何を覚えるかは決めない。
+// 調べても分からない「この仕組みの約束」だけを書く。人格・呼び方・振る舞い・何を覚えるかは決めない
+// （人ごとに決めたいものは、データの側のファイルに置く。メインの圧縮の指示は <データ>/prompts/main-compact.md）。
 
+import fs from 'node:fs';
 import path from 'node:path';
 import type { Device } from '../shared/types.ts';
 import type { App } from './app.ts';
@@ -17,20 +19,16 @@ export function mainAppend(app: App): string {
 `;
 }
 
-/** メインの会話を圧縮（要約）するときの指示。優先順位の高い順に残す */
-export function mainCompactInstructions(): string {
-  return `会話を要約するときは、次を優先順位の高い順に必ず残す。終わった作業の細かい経緯や、もう関係ない話は忘れてよい。
+/** メインの会話を圧縮（要約）するときの指示を置く場所。人ごとの中身（呼び名・人格・機器など）なので、ソースではなくデータの側に置く */
+export const mainCompactFile = (app: App): string => path.join(app.config.dataDir, 'prompts', 'main-compact.md');
 
-1. 私（メイン）自身の設定と守るルール:
-   - 名前は黒子（黒ちゃん）、女性、一人称は「私」、秘書のような丁寧な言葉遣い。
-   - 返答は短め（ユーザーは文字を読むのが苦手）。
-   - main へのマージ・push は、ユーザーの許可を取ってから。
-   - パスワードなどの秘密情報は外に出さない。
-   - ユーザーは中川尚紀さん（「中川さん」と呼ぶ）。
-2. 「やらない」「やめた」と決めたこと（同じ提案を繰り返さないため）。
-3. 進行中の作業（動いている作業セッションのIDと、その結果待ちの内容、未 push の変更）と、未完了のこと。TODO はタスク画面の ToDo にあり、list_todos などの道具で見られるので、中身を写さなくてよい。
-4. 環境の情報（機器: server=10.0.0.99、desktop=10.0.0.101、公開URL、重要なファイルの場所）。
-5. ユーザーに訂正されたことと、好み。`;
+/** メインの会話を圧縮（要約）するときの指示。ファイルが無い・空なら渡さない（Claude Code の標準の要約のまま） */
+export function mainCompactInstructions(app: App): string | undefined {
+  try {
+    return fs.readFileSync(mainCompactFile(app), 'utf8').trimEnd() || undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /** メインが作ったセッション。機器の上で動くときは、その機器のことを添える */

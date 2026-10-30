@@ -11,26 +11,10 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { LoginState } from '../../shared/plugin.ts';
+import { plain, tail } from '../../shared/term.ts';
 
 /** 誰も貼らないまま放っておかれたら止める（別の端末で許可するのは時間がかかるので長め） */
 const TIMEOUT_MS = 10 * 60_000;
-
-/** 端末の飾り（色・カーソル移動など）を落とす */
-const plain = (s: string) =>
-  s
-    .replace(/\x1b\[\d*G/g, ' ')
-    .replace(/\x1b\][^\x07]*(\x07|\x1b\\)/g, '')
-    .replace(/\x1b\[[0-9;?>]*[ -/]*[@-~]/g, '')
-    .replace(/\r/g, '');
-
-/** 画面の終わりの数行 */
-const tail = (s: string) =>
-  s
-    .split('\n')
-    .map((l) => l.replace(/\s+/g, ' ').trim())
-    .filter(Boolean)
-    .slice(-8)
-    .join('\n');
 
 /** 同梱の Claude Code の場所 */
 export function bundledClaude(appDir: string): string | undefined {
@@ -137,6 +121,8 @@ export class ClaudeLogin {
     child.stdout!.on('data', read);
     child.stderr!.on('data', read);
     child.on('error', (e) => this.fail(`Claude Code を起動できませんでした: ${e.message}`));
+    // 子が先に終わったあとにコードを書くと EPIPE になる。受け皿が無いとプロセスごと落ちる
+    child.stdin?.on('error', () => {});
     child.on('close', (code) => {
       if (this.child !== child) return;
       this.child = undefined;
@@ -146,12 +132,16 @@ export class ClaudeLogin {
           this.codeSent ? 'コードが受け付けられませんでした。もう一度ログインしてください。' : `ログインが完了しないまま停止しました（終了コード ${code}）。\n${tail(plain(this.out))}`.trim(),
         );
       }
-      void authStatus(this.claude, this.env).then((s) => {
-        if (!s.loggedIn) return this.fail('ログイン情報が保存されませんでした。もう一度ログインしてください。');
-        this.state = { status: 'done', message: `ログインしました${s.email ? `（${s.email}）` : ''}` };
-        this.onDone(s);
-        this.onChange();
-      });
+      // 確かめる・登録する途中の失敗（その間にアカウントが消された等）で、プロセスごと落ちないように
+      authStatus(this.claude, this.env)
+        .then((s) => {
+          if (this.state.status === 'idle' || this.child) return; // 確かめている間に、やめた・やり直された
+          if (!s.loggedIn) return this.fail('ログイン情報が保存されませんでした。もう一度ログインしてください。');
+          this.onDone(s);
+          this.state = { status: 'done', message: `ログインしました${s.email ? `（${s.email}）` : ''}` };
+          this.onChange();
+        })
+        .catch((e: Error) => this.fail(`ログイン情報を保存できませんでした: ${e.message}`));
     });
     this.timer = setTimeout(() => {
       this.stop();

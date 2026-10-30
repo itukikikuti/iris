@@ -156,15 +156,20 @@ function CallInner({ sessionId }: { sessionId?: string }) {
     setError('');
     void callApi.warm();
     clog('発信');
+    // 準備の途中で失敗したときに片づけるもの（rig に入れる前は hangUp では片づかない）
+    const opened: { mic?: MediaStream | null; contexts: AudioContext[]; pcs: RTCPeerConnection[] } = { contexts: [], pcs: [] };
     try {
       const mic = engineRef.current === 'chrome' ? null : await navigator.mediaDevices.getUserMedia({
         audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
       });
       clog(`マイク取得OK: ${mic?.getAudioTracks().map((t) => t.label + '/' + t.readyState).join(',')}`);
+      opened.mic = mic;
       const rec = new AudioContext({ sampleRate: 16000 });
       const play = new AudioContext();
+      opened.contexts.push(rec, play);
       const audio = audioEl.current!;
       const { pcA, pcB, dest } = await openLoopback(mic, play, audio);
+      opened.pcs.push(pcA, pcB);
       clog('ループバック接続OK');
       const node = rec.createScriptProcessor(4096, 1, 1);
       const r: Rig = { mic, rec, node, play, dest, pcA, pcB, audio, chunks: [], recording: false, abort: new AbortController(), auto: false, floor: 0.005, lastVoice: 0, preroll: [] };
@@ -210,6 +215,11 @@ function CallInner({ sessionId }: { sessionId?: string }) {
       listen(r);
     } catch (e) {
       clog(`発信失敗: ${e instanceof Error ? e.stack : e}`);
+      if (!rig.current) {
+        opened.mic?.getTracks().forEach((t) => t.stop());
+        opened.contexts.forEach((c) => void c.close().catch(() => {}));
+        opened.pcs.forEach((pc) => pc.close());
+      }
       hangUp();
       setError(e instanceof Error ? `${e.name}: ${e.message}` : String(e));
     }

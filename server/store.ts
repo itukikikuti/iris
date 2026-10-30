@@ -10,7 +10,7 @@ const STATE_VERSION = 2;
 /** 今の形（v2）のセッション一覧か。v2 のセッションは必ず role と queue を持つ */
 function isCurrentSessions(file: string): boolean {
   const list = readJson<unknown>(file, undefined);
-  return Array.isArray(list) && list.every((s) => s && typeof s === 'object' && ['main', 'work'].includes((s as any).role) && Array.isArray((s as any).queue));
+  return Array.isArray(list) && list.every((s) => s && typeof s === 'object' && ['main', 'work'].includes((s as SessionMeta).role) && Array.isArray((s as SessionMeta).queue));
 }
 
 /**
@@ -57,9 +57,9 @@ export class Store extends EventEmitter {
     this.results = readJson(path.join(this.dir, 'results.json'), []);
     this.todos = readJson(path.join(this.dir, 'todos.json'), []);
     this.devices = readJson(path.join(this.dir, 'devices.json'), []);
-    const saved = readJson<any>(path.join(this.dir, 'usage.json'), {});
+    const saved = readJson<Record<string, UsageSnapshot> | UsageSnapshot | null>(path.join(this.dir, 'usage.json'), {});
     // 古い形（Claude だけの1件）は claude の分として引き継ぐ
-    this.usage = typeof saved?.at === 'string' ? { claude: saved } : saved ?? {};
+    this.usage = typeof saved?.at === 'string' ? { claude: saved as UsageSnapshot } : ((saved as Record<string, UsageSnapshot> | null) ?? {});
   }
 
   private save(name: 'sessions' | 'results' | 'todos' | 'devices'): void {
@@ -83,8 +83,13 @@ export class Store extends EventEmitter {
     this.emit('change');
   }
 
+  /** ID で探す。ID の頭だけでも、当てはまるのが1つだけなら見つける（空や、いくつにも当てはまるものは見つからない扱い） */
   session(id: string): SessionMeta | undefined {
-    return this.sessions.find((s) => s.id === id || s.id.startsWith(id));
+    if (!id) return undefined;
+    const exact = this.sessions.find((s) => s.id === id);
+    if (exact) return exact;
+    const hits = this.sessions.filter((s) => s.id.startsWith(id));
+    return hits.length === 1 ? hits[0] : undefined;
   }
 
   addSession(s: SessionMeta): SessionMeta {

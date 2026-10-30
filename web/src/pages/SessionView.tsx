@@ -28,13 +28,13 @@ import {
   type ServerEvent,
   type TurnData,
 } from "../../../shared/types.ts";
-import { api, onServerEvent } from "../api.ts";
+import { api, onReconnect, onServerEvent } from "../api.ts";
 import {
   AttachButton,
   AttachChips,
   useAttachments,
 } from "../components/Attachments.tsx";
-import { confirmDialog } from "../components/Dialog.tsx";
+import { alertDialog, confirmDialog } from "../components/Dialog.tsx";
 import { EffortPicker } from "../components/EffortPicker.tsx";
 import { Transcript, type SessionLookup } from "../transcript/Transcript.tsx";
 import { cx, dateTime, shortPath } from "../util.ts";
@@ -153,12 +153,23 @@ export function SessionView({
   const nearBottom = useRef(true);
   const firstPaint = useRef(true);
 
+  // 知らせの流れが切れていた間の動きは届かないので、繋ぎ直したら記録を取り直す
+  const [epoch, setEpoch] = useState(0);
+  useEffect(() => onReconnect(() => setEpoch((n) => n + 1)), []);
+  const loadedId = useRef<string | null>(null);
+
   useEffect(() => {
     // 読み込み中に届いた知らせは貯めておき、読み込み後に重ねる
     let buffer: LiveEvent[] | null = [];
-    setTurns(null);
+    // 前の読み込み（別のセッション・取り直し前）の返事が後から来ても使わない
+    let cancelled = false;
+    // 取り直しのときは、読み込み終わるまで今の記録を出したままにする
+    if (loadedId.current !== id) {
+      setTurns(null);
+      firstPaint.current = true;
+    }
+    loadedId.current = id;
     setErr("");
-    firstPaint.current = true;
     const off = onServerEvent((ev) => {
       if (
         (ev.type !== "turn-start" && ev.type !== "session-event") ||
@@ -170,7 +181,7 @@ export function SessionView({
         ev.event?.type === "system" &&
         ev.event.subtype === "thinking_tokens"
       ) {
-        setThinking(ev.event.estimated_tokens ?? null);
+        setThinking((ev.event.estimated_tokens as number | undefined) ?? null);
         return;
       }
       if (ev.type === "session-event" && ev.event?.type === "assistant")
@@ -181,19 +192,22 @@ export function SessionView({
     api
       .transcript(id)
       .then((d) => {
+        if (cancelled) return;
         let list = d.turns;
         for (const ev of buffer ?? []) list = applyEvent(list, ev);
         buffer = null;
         setTurns(list);
       })
       .catch((e) => {
+        if (cancelled) return;
         buffer = null;
         setErr((e as Error).message);
       });
     return () => {
+      cancelled = true;
       off();
     };
-  }, [id]);
+  }, [id, epoch]);
 
   useEffect(() => {
     const onScroll = () => {
@@ -266,7 +280,9 @@ export function SessionView({
       danger: true,
     });
     if (!ok) return;
-    await api.stop(meta.id).catch(() => {});
+    await api
+      .stop(meta.id)
+      .catch((e) => alertDialog({ title: "停止できませんでした", body: (e as Error).message }));
   };
 
   return (
@@ -496,7 +512,8 @@ function ReplyTools({
           onPick={(m) =>
             void (main
               ? api.setMainClaudeModel(m)
-              : api.setSessionClaudeModel(meta.id, m))
+              : api.setSessionClaudeModel(meta.id, m)
+            ).catch((e) => alertDialog({ title: "モデルを変更できませんでした", body: (e as Error).message }))
           }
           aria-label="モデル"
           title="モデル（次のメッセージから適用）"
@@ -505,7 +522,11 @@ function ReplyTools({
       {showEffort && (
         <EffortPicker
           value={meta.effort}
-          onChange={(v) => void api.setEffort(meta.id, v)}
+          onChange={(v) =>
+            void api
+              .setEffort(meta.id, v)
+              .catch((e) => alertDialog({ title: "エフォートを変更できませんでした", body: (e as Error).message }))
+          }
         />
       )}
     </>

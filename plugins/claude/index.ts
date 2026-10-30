@@ -11,7 +11,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
-import { query, type Options } from '@anthropic-ai/claude-agent-sdk';
+import { query, type Options, type PreToolUseHookInput, type SDKResultMessage, type StopHookInput } from '@anthropic-ai/claude-agent-sdk';
 import type { IrisHost, IrisPlugin, PluginTurn } from '../../shared/plugin.ts';
 import type { Device } from '../../shared/types.ts';
 import { accountEnv, addTokenAccount, configDir, migrateLegacyToken, prepareProfile, readToken, refreshAccountUsage, store } from './accounts.ts';
@@ -131,8 +131,10 @@ function options(t: PluginTurn, host: IrisHost): Options {
         PreToolUse: [
           {
             hooks: [
-              async (input: any) => {
-                const reason = t.hooks.toolUse(String(input.tool_name), input.tool_input);
+              async (input) => {
+                // PreToolUse にだけ付けているので、届くのは PreToolUse の入力
+                const { tool_name, tool_input } = input as PreToolUseHookInput;
+                const reason = t.hooks.toolUse(String(tool_name), tool_input);
                 return reason
                   ? { hookSpecificOutput: { hookEventName: 'PreToolUse' as const, permissionDecision: 'deny' as const, permissionDecisionReason: reason } }
                   : { continue: true };
@@ -155,8 +157,8 @@ function options(t: PluginTurn, host: IrisHost): Options {
       Stop: [
         {
           hooks: [
-            async (input: any) => {
-              const reason = t.hooks.stop(!!input.stop_hook_active);
+            async (input) => {
+              const reason = t.hooks.stop(!!(input as StopHookInput).stop_hook_active);
               return reason ? { decision: 'block' as const, reason } : { continue: true };
             },
           ],
@@ -415,7 +417,8 @@ export default plugin;
 async function checkClaude(model: string, env: Record<string, string>): Promise<{ ok: boolean; message: string }> {
   const abort = new AbortController();
   const timer = setTimeout(() => abort.abort(), 90_000);
-  let result: any;
+  // 失敗の結果には result の欄が無いが、あれば出す
+  let result: (SDKResultMessage & { result?: string }) | undefined;
   try {
     const q = query({
       prompt: 'Reply with exactly: ok',
@@ -429,7 +432,7 @@ async function checkClaude(model: string, env: Record<string, string>): Promise<
         stderr: () => {},
       },
     });
-    for await (const msg of q) if ((msg as any).type === 'result') result = msg;
+    for await (const msg of q) if (msg.type === 'result') result = msg;
   } catch (e) {
     return { ok: false, message: abort.signal.aborted ? '時間内に応答がありませんでした（ログインしていない可能性があります）' : `利用できません: ${(e as Error).message}` };
   } finally {

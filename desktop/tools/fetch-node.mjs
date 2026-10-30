@@ -1,5 +1,5 @@
 // 同梱する Node（Windows x64）を取ってきて vendor/node に置く。
-// 本体は Electron の node では動かさない（node:sqlite と .ts の型はぎに Node 24 が要る）。
+// 本体は Electron の node では動かさない（.ts をそのまま動かす型はぎに Node 24 が要る）。
 // Windows では PowerShell の Expand-Archive、それ以外では unzip を使う。
 
 import { spawnSync } from 'node:child_process';

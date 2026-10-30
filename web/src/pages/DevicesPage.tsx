@@ -294,7 +294,9 @@ function DeviceForm({ device, embedded, onDone }: { device?: Device; embedded?: 
     setBusy(true);
     setErr('');
     try {
-      const body = { ...f, port: f.port ? Number(f.port) : undefined };
+      const port = f.port.trim() ? Number(f.port) : undefined;
+      if (port !== undefined && !Number.isFinite(port)) throw new Error('ポートは数字で入力してください');
+      const body = { ...f, port };
       const saved = device ? await api.updateDevice(device.id, body) : await api.addDevice(body);
       // 保存したら、そのまま一度接続テストする（公開鍵がまだ登録されていなくても、結果に出るだけ）
       void api.checkDevice(saved.id).catch(() => {});

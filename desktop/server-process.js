@@ -2,7 +2,7 @@
 //
 // Linux では systemd がやっていたことを、このアプリが代わりにやる：
 //  - 落ちたら起こし直す（Restart=always の代わり）
-//  - 秘書が自分を書き換えて process.exit(0) したら、起こし直す（restart_self の受け皿）
+//  - 本体が process.exit(0) したら（設定画面の「再起動」ボタン）、起こし直す
 //  - すぐ落ちる失敗が続いたら、間隔を空ける（StartLimitBurst の代わり）
 //
 // Electron を読み込まないので、窓なしで単体で試せる。
@@ -27,9 +27,11 @@ function backoffMs(failures) {
  * @param {string} o.logFile  本体の出力を追記する先
  * @param {(line: string) => void} [o.onLog]
  * @param {(info: {code: number|null, signal: string|null, failures: number, wait: number}) => void} [o.onExit]
+ * @param {(info: {first: boolean}) => void} [o.onStart]  起こすたびに呼ぶ（first は、この見張りで最初に起こしたとき）
  * @param {NodeJS.ProcessEnv} [o.env]
  */
-export function createServerProcess({ appRoot, nodeExe, logFile, onLog = () => {}, onExit = () => {}, env = process.env }) {
+export function createServerProcess({ appRoot, nodeExe, logFile, onLog = () => {}, onExit = () => {}, onStart = () => {}, env = process.env }) {
+  let started = 0;
   let child = null;
   let mode = 'run'; // run | stopping | respawning
   let failures = 0;
@@ -65,6 +67,7 @@ export function createServerProcess({ appRoot, nodeExe, logFile, onLog = () => {
     child.stdout.on('data', (d) => say(String(d)));
     child.stderr.on('data', (d) => say(String(d)));
     child.on('error', (e) => say(`[iris] 起こせなかった: ${e.message}\n`));
+    onStart({ first: started++ === 0 });
     child.on('exit', (code, signal) => {
       child = null;
       if (mode === 'stopping') return;
@@ -133,7 +136,8 @@ export async function waitForServer(url, { timeoutMs = 90_000, intervalMs = 300 
   while (Date.now() < deadline) {
     try {
       const res = await fetch(url, { signal: AbortSignal.timeout(3000) });
-      if (res.ok) return;
+      // 401 は合言葉を決めているとき。本体は起きている（合言葉は画面で入れる）
+      if (res.ok || res.status === 401) return;
       last = `HTTP ${res.status}`;
     } catch (e) {
       last = e.message;

@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { CircleAlert, CircleCheck, ExternalLink, Loader2, Pencil, Plus, RefreshCw, Trash2, X } from 'lucide-react';
-import type { AccountInfo, CheckResult, ModelSetting, PluginInfo, UsageWindow } from '../../../shared/types.ts';
-import { api, type LoginState } from '../api.ts';
+import type { AccountInfo, CheckResult, LoginState, ModelSetting, PluginInfo, UsageWindow } from '../../../shared/types.ts';
+import { api } from '../api.ts';
 import { confirmDialog } from '../components/Dialog.tsx';
 import { ago, cx, usageLevel, usageWindowLabel } from '../util.ts';
 import { CopyButton, Disclosure, ErrorCallout, SavedNote, useFlash } from './settings/common.tsx';
@@ -257,13 +257,24 @@ function LoginFlow({ plugin: p, account, title, onDone, onClose }: { plugin: Plu
   // 進行中は状態を取りに行く（許可されるのを・コードの確認が終わるのを待つ）
   useEffect(() => {
     if (!active) return;
+    // 止めたあとに返ってきた古い様子で、表示を戻さない
+    let stopped = false;
     const t = setInterval(() => {
-      void api.loginState(p.id).then((s) => {
-        setState(s);
-        if (s.status === 'done') onDone();
-      });
+      api
+        .loginState(p.id)
+        .then((s) => {
+          if (stopped) return;
+          setState(s);
+          if (s.status === 'done') onDone();
+        })
+        .catch(() => {
+          // 一度取れなくても、次の回にまた見に行く
+        });
     }, 1500);
-    return () => clearInterval(t);
+    return () => {
+      stopped = true;
+      clearInterval(t);
+    };
   }, [active, p.id, onDone]);
 
   const close = async () => {
@@ -478,7 +489,9 @@ function PluginSettings({ plugin: p, onDone }: { plugin: PluginInfo; onDone: () 
   const [busy, setBusy] = useState(false);
   const [saved, flash] = useFlash();
   const [err, setErr] = useState('');
-  useEffect(() => setValues(p.values), [p.values]);
+  // 一覧を取り直すたびに p.values は別のものになる。中身が変わったときだけ入れ直す（書きかけを、ほかの操作で消さない）
+  const current = JSON.stringify(p.values);
+  useEffect(() => setValues(JSON.parse(current)), [current]);
   const dirty = p.settings.some((f) => (values[f.key] ?? '') !== (p.values[f.key] ?? ''));
   const save = async (e: FormEvent) => {
     e.preventDefault();

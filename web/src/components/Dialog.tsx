@@ -14,6 +14,8 @@ export interface ConfirmOptions {
   cancelLabel?: string;
   /** 削除など取り消せない操作なら true（実行ボタンが赤くなる） */
   danger?: boolean;
+  /** お知らせだけ（ボタンは 1 つ）。alertDialog が使う */
+  notice?: boolean;
 }
 
 interface Pending extends ConfirmOptions {
@@ -30,6 +32,11 @@ export function confirmDialog(options: ConfirmOptions): Promise<boolean> {
     current = { ...options, resolve };
     emit();
   });
+}
+
+/** window.alert の代わり（失敗のお知らせなど）。閉じるボタンだけ */
+export function alertDialog(options: { title: string; body?: ReactNode; closeLabel?: string }): Promise<void> {
+  return confirmDialog({ title: options.title, body: options.body, confirmLabel: options.closeLabel ?? '閉じる', notice: true }).then(() => undefined);
 }
 
 function settle(ok: boolean) {
@@ -67,7 +74,7 @@ function ConfirmModal({ dialog }: { dialog: Pending }) {
         e.preventDefault();
         settle(false);
       } else if (e.key === 'Tab') {
-        const items = [cancelRef.current, confirmRef.current].filter(Boolean) as HTMLElement[];
+        const items = [dialog.notice ? null : cancelRef.current, confirmRef.current].filter(Boolean) as HTMLElement[];
         const i = items.indexOf(document.activeElement as HTMLElement);
         e.preventDefault();
         items[(i + (e.shiftKey ? -1 : 1) + items.length) % items.length]?.focus();
@@ -97,13 +104,15 @@ function ConfirmModal({ dialog }: { dialog: Pending }) {
           </div>
         )}
         <div className="modal-actions">
-          <button ref={cancelRef} type="button" className="btn btn-secondary" onClick={() => settle(false)}>
-            {dialog.cancelLabel ?? 'キャンセル'}
-          </button>
+          {!dialog.notice && (
+            <button ref={cancelRef} type="button" className="btn btn-secondary" onClick={() => settle(false)}>
+              {dialog.cancelLabel ?? 'キャンセル'}
+            </button>
+          )}
           <button
             ref={confirmRef}
             type="button"
-            className={dialog.danger ? 'btn btn-danger-solid' : 'btn btn-primary'}
+            className={dialog.danger ? 'btn btn-danger-solid' : dialog.notice ? 'btn btn-secondary' : 'btn btn-primary'}
             onClick={() => settle(true)}
           >
             {dialog.confirmLabel ?? 'OK'}

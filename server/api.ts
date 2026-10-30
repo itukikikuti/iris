@@ -1,8 +1,10 @@
 // HTTPサーバー（Hono）。画面からの操作を受ける。
 
+import crypto from 'node:crypto';
 import path from 'node:path';
 import { readFile } from 'node:fs/promises';
 import { Hono } from 'hono';
+import { bodyLimit } from 'hono/body-limit';
 import { streamSSE } from 'hono/streaming';
 import { serve } from '@hono/node-server';
 import { serveStatic } from '@hono/node-server/serve-static';
@@ -11,18 +13,24 @@ import type { App } from './app.ts';
 import { APP_DIR, getSettings, saveSettings, saveWorkDefault } from './config.ts';
 import fs from 'node:fs';
 import { DEVICE_ID, checkConnection, ensureKey } from './devices.ts';
-import { readTurns } from './transcript.ts';
+import { contentOf, readTurns, type ContentBlock } from './transcript.ts';
 import { loadAsr, speakable, synthesize, transcribe } from './call.ts';
 import { answerResult, finishTodo } from './tools.ts';
 import { checkBody } from './self.ts';
-import { checkFiles, saveUpload, withAttachments } from './uploads.ts';
+import { MAX_UPLOAD_BYTES, checkFiles, saveUpload, withAttachments } from './uploads.ts';
 
-/** 記憶画面で開けるファイルの大きさ */
+/** 合言葉を、かかる時間で中身が漏れない形で比べる */
+function sameSecret(given: string | undefined, secret: string): boolean {
+  if (given === undefined) return false;
+  const a = crypto.createHash('sha256').update(given).digest();
+  const b = crypto.createHash('sha256').update(secret).digest();
+  return crypto.timingSafeEqual(a, b);
+}
 
 const WEB_DIST = path.relative(process.cwd(), path.join(APP_DIR, 'web', 'dist')) || '.';
 
 /** 画面から来た機器の登録を確かめて、保存する形にする */
-function toDevice(b: any): Omit<Device, 'createdAt'> {
+function toDevice(b: Record<string, unknown>): Omit<Device, 'createdAt'> {
   const str = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
   const id = str(b.id).toLowerCase();
   if (!DEVICE_ID.test(id)) throw new Error('名前は英小文字・数字・- で入力してください（先頭は英数字、32 文字まで）');
@@ -31,8 +39,9 @@ function toDevice(b: any): Omit<Device, 'createdAt'> {
   if (!os) throw new Error('OS は linux か windows を指定してください');
   const host = str(b.host);
   const user = str(b.user);
-  if (!/^[\w.:-]+$/.test(host)) throw new Error('ホストが空か、使えない文字が含まれています');
-  if (!/^[\w.$-]+$/.test(user)) throw new Error('ユーザーが空か、使えない文字が含まれています');
+  // 先頭が - だと ssh のオプションに化けるので、先頭は英数字か _ に限る
+  if (!/^[\w][\w.:-]*$/.test(host)) throw new Error('ホストが空か、使えない文字が含まれています（先頭は英数字）');
+  if (!/^[\w][\w.$-]*$/.test(user)) throw new Error('ユーザーが空か、使えない文字が含まれています（先頭は英数字）');
   const port = b.port ? Number(b.port) : undefined;
   if (port !== undefined && !(Number.isInteger(port) && port > 0 && port < 65536)) throw new Error('ポートが正しくありません');
   return {
@@ -80,13 +89,27 @@ export function startHttp(app: App): void {
   // 合言葉（設定されているときだけ）
   api.use('*', async (c, next) => {
     const token = app.config.authToken;
-    if (token && c.req.header('x-iris-token') !== token && c.req.query('token') !== token) {
+    if (token && !sameSecret(c.req.header('x-iris-token'), token) && !sameSecret(c.req.query('token'), token)) {
       return c.json({ error: 'アクセストークンが正しくありません' }, 401);
     }
     await next();
   });
 
-  api.onError((e, c) => c.json({ error: e.message }, 400));
+  // ほかのサイトの頁から、利用者のブラウザ経由で書き換えの要求を送らせない（CSRF）。
+  // ブラウザは Sec-Fetch-Site を必ず付ける。付けない呼び手（サーバーからの呼び出し・curl・別の入れ物の bot）は、これまでどおり通る
+  api.use('*', async (c, next) => {
+    const site = c.req.header('sec-fetch-site');
+    if (c.req.method !== 'GET' && c.req.method !== 'HEAD' && (site === 'cross-site' || site === 'same-site')) {
+      return c.json({ error: 'ほかのサイトからのリクエストは受け付けません' }, 403);
+    }
+    await next();
+  });
+
+  // 失敗は画面にそのまま返す。入力の間違いだけでなく中の失敗（書き込めない等）もここに来るので、記録にも残す
+  api.onError((e, c) => {
+    console.error(`[iris] ${c.req.method} ${c.req.path}: ${e.message}`);
+    return c.json({ error: e.message }, 400);
+  });
 
   api.get('/state', (c) => c.json(app.state()));
 
@@ -125,7 +148,7 @@ export function startHttp(app: App): void {
   );
 
   // 画面から預かったファイルを置く。置いたパスを、そのままセッションへのメッセージに添える
-  api.post('/uploads', async (c) => {
+  api.post('/uploads', bodyLimit({ maxSize: MAX_UPLOAD_BYTES + 1024 * 1024, onError: (c) => c.json({ error: 'ファイルが大きすぎます。32MB まで添付できます' }, 413) }), async (c) => {
     const file = (await c.req.parseBody()).file;
     if (!(file instanceof File)) throw new Error('ファイルが見つかりません');
     return c.json(await saveUpload(app.config, file));
@@ -188,7 +211,8 @@ export function startHttp(app: App): void {
     }
     const s = app.store.session(String(b.sessionId));
     if (!s) throw new Error('セッションが見つかりません');
-    const from = s.turns + 1 + (s.status === 'running' ? s.queue.length : 0);
+    // 動いている最中に届いたものは、待っている分とまとめて次の1ターンになる。どちらでも返事は次のターンから
+    const from = s.turns + 1;
     app.runner.send(s.id, { text, source: 'user', at });
     return c.json({ id: s.id, from });
   });
@@ -201,9 +225,9 @@ export function startHttp(app: App): void {
     const text = turns
       .flatMap((t) => t.events)
       .filter((ev) => ev.type === 'assistant' && !ev.parent_tool_use_id)
-      .flatMap((ev) => (ev.message?.content ?? []).filter((x: any) => x.type === 'text' && x.text?.trim()).map((x: any) => x.text.trim()))
+      .flatMap((ev) => ((contentOf(ev) ?? []) as ContentBlock[]).filter((x) => x.type === 'text' && x.text?.trim()).map((x) => x.text!.trim()))
       .join('\n');
-    return c.json({ done: s.status !== 'running' && s.turns >= from && !s.queue?.length, text });
+    return c.json({ done: s.status !== 'running' && s.turns >= from && !s.queue.length, text });
   });
 
   api.post('/main/model', async (c) => {
@@ -212,7 +236,7 @@ export function startHttp(app: App): void {
   });
 
   // モデルを種類とモデル名で指す。設定に無ければ足して、そのモデルの id を返す
-  const ensureModelId = (body: any): string => {
+  const ensureModelId = (body: { kind?: unknown; name?: unknown; label?: unknown }): string => {
     const kind = String(body.kind ?? '').trim() || 'claude';
     const name = String(body.name ?? '').trim();
     let m = app.config.models.find((x) => x.kind === kind && x.name === name);
@@ -405,7 +429,6 @@ export function startHttp(app: App): void {
     return c.json(results);
   });
 
-  // 設定
   // 設定
   api.get('/settings', (c) => c.json(getSettings(app.config)));
   api.put('/settings', async (c) => {

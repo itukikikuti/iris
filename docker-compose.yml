@@ -34,6 +34,12 @@ services:
       - 'host.docker.internal:host-gateway'
     depends_on:
       - ollama
+    # 入れ物の記録（docker logs）が際限なく溜まらないように
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: '5'
 
   ollama:
     image: ollama/ollama:0.35.1
@@ -42,6 +48,12 @@ services:
     # 外には出さない（iris からだけ使う。機器の上のセッションには、iris が SSH 越しに転送する）
     volumes:
       - ollama:/root/.ollama
+    # 入れ物の記録（docker logs）が際限なく溜まらないように
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: '5'
 
 volumes:
   ollama:

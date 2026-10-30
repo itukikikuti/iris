@@ -7,17 +7,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { IrisHost } from '../../shared/plugin.ts';
 import type { UsageSnapshot } from '../../shared/types.ts';
+import { plain } from '../../shared/term.ts';
 import { bundledClaude } from './login.ts';
-
-/** 端末の飾り（色・カーソル移動など）を落とす。login.ts と同じやり方 */
-function plain(s: string): string {
-  return s
-    .replace(/\x1b\[\d*G/g, ' ')
-    .replace(/\x1b\][^\x07]*(\x07|\x1b\\)/g, '')
-    .replace(/\x1b\[[0-9;?>]*[ -/]*[@-~]/g, '')
-    .replace(/\x1b[78=>]/g, '')
-    .replace(/\r/g, '');
-}
 
 /** 専用の置き場所（本物の設定とは分ける）。初めてのときだけ、面談（テーマ選び）とフォルダの信頼を素通りさせておく */
 function bootstrap(cfgDir: string, cwd: string): void {
@@ -121,24 +112,33 @@ async function run(host: IrisHost, token: string): Promise<UsageSnapshot | undef
       if (snap?.session && snap?.week) finish(snap);
     });
     child.on('error', () => finish(undefined));
+    // 子が先に終わったあとに書くと EPIPE になる。受け皿が無いとプロセスごと落ちる
+    child.stdin.on('error', () => {});
     child.on('exit', () => finish(askedUsage ? parseUsage(plain(acc)) : undefined));
   });
 }
 
-let inFlight: Promise<UsageSnapshot | undefined> | null = null;
+/** トークンごとの、動いている確認 */
+const inFlight = new Map<string, Promise<UsageSnapshot | undefined>>();
+/** 確認の置き場所（usage-check）は1つなので、別のトークンの確認は前のが終わってから順に動かす */
+let queue: Promise<unknown> = Promise.resolve();
 
-/** 同時に何件呼ばれても、起こすのは1つだけ */
+/** 同じトークンで同時に何件呼ばれても、起こすのは1つだけ。別のトークンの結果を取り違えない */
 export function checkUsage(host: IrisHost, token: string | undefined): Promise<UsageSnapshot | undefined> {
   if (!token) return Promise.resolve(undefined);
-  if (!inFlight) {
-    inFlight = run(host, token)
+  let p = inFlight.get(token);
+  if (!p) {
+    p = queue
+      .then(() => run(host, token))
       .catch((e) => {
         console.log(`[iris] 利用枠の確認に失敗: ${(e as Error).message}`);
         return undefined;
       })
       .finally(() => {
-        inFlight = null;
+        inFlight.delete(token);
       });
+    inFlight.set(token, p);
+    queue = p;
   }
-  return inFlight;
+  return p;
 }

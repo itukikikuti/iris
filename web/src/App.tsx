@@ -5,7 +5,7 @@ import { Link, Route, Router, Switch, useLocation } from 'wouter';
 import { useHashLocation } from 'wouter/use-hash-location';
 import { Eye, EyeOff, Inbox, Layers, Loader2, MessageSquare, Phone, RefreshCw, Settings as SettingsIcon, CircleAlert } from 'lucide-react';
 import type { UsageSnapshot, UsageWindow } from '../../shared/types.ts';
-import { UnauthorizedError, api, connectEvents, getToken, onServerEvent, setToken } from './api.ts';
+import { UnauthorizedError, api, connectEvents, getToken, onServerEvent, reconnectEvents, setToken } from './api.ts';
 import { MainPage, SessionView } from './pages/SessionView.tsx';
 import { SessionsPage } from './pages/SessionsPage.tsx';
 import { CallPage } from './pages/CallPage.tsx';
@@ -18,24 +18,20 @@ import { ago, cx, usageLevel, usageWindowLabel } from './util.ts';
 function useAppState() {
   const qc = useQueryClient();
   const [online, setOnline] = useState(false);
-  const [epoch, setEpoch] = useState(0);
   const query = useQuery({ queryKey: ['state'], queryFn: api.state, staleTime: Infinity, retry: false });
-  useEffect(
-    () =>
-      onServerEvent((ev) => {
-        if (ev.type === 'state') qc.setQueryData(['state'], ev.state);
-      }),
-    [qc],
-  );
-  // epoch が変わるたびに繋ぎ直す（ログインし直したとき、切れたままのとき）
-  useEffect(() => connectEvents(setOnline), [epoch]);
-  // EventSource は HTTP のエラー（401・502 など）で閉じると自分では繋ぎ直さないので、切れたままなら作り直す
+  // 切れたときの繋ぎ直しは connectEvents の側がする（401・502 で止まったときも、間を空けて繋ぎ直す）
   useEffect(() => {
-    if (online) return;
-    const timer = setInterval(() => setEpoch((n) => n + 1), 10_000);
-    return () => clearInterval(timer);
-  }, [online]);
-  return { ...query, online, reconnect: () => setEpoch((n) => n + 1) };
+    const off = onServerEvent((ev) => {
+      if (ev.type === 'state') qc.setQueryData(['state'], ev.state);
+    });
+    const close = connectEvents(setOnline);
+    return () => {
+      off();
+      close();
+    };
+  }, [qc]);
+  // ログインし直したとき・再試行のときは、新しいアクセストークンですぐ繋ぎ直す
+  return { ...query, online, reconnect: reconnectEvents };
 }
 
 /** 少しの間だけ切れたときは知らせない（読み込み直後のちらつきを防ぐ） */
