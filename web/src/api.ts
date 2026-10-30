@@ -37,9 +37,9 @@ async function req<T>(method: string, url: string, body?: unknown): Promise<T> {
     headers: { 'content-type': 'application/json', ...(token ? { 'x-iris-token': token } : {}) },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
-  if (res.status === 401) throw new UnauthorizedError('合言葉が必要');
+  if (res.status === 401) throw new UnauthorizedError('アクセストークンが必要です');
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error ?? `HTTP ${res.status}`);
+  if (!res.ok) throw new Error(data.error ?? `サーバーエラーが発生しました（${res.status}）`);
   return data as T;
 }
 
@@ -53,9 +53,9 @@ export async function uploadFile(file: File): Promise<UploadedFile> {
     headers: token ? { 'x-iris-token': token } : {},
     body,
   });
-  if (res.status === 401) throw new UnauthorizedError('合言葉が必要');
+  if (res.status === 401) throw new UnauthorizedError('アクセストークンが必要です');
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error ?? `HTTP ${res.status}`);
+  if (!res.ok) throw new Error(data.error ?? `サーバーエラーが発生しました（${res.status}）`);
   return data as UploadedFile;
 }
 
@@ -145,7 +145,7 @@ export const callApi = {
   stt: async (pcm: Float32Array, signal: AbortSignal): Promise<string> => {
     const res = await fetch('/api/call/stt', { method: 'POST', headers: authHeaders(), body: pcm as unknown as BodyInit, signal });
     const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(data.error ?? `HTTP ${res.status}`);
+    if (!res.ok) throw new Error(data.error ?? `サーバーエラーが発生しました（${res.status}）`);
     return data.text as string;
   },
   tts: async (text: string, signal: AbortSignal): Promise<ArrayBuffer> => {
