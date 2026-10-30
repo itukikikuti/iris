@@ -1,5 +1,6 @@
 // HTTPサーバー（Hono）。画面からの操作を受ける。
 
+import crypto from 'node:crypto';
 import path from 'node:path';
 import { readFile } from 'node:fs/promises';
 import { Hono } from 'hono';
@@ -17,7 +18,13 @@ import { answerResult, finishTodo } from './tools.ts';
 import { checkBody } from './self.ts';
 import { checkFiles, saveUpload, withAttachments } from './uploads.ts';
 
-/** 記憶画面で開けるファイルの大きさ */
+/** 合言葉を、かかる時間で中身が漏れない形で比べる */
+function sameSecret(given: string | undefined, secret: string): boolean {
+  if (given === undefined) return false;
+  const a = crypto.createHash('sha256').update(given).digest();
+  const b = crypto.createHash('sha256').update(secret).digest();
+  return crypto.timingSafeEqual(a, b);
+}
 
 const WEB_DIST = path.relative(process.cwd(), path.join(APP_DIR, 'web', 'dist')) || '.';
 
@@ -31,8 +38,9 @@ function toDevice(b: any): Omit<Device, 'createdAt'> {
   if (!os) throw new Error('OS は linux か windows');
   const host = str(b.host);
   const user = str(b.user);
-  if (!/^[\w.:-]+$/.test(host)) throw new Error('ホストが空か、使えない文字がある');
-  if (!/^[\w.$-]+$/.test(user)) throw new Error('ユーザーが空か、使えない文字がある');
+  // 先頭が - だと ssh のオプションに化けるので、先頭は英数字か _ に限る
+  if (!/^[\w][\w.:-]*$/.test(host)) throw new Error('ホストが空か、使えない文字がある（先頭は英数字）');
+  if (!/^[\w][\w.$-]*$/.test(user)) throw new Error('ユーザーが空か、使えない文字がある（先頭は英数字）');
   const port = b.port ? Number(b.port) : undefined;
   if (port !== undefined && !(Number.isInteger(port) && port > 0 && port < 65536)) throw new Error('ポートが不正');
   return {
@@ -80,8 +88,18 @@ export function startHttp(app: App): void {
   // 合言葉（設定されているときだけ）
   api.use('*', async (c, next) => {
     const token = app.config.authToken;
-    if (token && c.req.header('x-iris-token') !== token && c.req.query('token') !== token) {
+    if (token && !sameSecret(c.req.header('x-iris-token'), token) && !sameSecret(c.req.query('token'), token)) {
       return c.json({ error: '合言葉が違う' }, 401);
+    }
+    await next();
+  });
+
+  // ほかのサイトの頁から、利用者のブラウザ経由で書き換えの要求を送らせない（CSRF）。
+  // ブラウザは Sec-Fetch-Site を必ず付ける。付けない呼び手（サーバーからの呼び出し・curl・別の入れ物の bot）は、これまでどおり通る
+  api.use('*', async (c, next) => {
+    const site = c.req.header('sec-fetch-site');
+    if (c.req.method !== 'GET' && c.req.method !== 'HEAD' && (site === 'cross-site' || site === 'same-site')) {
+      return c.json({ error: 'ほかのサイトからの要求は受けない' }, 403);
     }
     await next();
   });

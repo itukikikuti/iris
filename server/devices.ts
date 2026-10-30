@@ -75,6 +75,8 @@ function sshArgs(dataDir: string, d: Device, extra: string[] = []): string[] {
     '-o', 'ServerAliveCountMax=4',
     '-p', String(d.port || 22),
     ...extra,
+    // ここから先はオプションとして読ませない（- で始まる名前が ssh のオプションに化けないように）
+    '--',
     `${d.user}@${d.host}`,
   ];
 }
@@ -139,7 +141,14 @@ function linuxScript(l: Launch): string {
   return `${lines.join('\n')}\n`;
 }
 
+/** バッチファイルは行ごとに読まれるので、値に改行が入ると続きが別のコマンドとして動いてしまう。そういう値は断る */
+function assertOneLine(l: Launch): void {
+  const values = [l.program, l.cwd ?? '', ...l.args, ...Object.values(l.env), ...Object.values(l.envFiles ?? {})];
+  if (values.some((v) => /[\r\n\0]/.test(v))) throw new Error('Windows の機器へは、改行を含む値（作業フォルダ・引数・環境変数）を渡せない');
+}
+
 function windowsScript(l: Launch): string {
+  assertOneLine(l);
   const winPath = (f: string) => f.replace(/\//g, '\\');
   const lines = [
     '@echo off',
