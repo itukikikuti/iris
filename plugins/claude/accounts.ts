@@ -73,19 +73,24 @@ export function accountEnv(host: IrisHost, base: Record<string, string>, acc: Ac
   return env;
 }
 
-/** 前の形（プラグインの置き場所に token が1つ）を、トークンのアカウント1つに移す */
+/**
+ * 前の形（プラグインの置き場所に token が1つ）を、トークンのアカウント1つに移す。
+ * 元の token は消さずに残し、移したことを token.migrated に書いておく（二度移さないため）。
+ * 前の形のコードで起こし直しても、ログインがそのまま使えるように
+ */
 export function migrateLegacyToken(host: IrisHost): void {
   const legacy = path.join(host.home, 'token');
-  if (!fs.existsSync(legacy)) return;
+  const marker = path.join(host.home, 'token.migrated');
+  if (!fs.existsSync(legacy) || fs.existsSync(marker)) return;
   const s = store(host);
   const token = fs.readFileSync(legacy, 'utf8').trim();
   if (token) {
     const { id } = s.reserve();
     fs.writeFileSync(tokenFile(host, id), token, { mode: 0o600 });
     s.add({ id, label: 'トークン', kind: 'token' });
+    fs.writeFileSync(marker, `${id}\n`, { mode: 0o600 });
     console.log('[iris] Claude のトークンを、アカウント1つに移した');
   }
-  fs.rmSync(legacy, { force: true });
 }
 
 /** トークンを貼って、トークンのアカウントを足す */

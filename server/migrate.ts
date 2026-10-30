@@ -26,6 +26,14 @@ export function moveLegacyHome(): string {
   }
 }
 
+function lstatOrUndefined(p: string): fs.Stats | undefined {
+  try {
+    return fs.lstatSync(p);
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * 頭をプラグインに分ける前のログインの置き場所から、プラグインの置き場所へ移す。
  *   Claude のトークン: <データ>/secrets.json の claudeToken → <データ>/plugins/claude/token
@@ -42,7 +50,8 @@ export function moveLegacyLogins(dataDir: string): void {
         fs.writeFileSync(claudeToken, token.trim(), { mode: 0o600 });
         console.log('[iris] Claude のトークンを、Claude プラグインの置き場所へ移した');
       }
-      fs.rmSync(secrets, { force: true });
+      // 消さずに名前を変えて残す（トークン以外のものが入っていても失わないように）
+      fs.renameSync(secrets, `${secrets}.migrated`);
     }
   } catch (e) {
     console.error(`[iris] Claude のトークンを移せなかった: ${(e as Error).message}`);
@@ -56,8 +65,18 @@ export function moveLegacyLogins(dataDir: string): void {
       console.log('[iris] Codex のログインを、Codex プラグインの置き場所へ移した');
     }
     // Codex は会話の記録の場所を、以前の置き場所のままで覚えている。以前の場所から新しい場所へつないでおく（続きから再開できるように）
-    if (fs.existsSync(newCodex) && !fs.existsSync(oldCodex)) {
-      fs.symlinkSync(path.relative(dataDir, newCodex), oldCodex, process.platform === 'win32' ? 'junction' : 'dir');
+    // existsSync はリンクの先をたどるので、リンク自体があるかは lstat で見る。先が切れていても、新しい場所を指すリンクならそのまま
+    // （新しい場所の側が切れていれば、Codex プラグインが読み込みのときに張り直す）
+    const link = lstatOrUndefined(oldCodex);
+    const want = path.relative(dataDir, newCodex);
+    // （Windows の近道は読み返すと書き方が変わることがあるので、切れているときだけ張り直す）
+    const differs = !!link?.isSymbolicLink() && path.resolve(dataDir, fs.readlinkSync(oldCodex)) !== path.resolve(newCodex);
+    if (differs && (process.platform !== 'win32' || !fs.existsSync(oldCodex))) {
+      fs.unlinkSync(oldCodex);
+      fs.symlinkSync(want, oldCodex, process.platform === 'win32' ? 'junction' : 'dir');
+      console.log('[iris] Codex の以前の置き場所のリンクを、新しい場所へ張り直した');
+    } else if (!link && lstatOrUndefined(newCodex)) {
+      fs.symlinkSync(want, oldCodex, process.platform === 'win32' ? 'junction' : 'dir');
     }
   } catch (e) {
     console.error(`[iris] Codex のログインを移せなかった: ${(e as Error).message}`);

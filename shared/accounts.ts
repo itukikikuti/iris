@@ -9,6 +9,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { readJsonFile, writeJsonFile } from './jsonfile.ts';
 import type { UsageSnapshot } from './types.ts';
 
 export interface AccountMeta {
@@ -40,19 +41,15 @@ export class AccountStore {
     this.root = path.join(home, 'accounts');
   }
 
+  /** 壊れていたら、元の中身を残したうえで空として読む（readJsonFile） */
   private read(): AccountsFile {
-    try {
-      const j = JSON.parse(fs.readFileSync(this.file, 'utf8'));
-      return { active: j.active, accounts: Array.isArray(j.accounts) ? j.accounts : [] };
-    } catch {
-      return { accounts: [] };
-    }
+    const j = readJsonFile<Partial<AccountsFile> | null>(this.file, null);
+    return { active: j?.active, accounts: Array.isArray(j?.accounts) ? j.accounts : [] };
   }
 
+  /** メールアドレスや使用量が入るので、本人だけが読めるようにする */
   private write(data: AccountsFile): void {
-    fs.mkdirSync(path.dirname(this.file), { recursive: true });
-    fs.writeFileSync(`${this.file}.tmp`, `${JSON.stringify(data, null, 2)}\n`);
-    fs.renameSync(`${this.file}.tmp`, this.file);
+    writeJsonFile(this.file, data, { mode: 0o600, trailingNewline: true });
   }
 
   list(): AccountMeta[] {
@@ -108,11 +105,12 @@ export class AccountStore {
 
   /** 登録を消し、フォルダ（ログイン）も消す */
   remove(id: string): void {
+    const dir = this.dir(id);
     const d = this.read();
     d.accounts = d.accounts.filter((a) => a.id !== id);
     if (d.active === id) d.active = d.accounts[0]?.id;
     this.write(d);
-    fs.rmSync(this.dir(id), { recursive: true, force: true });
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 
   /** 登録しないまま終わった、新しいアカウントのフォルダを片づける */
@@ -121,23 +119,40 @@ export class AccountStore {
   }
 }
 
-/** リンクを張る（Windows はフォルダの近道）。もう同じ先を指していれば何もしない。中身のあるフォルダがあれば、上書きしない */
+/** link から見た target の相対パス（データの置き場所ごと動かしても、docker の中と外でパスが違っても、切れないように） */
+function relTarget(target: string, link: string): string {
+  return path.relative(path.dirname(path.resolve(link)), path.resolve(target)) || '.';
+}
+
+/** フォルダへのリンクを張る（Windows はフォルダの近道）。target は相対で書く */
+export function symlinkDir(target: string, link: string): void {
+  fs.symlinkSync(relTarget(target, link), link, process.platform === 'win32' ? 'junction' : 'dir');
+}
+
+/**
+ * リンクを張る。もう同じ先を指していれば何もしない（絶対パスで張った古いリンクは相対に張り直す。Windows の近道はいつも絶対パスなのでそのまま）。
+ * 切れたリンクや別の先を指すリンクは張り直す。中身のあるフォルダや普通のファイルがあれば、上書きしない（そのことを記録に残す）。
+ */
 export function linkInto(target: string, link: string): void {
+  let st: fs.Stats | undefined;
   try {
-    const st = fs.lstatSync(link);
-    if (st.isSymbolicLink()) {
-      if (path.resolve(path.dirname(link), fs.readlinkSync(link)) === path.resolve(target)) return;
-      fs.unlinkSync(link);
-    } else if (st.isDirectory() && fs.readdirSync(link).length === 0) {
-      fs.rmdirSync(link);
-    } else {
-      return;
-    }
-  } catch {
-    // 無ければ作る
+    st = fs.lstatSync(link);
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e;
+  }
+  if (st?.isSymbolicLink()) {
+    const cur = fs.readlinkSync(link);
+    const same = path.resolve(path.dirname(link), cur) === path.resolve(target);
+    if (same && (process.platform === 'win32' || !path.isAbsolute(cur))) return;
+    fs.unlinkSync(link);
+  } else if (st?.isDirectory() && fs.readdirSync(link).length === 0) {
+    fs.rmdirSync(link);
+  } else if (st) {
+    console.error(`[iris] ${link} に中身があるので、${target} へのリンクにしなかった`);
+    return;
   }
   fs.mkdirSync(path.dirname(link), { recursive: true });
-  fs.symlinkSync(target, link, process.platform === 'win32' ? 'junction' : 'dir');
+  symlinkDir(target, link);
 }
 
 /** JWT の中身（署名は確かめない。画面に出す名前を取るだけ） */

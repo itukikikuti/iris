@@ -16,7 +16,7 @@ import { fileURLToPath } from 'node:url';
 import { checkUsage as checkUsageProbe } from './usage.ts';
 import { Codex, type ThreadEvent, type ThreadItem, type ThreadOptions } from '@openai/codex-sdk';
 import type { IrisHost, IrisPlugin } from '../../shared/plugin.ts';
-import { activeHome, describeLogin, homeOf, migrateLegacyHome, prepareHome, store } from './accounts.ts';
+import { activeHome, describeLogin, homeOf, migrateLegacyHome, prepareHome, repairLegacyLink, store } from './accounts.ts';
 import { CodexLogin } from './login.ts';
 
 /** ターンの終わりに結果が無いときに頼む文（hook が使えない環境での頼み直しにも使う） */
@@ -126,7 +126,13 @@ const plugin: IrisPlugin = {
   kinds: [{ key: 'codex', label: 'Codex', placeholder: 'モデル（空なら既定。例: gpt-5.6）', nameOptional: true, effort: true }],
 
   setup(host) {
-    migrateLegacyHome(host);
+    // 移せなくても、プラグインは読み込む（ログインし直せば使える）
+    try {
+      migrateLegacyHome(host);
+      repairLegacyLink(host);
+    } catch (e) {
+      console.error(`[iris] Codex の前の形のログインを移せなかった: ${(e as Error).message}`);
+    }
   },
 
   /** 使うアカウントの利用枠（codex app-server のレート制限情報。ログインしていなければ取れない） */
@@ -216,6 +222,7 @@ const plugin: IrisPlugin = {
     },
     async remove(host, id) {
       store(host).remove(id);
+      repairLegacyLink(host);
       host.changed();
     },
     async rename(host, id, label) {

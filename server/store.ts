@@ -7,13 +7,31 @@ import { nowIso, readJson, writeJsonAtomic } from './util.ts';
 /** この版の保存の形。作り直す前（記憶の仕組みがあった頃）のセッション・タスク・目覚ましは、脇へ退けて使わない */
 const STATE_VERSION = 2;
 
-/** 以前の形の状態を legacy-*.json に退ける。セッションごとの記録（sessions/<ID>/）は履歴としてそのまま残る */
+/** 今の形（v2）のセッション一覧か。v2 のセッションは必ず role と queue を持つ */
+function isCurrentSessions(file: string): boolean {
+  const list = readJson<unknown>(file, undefined);
+  return Array.isArray(list) && list.every((s) => s && typeof s === 'object' && ['main', 'work'].includes((s as any).role) && Array.isArray((s as any).queue));
+}
+
+/**
+ * 以前の形の状態を legacy-*.json に退ける。セッションごとの記録（sessions/<ID>/）は履歴としてそのまま残る。
+ * 目印（version.json）が無くても、中身が今の形なら退けない（目印だけが消えたときに、今のデータを失わないように）。
+ * 退け先がもうあれば、時刻を付けた名前にして前のものも残す。
+ */
 function retireLegacy(dir: string): void {
   const marker = path.join(dir, 'version.json');
   if (readJson<{ version?: number }>(marker, {}).version === STATE_VERSION) return;
-  for (const name of ['sessions', 'tasks', 'wakeups']) {
-    const file = path.join(dir, `${name}.json`);
-    if (fs.existsSync(file)) fs.renameSync(file, path.join(dir, `legacy-${name}.json`));
+  const has = (name: string) => fs.existsSync(path.join(dir, `${name}.json`));
+  const sessions = path.join(dir, 'sessions.json');
+  const legacy = has('tasks') || has('wakeups') || (has('sessions') && !isCurrentSessions(sessions));
+  if (legacy) {
+    for (const name of ['sessions', 'tasks', 'wakeups']) {
+      const file = path.join(dir, `${name}.json`);
+      if (!fs.existsSync(file)) continue;
+      let to = path.join(dir, `legacy-${name}.json`);
+      if (fs.existsSync(to)) to = path.join(dir, `legacy-${name}-${Date.now()}.json`);
+      fs.renameSync(file, to);
+    }
   }
   writeJsonAtomic(marker, { version: STATE_VERSION });
 }

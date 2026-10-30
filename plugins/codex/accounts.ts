@@ -6,7 +6,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { AccountStore, jwtClaims, linkInto, type AccountMeta } from '../../shared/accounts.ts';
+import { AccountStore, jwtClaims, linkInto, symlinkDir, type AccountMeta } from '../../shared/accounts.ts';
 import type { IrisHost } from '../../shared/plugin.ts';
 
 export const store = (host: IrisHost) => new AccountStore(host.home);
@@ -59,12 +59,16 @@ function moveContents(from: string, to: string): void {
   fs.rmSync(from, { recursive: true, force: true });
 }
 
+/** 前の形の codex-home の場所（今はアカウントのフォルダへのリンク） */
+const legacyHome = (host: IrisHost) => path.join(host.home, 'codex-home');
+
 /**
  * 前の形（プラグインの置き場所に codex-home が1つ）を、アカウント1つに移す。
- * Codex は会話の記録の場所を前の場所のまま覚えているので、前の場所から新しい場所へリンクを残す
+ * Codex は会話の記録の場所を前の場所のまま覚えているので、前の場所から新しい場所へリンクを残す。
+ * 前の場所から動かしたらすぐ登録する（途中で失敗しても、ログインが登録されないまま宙に浮かないように）
  */
 export function migrateLegacyHome(host: IrisHost): AccountMeta | undefined {
-  const legacy = path.join(host.home, 'codex-home');
+  const legacy = legacyHome(host);
   if (!fs.existsSync(legacy) || fs.lstatSync(legacy).isSymbolicLink() || store(host).list().length) return undefined;
   if (!fs.existsSync(path.join(legacy, 'auth.json'))) return undefined;
   const s = store(host);
@@ -72,9 +76,34 @@ export function migrateLegacyHome(host: IrisHost): AccountMeta | undefined {
   const home = homeOf(host, id);
   fs.rmSync(home, { recursive: true, force: true });
   fs.renameSync(legacy, home);
+  const meta = s.add({ id, kind: 'chatgpt', ...describeLogin(home) });
   for (const name of SHARED) moveContents(path.join(home, name), sharedDir(host, name));
   prepareHome(host, home);
-  fs.symlinkSync(home, legacy, process.platform === 'win32' ? 'junction' : 'dir');
+  symlinkDir(home, legacy);
   console.log('[iris] Codex のログインを、アカウント1つに移した');
-  return s.add({ id, kind: 'chatgpt', ...describeLogin(home) });
+  return meta;
+}
+
+/**
+ * 前の場所のリンクを、生きているアカウントへ向け直す。
+ * 指していたアカウントが消された・絶対パスで張っていてずれた、などで切れたままにならないように（起動とアカウントを消したあとに呼ぶ）。
+ * 会話の記録は共有なので、どのアカウントへ向けても同じ記録が見える。アカウントが無ければリンクを外す
+ */
+export function repairLegacyLink(host: IrisHost): void {
+  const legacy = legacyHome(host);
+  let st: fs.Stats;
+  try {
+    st = fs.lstatSync(legacy);
+  } catch {
+    return;
+  }
+  if (!st.isSymbolicLink()) return;
+  const cur = fs.readlinkSync(legacy);
+  const alive = fs.existsSync(legacy);
+  if (alive && (process.platform === 'win32' || !path.isAbsolute(cur))) return;
+  const acc = store(host).active();
+  const target = alive ? path.resolve(path.dirname(legacy), cur) : acc ? homeOf(host, acc.id) : undefined;
+  fs.unlinkSync(legacy);
+  if (target && fs.existsSync(target)) symlinkDir(target, legacy);
+  console.log(`[iris] Codex の前の場所のリンクを${target ? '張り直した' : '外した（アカウントが無い）'}`);
 }
