@@ -253,15 +253,6 @@ export interface AppState {
   restart?: { reason: string; active: number; queued: number };
 }
 
-/** 専用フォルダの1件 */
-export interface FolderEntry {
-  /** 専用フォルダからの相対パス（区切りは /） */
-  path: string;
-  dir: boolean;
-  size: number;
-  mtime: string;
-}
-
 export type ServerEvent =
   | { type: 'state'; state: AppState }
   | { type: 'turn-start'; sessionId: string; turn: number; input: TurnInput }

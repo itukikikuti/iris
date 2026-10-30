@@ -66,7 +66,6 @@ export const api = {
     req<{ result: 'started' | 'queued' }>('POST', '/api/main/message', { text, files }),
   setMainClaudeModel: (m: { kind: string; name: string; label: string }) => req<SessionMeta>('POST', '/api/main/claude-model', m),
   setSessionClaudeModel: (id: string, m: { kind: string; name: string; label: string }) => req<SessionMeta>('POST', `/api/sessions/${id}/claude-model`, m),
-  setMainModel: (modelId: string) => req<SessionMeta>('POST', '/api/main/model', { modelId }),
   setEffort: (id: string, effort: EffortLevel | null) => req<SessionMeta>('POST', `/api/sessions/${id}/effort`, { effort }),
   stop: (id: string) => req<{ ok: boolean }>('POST', `/api/sessions/${id}/stop`),
   sendMessage: (id: string, text: string, files?: string[]) =>
@@ -75,7 +74,6 @@ export const api = {
     req<SessionResult>('POST', `/api/results/${sessionId}/answer`, { text, files }),
   seenResult: (sessionId: string) => req<{ ok: boolean }>('POST', `/api/results/${sessionId}/seen`),
   finishTodo: (id: string, text: string, files?: string[]) => req<Todo>('POST', `/api/todos/${id}/done`, { text, files }),
-  upload: uploadFile,
   deviceKey: () => req<{ publicKey: string }>('GET', '/api/devices/key'),
   addDevice: (d: Partial<Device>) => req<Device>('POST', '/api/devices', d),
   updateDevice: (id: string, d: Partial<Device>) => req<Device>('PUT', `/api/devices/${id}`, d),

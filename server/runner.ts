@@ -270,7 +270,8 @@ export class Runner {
   }
 
   stop(sessionId: string): void {
-    this.app.store.updateSession(sessionId, { queue: [] });
+    // 止めるだけでは「最後に動いた時刻」を変えない（一覧の並びが変わらないように）
+    this.app.store.updateSession(sessionId, { queue: [] }, false);
     this.active.get(sessionId)?.abort();
   }
 
@@ -433,7 +434,8 @@ export class Runner {
       status = 'error';
       lastError = error ?? (lastRetry ? `APIエラーで止まった（${lastRetry.error_status ?? ''} ${lastRetry.error ?? ''}）` : '結果を返さずに終わった');
     }
-    store.updateSession(meta.id, { status, lastError, lastCostUsd: result?.total_cost_usd });
+    // 費用が分からないまま終わったターン（止めた・エラー）では、前の値を消さない
+    store.updateSession(meta.id, { status, lastError, ...(result?.total_cost_usd !== undefined ? { lastCostUsd: result.total_cost_usd } : {}) });
 
     const s = store.session(meta.id)!;
     try {

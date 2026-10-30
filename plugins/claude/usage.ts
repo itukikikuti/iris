@@ -127,20 +127,27 @@ async function run(host: IrisHost, token: string): Promise<UsageSnapshot | undef
   });
 }
 
-let inFlight: Promise<UsageSnapshot | undefined> | null = null;
+/** トークンごとの、動いている確認 */
+const inFlight = new Map<string, Promise<UsageSnapshot | undefined>>();
+/** 確認の置き場所（usage-check）は1つなので、別のトークンの確認は前のが終わってから順に動かす */
+let queue: Promise<unknown> = Promise.resolve();
 
-/** 同時に何件呼ばれても、起こすのは1つだけ */
+/** 同じトークンで同時に何件呼ばれても、起こすのは1つだけ。別のトークンの結果を取り違えない */
 export function checkUsage(host: IrisHost, token: string | undefined): Promise<UsageSnapshot | undefined> {
   if (!token) return Promise.resolve(undefined);
-  if (!inFlight) {
-    inFlight = run(host, token)
+  let p = inFlight.get(token);
+  if (!p) {
+    p = queue
+      .then(() => run(host, token))
       .catch((e) => {
         console.log(`[iris] 利用枠の確認に失敗: ${(e as Error).message}`);
         return undefined;
       })
       .finally(() => {
-        inFlight = null;
+        inFlight.delete(token);
       });
+    inFlight.set(token, p);
+    queue = p;
   }
-  return inFlight;
+  return p;
 }

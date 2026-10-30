@@ -430,7 +430,6 @@ export function startHttp(app: App): void {
   });
 
   // 設定
-  // 設定
   api.get('/settings', (c) => c.json(getSettings(app.config)));
   api.put('/settings', async (c) => {
     const s = saveSettings(app.config, await c.req.json());

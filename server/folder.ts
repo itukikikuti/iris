@@ -3,11 +3,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import type { FolderEntry } from '../shared/types.ts';
 import type { Config } from './config.ts';
-
-/** 一覧で返す最大の件数 */
-const LIST_LIMIT = 2000;
 
 export const mainDir = (cfg: Config): string => path.join(cfg.dataDir, 'main');
 
@@ -54,32 +50,3 @@ export const relInside = (root: string, p: string): string => {
   const rel = inside(root, p) ? path.relative(root, p) : path.relative(fs.realpathSync(root), p);
   return rel.split(path.sep).join('/');
 };
-
-/** 専用フォルダの中身を、下の階層まで並べる */
-export function listFolder(root: string, sub = ''): FolderEntry[] {
-  const base = resolveInside(root, sub);
-  const out: FolderEntry[] = [];
-  const walk = (dir: string) => {
-    let names: fs.Dirent[];
-    try {
-      names = fs.readdirSync(dir, { withFileTypes: true });
-    } catch {
-      return;
-    }
-    names.sort((a, b) => Number(b.isDirectory()) - Number(a.isDirectory()) || a.name.localeCompare(b.name));
-    for (const d of names) {
-      if (out.length >= LIST_LIMIT) return;
-      const full = path.join(dir, d.name);
-      let st: fs.Stats;
-      try {
-        st = fs.statSync(full);
-      } catch {
-        continue;
-      }
-      out.push({ path: relInside(root, full), dir: st.isDirectory(), size: st.size, mtime: st.mtime.toISOString() });
-      if (st.isDirectory()) walk(full);
-    }
-  };
-  if (fs.existsSync(base) && fs.statSync(base).isDirectory()) walk(base);
-  return out;
-}

@@ -5,7 +5,7 @@ import path from 'node:path';
 import type { SessionMeta, TurnData, TurnInput } from '../shared/types.ts';
 import { readJson, truncate } from './util.ts';
 
-export type TurnFileKind = 'in.json' | 'in.txt' | 'out.jsonl' | 'err.txt' | 'sys.md';
+export type TurnFileKind = 'in.json' | 'out.jsonl' | 'err.txt';
 
 export function sessionDir(dataDir: string, id: string): string {
   return path.join(dataDir, 'sessions', id);
@@ -51,7 +51,7 @@ export function readTurns(dataDir: string, meta: SessionMeta, fromTurn = 1): Tur
   return turns;
 }
 
-// ---- テキストへの変換（思い出す・検索のため） ----
+// ---- テキストへの変換（読みやすい記録 transcript.md のため） ----
 
 export interface Piece {
   role: string;
@@ -102,6 +102,8 @@ export function turnPieces(turn: TurnData, opts: { resultChars?: number } = {}):
   const src: Record<string, string> = {
     user: 'ユーザー',
     answer: 'タスク画面からの返事',
+    result: 'セッションの結果',
+    // 作り直す前の記録に残っている
     wakeup: '目覚まし',
     session: '別の手から',
     system: 'システム',
