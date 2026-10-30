@@ -10,10 +10,13 @@ export function Transcript({ turns, running }: { turns: TurnData[]; running: boo
   const items = useMemo(() => buildItems(turns), [turns]);
   // 動いているのは最後のターンだけ。それより前の「結果待ち」は中断されたもの
   const lastInput = items.map((it) => it.kind).lastIndexOf('input');
+  // key は全体の中の番号（項目は後ろに足されるだけなので変わらない）。ターンの区切りで分けて番号を振り直すと、
+  // 新しいターンが始まったときに開いていたツールなどが閉じたり、別の項目に開閉が移ったりする
   return (
     <div className="transcript">
-      <ItemList items={items.slice(0, lastInput)} live={false} />
-      <ItemList items={items.slice(lastInput)} live={running} />
+      {items.map((it, k) => (
+        <ItemView key={k} item={it} live={running && k >= lastInput} />
+      ))}
     </div>
   );
 }

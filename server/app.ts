@@ -1,4 +1,4 @@
-import type { AppState, ServerEvent } from '../shared/types.ts';
+import type { AppState, ServerEvent, SessionMeta } from '../shared/types.ts';
 import type { Config } from './config.ts';
 import { mainDir } from './folder.ts';
 import { irisDevice } from './devices.ts';
@@ -6,6 +6,10 @@ import { McpHttp } from './mcp-http.ts';
 import { Plugins } from './plugins.ts';
 import { Runner } from './runner.ts';
 import { Store } from './store.ts';
+import { firstLine } from './util.ts';
+
+/** 画面が使うのは、待っているメッセージの件数だけ。中身（長い文になりうる）は送らず、短く切る */
+const slim = (s: SessionMeta): SessionMeta => (s.queue.length ? { ...s, queue: s.queue.map((q) => ({ ...q, text: firstLine(q.text, 80) })) } : s);
 
 /** 体の部品をまとめたもの */
 export class App {
@@ -30,20 +34,24 @@ export class App {
 
   state(): AppState {
     const { store, config } = this;
+    const main = store.main();
     const sessions = store.sessions
       .filter((s) => s.role === 'work')
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
-      .filter((s, i) => i < 300 || s.status === 'running');
+      .filter((s, i) => i < 300 || s.status === 'running')
+      .map(slim);
+    // 結果は、画面に出すセッションの分だけ（一覧から外れた古いセッションの結果は、タスク画面にも出ない）
+    const shown = new Set(sessions.map((s) => s.id));
     const closed = store.todos
       .filter((t) => t.status === 'done')
       .sort((a, b) => (b.closedAt ?? '').localeCompare(a.closedAt ?? ''))
       .slice(0, 100);
     return {
-      main: store.main(),
+      main: main && slim(main),
       mainDir: mainDir(config),
       sessions,
       devices: [irisDevice(config), ...store.devices],
-      results: store.results,
+      results: store.results.filter((r) => shown.has(r.sessionId)),
       todos: [...store.todos.filter((t) => t.status === 'open'), ...closed],
       models: this.plugins.models(),
       defaultModelId: config.defaultModelId,

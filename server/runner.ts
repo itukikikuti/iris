@@ -47,6 +47,25 @@ function fallbackBody(result: any, error: string | undefined): string {
   return said || '（結果も返答も無いまま、ターンが終わった）';
 }
 
+/** 読みやすい記録の最後のターンが、そのターンか（終わりのほうだけ読んで確かめる） */
+function endsWithTurn(file: string, turn: number): boolean {
+  let fd: number | undefined;
+  try {
+    fd = fs.openSync(file, 'r');
+    const size = fs.fstatSync(fd).size;
+    const len = Math.min(size, 256 * 1024);
+    const buf = Buffer.alloc(len);
+    fs.readSync(fd, buf, 0, len, size - len);
+    const tail = buf.toString('utf8');
+    const last = tail.lastIndexOf('\n===== ターン');
+    return last >= 0 && tail.startsWith(`\n===== ターン${turn}（`, last);
+  } catch {
+    return false;
+  } finally {
+    if (fd !== undefined) fs.closeSync(fd);
+  }
+}
+
 /** 名前がどれも引けるまで待つ（最長 timeoutMs）。引けない名前があっても、時間が来たら戻る */
 async function waitForDns(hosts: string[], timeoutMs = 30_000): Promise<void> {
   const until = Date.now() + timeoutMs;
@@ -418,7 +437,7 @@ export class Runner {
 
     const s = store.session(meta.id)!;
     try {
-      this.writeTranscript(s);
+      this.writeTranscript(s, turn);
     } catch (e) {
       console.error(`[iris] ${s.id} の読みやすい記録を書けなかった: ${(e as Error).message}`);
     }
@@ -449,10 +468,20 @@ export class Runner {
     }
   }
 
-  /** Grep や Read で読み返せる、読みやすい形の記録 */
-  private writeTranscript(s: SessionMeta): void {
+  /**
+   * Grep や Read で読み返せる、読みやすい形の記録。
+   * ふだんは終わったターンの分だけ書き足す（メインは記録が伸び続けるので、毎ターン全部を読み直さない）。
+   * 書き足せる形でなければ（前のターンで終わっていない・ファイルが無い）、全部から作り直す
+   */
+  private writeTranscript(s: SessionMeta, turn?: number): void {
     const { dataDir } = this.app.config;
-    fs.writeFileSync(path.join(sessionDir(dataDir, s.id), 'transcript.md'), `# ${s.title}\n${turnsToText(readTurns(dataDir, s))}\n`);
+    const file = path.join(sessionDir(dataDir, s.id), 'transcript.md');
+    if (turn && turn > 1 && turn === s.turns && endsWithTurn(file, turn - 1)) {
+      fs.appendFileSync(file, `${turnsToText(readTurns(dataDir, s, turn))}\n`);
+      return;
+    }
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, `# ${s.title}\n${turnsToText(readTurns(dataDir, s))}\n`);
   }
 }
 
