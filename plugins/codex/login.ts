@@ -4,25 +4,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { LoginState } from '../../shared/plugin.ts';
-
-/** 端末の飾り（色・カーソル移動など）を落とす。Claude Code は空白をカーソルの横移動（ESC[nG）で描くので、空白に戻す */
-const plain = (s: string) =>
-  s
-    .replace(/\x1b\[\d*G/g, ' ')
-    .replace(/\x1b\][^\x07]*(\x07|\x1b\\)/g, '')
-    .replace(/\x1b\[[0-9;?>]*[ -/]*[@-~]/g, '')
-    .replace(/\x1b[78=>]/g, '')
-    .replace(/\r/g, '');
-
-/** 画面の終わりの数行。トークンらしきものは伏せる */
-const tail = (s: string) =>
-  s
-    .replace(/sk-ant-[A-Za-z0-9_-]+/g, 'sk-ant-…（伏せた）')
-    .split('\n')
-    .map((l) => l.replace(/\s+/g, ' ').trim())
-    .filter(Boolean)
-    .slice(-8)
-    .join('\n');
+import { plain, tail } from '../../shared/term.ts';
 
 /**
  * Codex のログイン（ChatGPT のアカウント）。`codex login --device-auth` を動かす。
@@ -68,7 +50,7 @@ export class CodexLogin {
     });
     this.child = child;
     const read = (b: Buffer) => {
-      this.out += b.toString();
+      this.out = (this.out + b.toString()).slice(-16_000);
       const s = plain(this.out);
       const url = s.match(/https:\/\/\S+\/device\b\S*/)?.[0];
       const code = s.match(/\b[A-Z0-9]{4}-[A-Z0-9]{4,6}\b/)?.[0];
@@ -76,6 +58,13 @@ export class CodexLogin {
     };
     child.stdout!.on('data', read);
     child.stderr!.on('data', read);
+    // 起こせなかったとき。聞き手が無いとプロセスごと落ちる
+    child.on('error', (e) => {
+      if (this.child !== child) return;
+      this.child = undefined;
+      this.state = { status: 'error', message: `Codex を起こせなかった: ${e.message}` };
+      this.onFail();
+    });
     child.on('exit', (code) => {
       if (this.child !== child) return;
       this.child = undefined;

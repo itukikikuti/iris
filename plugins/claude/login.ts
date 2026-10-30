@@ -11,26 +11,10 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { LoginState } from '../../shared/plugin.ts';
+import { plain, tail } from '../../shared/term.ts';
 
 /** 誰も貼らないまま放っておかれたら止める（別の端末で許可するのは時間がかかるので長め） */
 const TIMEOUT_MS = 10 * 60_000;
-
-/** 端末の飾り（色・カーソル移動など）を落とす */
-const plain = (s: string) =>
-  s
-    .replace(/\x1b\[\d*G/g, ' ')
-    .replace(/\x1b\][^\x07]*(\x07|\x1b\\)/g, '')
-    .replace(/\x1b\[[0-9;?>]*[ -/]*[@-~]/g, '')
-    .replace(/\r/g, '');
-
-/** 画面の終わりの数行 */
-const tail = (s: string) =>
-  s
-    .split('\n')
-    .map((l) => l.replace(/\s+/g, ' ').trim())
-    .filter(Boolean)
-    .slice(-8)
-    .join('\n');
 
 /** 同梱の Claude Code の場所 */
 export function bundledClaude(appDir: string): string | undefined {

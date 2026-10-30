@@ -7,17 +7,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { IrisHost } from '../../shared/plugin.ts';
 import type { UsageSnapshot } from '../../shared/types.ts';
+import { plain } from '../../shared/term.ts';
 import { bundledClaude } from './login.ts';
-
-/** 端末の飾り（色・カーソル移動など）を落とす。login.ts と同じやり方 */
-function plain(s: string): string {
-  return s
-    .replace(/\x1b\[\d*G/g, ' ')
-    .replace(/\x1b\][^\x07]*(\x07|\x1b\\)/g, '')
-    .replace(/\x1b\[[0-9;?>]*[ -/]*[@-~]/g, '')
-    .replace(/\x1b[78=>]/g, '')
-    .replace(/\r/g, '');
-}
 
 /** 専用の置き場所（本物の設定とは分ける）。初めてのときだけ、面談（テーマ選び）とフォルダの信頼を素通りさせておく */
 function bootstrap(cfgDir: string, cwd: string): void {

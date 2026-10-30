@@ -236,14 +236,15 @@ const plugin: IrisPlugin = {
   },
 
   async *run(t, host) {
-    const hooksOn = !!launcher(host);
+    const launch = launcher(host);
+    const hooksOn = !!launch;
     const started = Date.now();
     let lastText = '';
     let usage: any;
     try {
       const hooks = hooksOn ? { Stop: [{ hooks: [{ type: 'command', command: hookCommand('Stop', t.hooks.url('stop')), timeout: 30 }] }] } : undefined;
       const codex = new Codex({
-        codexPathOverride: launcher(host),
+        codexPathOverride: launch,
         env: { ...cleanEnv(process.env), CODEX_HOME: codexHome(host) },
         config: {
           developer_instructions: t.instructions,

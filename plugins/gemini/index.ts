@@ -9,6 +9,7 @@
 // 作ったセッションだけを受け持つ（メインは Claude）。機器の上ではまだ動かせない。
 
 import { spawn, type ChildProcess } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -248,8 +249,9 @@ const plugin: IrisPlugin = {
     if (!key) return { ok: false, message: 'Gemini の API キーをまだ貼っていない（プラグインの画面で貼る）' };
     const abort = new AbortController();
     const timer = setTimeout(() => abort.abort(), 120_000);
+    // 同時の確認がぶつからないよう、確認ごとに置き場所を分ける
+    const home = prepareHome(host, `check-${randomUUID()}`, {});
     try {
-      const home = prepareHome(host, 'check', {});
       let said = '';
       let error = '';
       for await (const ev of runGemini({ home, key, cwd: os.tmpdir(), prompt: 'Reply with exactly: ok', model: model.name || undefined, signal: abort.signal, log: () => {} })) {
@@ -261,6 +263,7 @@ const plugin: IrisPlugin = {
       return error ? { ok: false, message: `使えない: ${error.slice(0, 300)}` } : { ok: true, message: `答えが返ってきた（${said.trim().slice(0, 40)}）` };
     } finally {
       clearTimeout(timer);
+      fs.rmSync(home, { recursive: true, force: true });
     }
   },
 };
