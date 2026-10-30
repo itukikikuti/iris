@@ -6,15 +6,16 @@
 
 秘書（メインセッション）はあなたと話し、仕事を作業役（セッション）に振り、結果をまとめて返す。あなたにも決めてほしいことを回す。優秀に振る舞えるのは、あなたとのやり取りを覚えているから。
 
-記憶＝そのとき秘書に見えているもの。別の記憶の仕組み（データベース・埋め込み・整理）は持たない。メインセッションを1つだけ持ち、同じセッションをずっと再開し続ける。古いやり取りの要約は Claude Code の自動圧縮に任せる（標準の挙動のまま。iris からは指示を足さない）。
+記憶＝そのとき秘書に見えているもの。別の記憶の仕組み（データベース・埋め込み・整理）は持たない。メインセッションを1つだけ持ち、同じセッションをずっと再開し続ける。古いやり取りの要約は Claude Code の自動圧縮に任せる。要約のときに残してほしいことがあれば、データの側の `~/.iris/prompts/main-compact.md` に書いておくと、その中身を要約の指示として渡す（無ければ標準の挙動のまま。ソースには人ごとの指示を置かない）。
 
 ## 役割
 
-- **メインセッション**（記憶役）：ふだん人とやり取りするのはこれ。できることは2つだけ。
+- **メインセッション**（記憶役）：ふだん人とやり取りするのはこれ。できることは主に2つ。
   1. 新しいセッションを作って指示を渡す（必要ならあとから追加で送る）
   2. 専用フォルダ（`~/.iris/main/`）の中のファイルを読み書きする。何に使うかは決めず、「自由に使ってよい」とだけ伝えている
-  - そのほかに Web の検索と取得ができる
-  - 渡す標準の道具は WebSearch・WebFetch・Read・Write・Edit・Grep・Glob だけ（シェルは渡さない）。ファイルの道具は、PreToolUse hook で専用フォルダの外を指したら断る（たどった先も確かめる）
+  - そのほかに Web の検索と取得、タスク画面（ToDo と結果）を見る・片づけることができる
+  - 渡す標準の道具は WebSearch・WebFetch・Read・Write・Edit・Grep・Glob だけ（シェルは渡さない）。ファイルの道具は、PreToolUse hook で専用フォルダの外を指したら断る（たどった先の実体で確かめる。切れたリンクや `~` で始まるものも断る）
+  - この制限は、うっかり外を触らないためのもので、安全の境界ではない。メインは Web で読んだ内容を受けて、制限の無いセッションを作れる
   - 利用者の Claude Code の設定（CLAUDE.md・プラグイン・hook）は何も読ませない
   - メインはいつも Claude で動く（モデルは Claude の中で選べる）
 - **作ったセッション**：実際の作業をする。制限はかけない（標準の道具も利用者の設定も使える）。頭（プラグイン）を選べる。
@@ -34,7 +35,7 @@
 - 毎ターン、起こすための小さなスクリプト（Linux は sh、Windows は cmd）を機器に置いて実行する。Windows で PowerShell を通さないのは、標準出力を書き換えて流れを壊すため
 - 機器の上で動かせるのは、今は Claude の頭だけ
 - 機器に要るもの：SSH サーバー・iris の公開鍵・Claude Code（iris と同じ版）・トークン。後ろの2つは、つながれば「機器」の画面のボタンで iris から入れられる
-- **トークン**はプラグインの画面で Claude にログインして預かり（`claude setup-token` で作る）、「ログインを配る」で機器の本人だけが読める所（`~/.config/iris/token`）に置く。毎回のスクリプトやコマンドラインには載せない
+- **トークン**はプラグインの画面で、トークンのアカウント（`claude setup-token` で作ったもの）として預かり、「ログインを配る」で機器の本人だけが読める所（`~/.config/iris/token`）に置く。トークンは毎回のスクリプトやコマンドラインには載せない（そのほかの環境変数はスクリプトに書かれる。Linux はスクリプトが読み込まれたらすぐ消え、Windows は次に置くときに6時間より古いものを消す）
 - 機器の上のセッションからは、iris の記録や画面から預かったファイルは見えない（別の機械なので）
 - 画面を見てクリックする操作（GUI）はまだできない。SSH の中には画面が無いので、コマンド・ファイル・スクリプトでの操作になる
 
@@ -44,10 +45,11 @@
 
 | プラグイン | 動かすもの | モデル | ログイン |
 |---|---|---|---|
-| Claude | Claude Agent SDK（Claude Code） | Claude のモデル。メインはいつもこれ | 画面から（`claude setup-token`） |
-| Codex | Codex SDK（`codex exec`） | ChatGPT のアカウントで使えるモデル | 画面から（`codex login --device-auth`） |
+| Claude | Claude Agent SDK（Claude Code） | Claude のモデル。メインはいつもこれ。Ollama のモデルも、Claude Code を Ollama に向けて動かす | 画面から（`claude auth login`）か、`claude setup-token` で作ったトークンを貼る。アカウントを複数持てる |
+| Codex | Codex SDK（`codex exec`） | ChatGPT のアカウントで使えるモデル | 画面から（`codex login --device-auth`）。アカウントを複数持てる |
 | GitHub Copilot | GitHub Copilot SDK（Copilot CLI） | Copilot の契約で使えるモデル | GitHub のトークン（Copilot Requests の権限）を貼る |
 | Gemini CLI | Gemini CLI（`gemini -p … --output-format stream-json`） | Gemini のモデル | Gemini の API キーを貼る |
+| Ollama | 自分では動かさない（Ollama の場所とログインを受け持つ） | ログインしてあれば、Claude のモデル一覧に Ollama のモデルが出る | 画面から（ollama.com のアカウント）。利用枠を出すなら API キーを貼る |
 
 - 設定画面でモデルを足すとき、モデルの名前はプラグインが出す一覧から選べる（Claude は Claude Code に、Codex は `codex debug models` に、Copilot は Copilot CLI に、Gemini は Gemini の API に聞く）
 - 結果を出し忘れたときは、Claude・Codex・Copilot は Stop hook で止め、Gemini はターンのあとで iris がもう一度頼む
@@ -63,13 +65,14 @@
 - **メイン**：メインセッションとのやり取り。モデル（Claude のモデル）もここで切り替える（次のターンから）。
 - **タスク**：作ったセッションごとに、最新の結果を1件ずつ並べる。質問を上に。返事を書くとそのセッションに届く。「確認した」で下へ片づく。あなたのToDo（`add_user_todo`）もここ。
 - **セッション**：メインが作ったセッションの一覧と中身（思考・ツール・差分・サブエージェント）。下の欄から送れる。
-- **記憶**：
-  - **送られている中身**：メインに実際に送られている内容を、加工せずにそのまま見せる（整形・区切って見ることもできる）。メインの本会話の最新の送信で、題名づけなどの付随する送信は除く（「最近の送信」から見られる）
-  - **専用フォルダ**：ファイルの一覧と中身（Markdown は表示する）
-- **機器**：iris 自身（最初からあって既定。docker ならその入れ物）と、登録した機器。登録・確かめる・Claude Code を入れる・トークンを配る。iris の公開鍵と、Ubuntu／Windows のつなぎ方もここに出る。
-- **プラグイン**：頭（Claude・Codex・GitHub Copilot・Gemini CLI）を入れる・外す・ログインする（トークンやキーを貼る）。プラグインごとの設定（Ollama の場所など）もここ。
-- **設定**（右上の歯車）：モデルの一覧（種類はプラグインが出す。名前は一覧から選べる）と既定のモデル。
-- **Claude のとき**：セッションごとに考える量（エフォート）を選べる。契約で使える量の残り（5時間・7日）が分かると、ヘッダーに出る。
+- **通話**（右上の電話）：声でセッションとやり取りする（認識は Chrome の音声認識か Whisper、読み上げつき）。
+- **設定**（右上の歯車）：
+  - **プラグイン**：頭（Claude・Codex・GitHub Copilot・Gemini CLI・Ollama）を入れる・外す・ログインする（アカウントの切り替え、トークンやキーを貼る）。プラグインごとの設定（Ollama の場所など）と、使うモデルを足すのもここ（名前はプラグインが出す一覧から選べる）。
+  - **作業セッションの既定**：メインがセッションを作るときの頭・モデル・考える量。
+  - **機器**：iris 自身（最初からあって既定。docker ならその入れ物）と、登録した機器。登録・確かめる・Claude Code を入れる・トークンを配る。iris の公開鍵と、Ubuntu／Windows のつなぎ方もここに出る。
+  - **再起動**：確かめてから、動いているセッションが区切りに来たところで iris を起こし直す。
+- **考える量**：選べるモデル（Claude・Codex）では、セッションごとに考える量（エフォート）を選べる。
+- **利用枠**：頭ごとに、契約の使った割合（5時間・週）が分かると、ヘッダーに出る（Claude・Codex・Ollama）。
 
 画面から添えたファイルは `~/.iris/uploads/<日付>/` に置かれ、その絶対パスがそのままセッションへのメッセージに添えられる。1つ32MBまで。
 
@@ -84,8 +87,8 @@
 ```
 
 - セッションは頭（プラグイン）で動かす。1ターンごとに呼び、頭の側の会話の ID で続きを再開する。
-- システムプロンプトは Claude Code の標準に、この仕組みの約束を数行だけ足す（[server/prompts.ts](server/prompts.ts)）。人格や振る舞い、何を覚えるかの指示は含めない。
-- 道具は [server/tools.ts](server/tools.ts)。メイン：`delete_file`・`start_session`（機器を指せる。既定は iris 自身）・`send_to_session`（読む・書く・探すは標準の道具）。作ったセッション：`submit_result`・`add_user_todo`。iris 自身の再起動は道具ではなく、設定画面の「再起動」ボタンで人が行う。
+- システムプロンプトは Claude Code の標準に、この仕組みの約束を数行だけ足す（[server/prompts.ts](server/prompts.ts)）。ソースには人格や振る舞い、何を覚えるかの指示は含めない（人ごとに決めたいメインの要約の指示は `~/.iris/prompts/main-compact.md`）。
+- 道具は [server/tools.ts](server/tools.ts)。メイン：`delete_file`・`start_session`（機器を指せる。既定は iris 自身）・`send_to_session`・`list_todos`・`finish_todo`・`update_todo`・`delete_todo`・`list_results`（読む・書く・探すは標準の道具）。作ったセッション：`submit_result`・`add_user_todo`。iris 自身の再起動は道具ではなく、設定画面の「再起動」ボタンで人が行う。
 - 全セッションの記録は `~/.iris/sessions/<ID>/` に残る（`transcript.md` が読みやすい形）。Claude Code 自身の自動メモリ（Markdown のメモ）は使わない。
 
 ## 入れ方（docker）
@@ -98,14 +101,16 @@ cd ~/iris
 mkdir -p ~/.iris                            # 先に作る（無いと docker が root の持ち物で作ってしまう）
 docker compose up -d --build
 docker compose exec ollama ollama signin    # Ollama のクラウドモデルを使うなら、初回だけ
+docker compose exec -it iris gh auth login   # iris 自身が GitHub へ push できるように、初回だけ
 ```
 
-`http://<マシンのIP>:3170` を開き、「プラグイン」で Claude にログインする。機器は「機器」の画面で登録する（このマシン自身は、ホストを `host.docker.internal` にすれば登録できる）。
+`http://<マシンのIP>:3170` を開き、設定の「プラグイン」で Claude にログインする。機器は設定の「機器」で登録する（このマシン自身は、ホストを `host.docker.internal` にすれば登録できる）。
 
 - データ（設定・記録・メインの専用フォルダ・SSH 鍵・Claude Code の記録）はホストの `~/.iris` に置く。入れ物を作り直しても残る
 - ログ：`docker compose logs -f iris`
 - 入れ物の中は uid 1000 で動く（Claude Code は root では許可なしに動かせない）。ホストの `~/iris` と `~/.iris` も uid 1000 の持ち物にしておく
-- 同じネットワークの誰でも開けるので、家の外には出さない。合言葉をかけるなら `~/.iris/config.json` の `authToken`
+- 同じネットワークの誰でも開けるので、そのまま家の外には出さない。外から使うなら Cloudflare Access などの認証の裏に置き、合言葉（`~/.iris/config.json` の `authToken`）もかける。ホストの 3170 番は LAN から直接届くので、認証の裏に置いても、LAN の中からはそこを通らずに開ける
+- 設定画面の「再起動」で反映されるのはソースの変更だけ。`Dockerfile` と `docker-compose.yml` の変更は、`docker compose up -d --build` で入れ物を作り直すと反映される
 
 ## 入れ方（Ubuntu・docker を使わない・sudo 不要）
 
@@ -120,7 +125,7 @@ ollama signin              # Ollama のクラウドモデルを使うなら、�
 
 - ログ：`journalctl --user -u iris -f`
 - ログアウト中も動かす：`sudo loginctl enable-linger "$USER"`（一度だけ）
-- Claude（Anthropic）のモデルを使うなら、一度 `claude` を起動してログインしておく
+- Claude（Anthropic）のモデルを使うなら、画面の設定の「プラグイン」で Claude にログインする（アカウントごとのフォルダに入る）
 - セッションは許可を求めずに動く。**root では動かさない**。
 - 同じネットワークの誰でも開けるので、家の外には出さない。合言葉をかけるなら `config.json` の `authToken`。
 
@@ -152,7 +157,11 @@ cd $env:USERPROFILE\iris
 
 ### 自分を改良させるには
 
-セッションは `~/iris` のソースを書き換えられる。反映は人が設定画面の「再起動」ボタンで行う。型チェック・画面のビルド・読み込みの確認が通ったときだけ、動いているセッションが区切りに来たところで再起動する。人が手で反映するときは `npm run restart`。
+セッションは `~/iris` のソースを書き換えられる。反映は人が設定画面の「再起動」ボタンで行う。型チェック・画面のビルド・読み込みの確認が通ったときだけ、動いているセッションが区切りに来たところで再起動する（画面は脇に組んでから入れ替えるので、確かめている間も今の画面のまま）。Linux（systemd）で人が手で反映するときは `npm run restart`。
+
+### 外から作業を頼む（API）
+
+`POST /api/sessions` に `{ "title": "…", "message": "…" }`（任意で `modelId`・`effort`）を送ると、作業セッションを1つ作って頼む（既定は設定の「作業セッションの既定」）。合言葉をかけているときは `x-iris-token` ヘッダーで渡す。ブラウザが別のサイトから送る書き換えの要求（`Sec-Fetch-Site` が cross-site・same-site のもの）は断る。
 
 ## 設定（config.json）
 
@@ -165,8 +174,10 @@ cd $env:USERPROFILE\iris
 | `host` / `port` | 画面を開く場所（既定 `127.0.0.1:3170`） |
 | `dataDir` | データの置き場所（既定 `~/.iris`） |
 | `defaultCwd` | 作ったセッションの既定の作業フォルダ |
-| `timezone` | 時刻の表示に使う地域 |
-| `authToken` | 画面の合言葉（空なら無し） |
+| `timezone` | 画面から預かったファイルを置く日付のフォルダ（`uploads/<日付>/`）の地域 |
+| `authToken` | 画面と API の合言葉（空なら無し） |
+
+環境変数：`IRIS_HOST`（待ち受ける場所。`host` より強い。docker では `0.0.0.0`）、`IRIS_CONFIG`（config.json の場所）。
 
 ## 開発
 
@@ -177,7 +188,7 @@ npm run dev:web   # 画面（http://localhost:5173、API はサーバーへ中�
 npm run check     # 型チェック・画面のビルド・読み込みの確認
 ```
 
-サーバーは TypeScript をビルドせずに Node（22.18 以上）でそのまま動かしている。
+サーバーは TypeScript をビルドせずに Node でそのまま動かしている（配る物と docker は Node 24）。
 
 ## ライセンス
 
@@ -191,10 +202,10 @@ MIT（[LICENSE](LICENSE)）。
 
 v0.4 までは allama という名前だった。
 
-- データの置き場所は `~/.allama` だった。起動したとき（窓・導入スクリプトも）、`~/.iris` が無ければ丸ごと `~/.iris` へ移す。`config.json` の `dataDir` が `~/.allama` のままなら `~/.iris` に直す。メインの作業フォルダが移った分、Claude Code の記録も新しい側へ写すので、メインは続きから再開できる。
+- データの置き場所は `~/.allama` だった。起動したとき（窓・導入スクリプトも）、`~/.iris` が無ければ丸ごと `~/.iris` へ移す。`config.json` の `dataDir` が `~/.allama` のままなら `~/.iris` に直す。メインの作業フォルダが移っても、Claude Code は同じ ID の会話を探して続きから再開する。
 - Linux では `deploy/install.sh` をもう一度実行すると、`allama.service` を止めて外し、`iris.service` に入れ替える。
 - Windows の窓は別のアプリ（`%LOCALAPPDATA%\iris`）として入る。古い `%LOCALAPPDATA%\allama` とスタートメニューの allama は、要らなければ手で消してよい。
 
-記憶の仕組みがあった頃（v0.4 まで）のデータは、この版では使わない。起動したとき `~/.iris/state/` のセッション・タスク・目覚ましは `legacy-*.json` に退ける（セッションごとの記録 `sessions/<ID>/` はそのまま残る）。`memory.sqlite` と `backups/` も、もう読まない。
+記憶の仕組みがあった頃（v0.4 まで）のデータは、この版では使わない。起動したとき `~/.iris/state/` のセッション・タスク・目覚まし（古い形のもの）は `legacy-*.json` に退ける（セッションごとの記録 `sessions/<ID>/` はそのまま残る）。`memory.sqlite` と `backups/` も、もう読まない。
 
 さらに前の allama（あなたとAIの仕事を1つのタスクリストに集める Windows 向けの仕事管理 CLI、v0.2.1）の履歴も、このリポジトリに残っている。その最後の状態はコミット `3a22da1` で見られる。
