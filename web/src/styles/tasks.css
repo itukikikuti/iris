@@ -25,7 +25,8 @@
   left: -1px;
   width: 3px;
   border-radius: 0 3px 3px 0;
-  background: var(--accent);
+  background: var(--rainbow-v) 0 0 / var(--rainbow-v-size);
+  animation: var(--rainbow-anim-v);
 }
 
 .task-card.kind-todo.needs-action::before {
@@ -200,8 +201,13 @@
 }
 
 .reply-field:focus-within {
-  border-color: var(--accent);
+  border-color: transparent;
+  background:
+    linear-gradient(var(--bg) 0 0) padding-box,
+    var(--rainbow) border-box;
+  background-size: var(--rainbow-size);
   box-shadow: var(--focus-ring);
+  animation: var(--rainbow-anim);
 }
 
 .reply-field .chips {

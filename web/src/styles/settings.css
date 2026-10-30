@@ -68,6 +68,7 @@
 
 .settings-nav-item.active > svg {
   color: var(--accent);
+  stroke: var(--rainbow-stroke);
 }
 
 .settings-nav-item:focus-visible {
@@ -379,9 +380,10 @@
 }
 
 .provider-card .provider-mark {
-  background: var(--accent-soft);
+  background: var(--rainbow-soft) 0 0 / var(--rainbow-size);
   box-shadow: none;
-  color: var(--accent-text);
+  color: var(--text);
+  animation: var(--rainbow-anim);
 }
 
 .provider-head {
@@ -513,7 +515,11 @@
 }
 
 .account.active {
-  background: color-mix(in srgb, var(--accent-soft) 55%, var(--surface));
+  background:
+    linear-gradient(color-mix(in srgb, var(--surface) 45%, transparent) 0 0),
+    var(--rainbow-soft);
+  background-size: var(--rainbow-size);
+  animation: var(--rainbow-anim);
 }
 
 .account-top {
@@ -726,8 +732,9 @@
   width: 22px;
   height: 22px;
   border-radius: 50%;
-  background: var(--accent);
+  background: var(--rainbow) 0 0 / var(--rainbow-size);
   color: var(--accent-fg);
+  animation: var(--rainbow-anim);
   font-size: var(--fs-xs);
   font-weight: 600;
 }

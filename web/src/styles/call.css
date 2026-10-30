@@ -36,7 +36,16 @@
 .call-orb:disabled { cursor: default; }
 .call-orb.idle { opacity: 0.6; }
 .call-orb.ready { color: var(--text); }
-.call-orb.listening { background: var(--accent-soft); border-color: var(--accent); color: var(--accent-text); }
+.call-orb.listening {
+  border-color: transparent;
+  background: var(--rainbow-soft) padding-box, var(--rainbow) border-box;
+  background-size: var(--rainbow-size);
+  color: var(--accent-text);
+  animation: var(--rainbow-anim);
+}
+.call-orb.listening svg,
+.call-orb.recognizing svg,
+.call-orb.thinking svg { stroke: var(--rainbow-stroke); }
 .call-orb.speaking { background: var(--ok-soft); border-color: var(--ok); color: var(--ok); }
 .call-orb.recognizing,
 .call-orb.thinking { color: var(--accent-text); animation: call-breathe 1.6s ease-in-out infinite; }
@@ -45,8 +54,15 @@
   position: absolute;
   inset: -8px;
   border-radius: var(--radius-full);
-  border: 2px solid var(--accent);
-  opacity: 0.35;
+  /* 2px の輪だけ虹を見せる（中はマスクで抜く） */
+  padding: 2px;
+  background: var(--rainbow) 0 0 / var(--rainbow-size);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  mask-composite: exclude;
+  animation: var(--rainbow-anim);
+  opacity: 0.45;
   pointer-events: none;
   transition: transform 0.1s;
 }
@@ -89,7 +105,7 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-.call-line.me { align-self: flex-end; background: var(--accent-soft); color: var(--text); }
+.call-line.me { align-self: flex-end; background: var(--rainbow-soft) 0 0 / var(--rainbow-size); color: var(--text); animation: var(--rainbow-anim); }
 .call-line.iris { align-self: flex-start; background: var(--surface); border: 1px solid var(--border); color: var(--text); }
 .call-line.interim { opacity: 0.6; }
 
@@ -106,8 +122,8 @@
   cursor: pointer;
   transition: background-color var(--ease), transform var(--ease);
 }
-.call-start { background: var(--accent); color: var(--accent-fg); }
-.call-start:hover { background: var(--accent-hover); }
+.call-start { background: var(--rainbow) 0 0 / var(--rainbow-size); color: var(--accent-fg); animation: var(--rainbow-anim); }
+.call-start:hover { background-image: var(--rainbow-hover), var(--rainbow); }
 .call-end { background: var(--err); color: var(--bg); }
 .call-end:hover { opacity: 0.9; }
 .call-start:active,

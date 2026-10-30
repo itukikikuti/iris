@@ -12,6 +12,21 @@ import { installGlobalLog } from './clientLog.ts';
 
 installGlobalLog();
 
+/** 動きを減らす設定のときはアイコンの虹（SVG の animateTransform）も止める（CSS 側は --rainbow-anim: none） */
+{
+  const defs = document.querySelector<SVGSVGElement>('svg.rainbow-defs');
+  const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
+  const apply = () => {
+    if (!defs) return;
+    if (mq.matches) {
+      defs.pauseAnimations();
+      defs.setCurrentTime(0);
+    } else defs.unpauseAnimations();
+  };
+  apply();
+  mq.addEventListener('change', apply);
+}
+
 const queryClient = new QueryClient({ defaultOptions: { queries: { refetchOnWindowFocus: false } } });
 
 /** 描くときの失敗で、画面が真っ白のまま止まらないようにする（何が起きたかと、読み込み直す手を出す） */

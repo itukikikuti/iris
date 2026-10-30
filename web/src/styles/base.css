@@ -22,12 +22,20 @@
   --muted: #64635e;
   --faint: #9a9993;
 
-  /* アクセント（ブランド #c96442） */
-  --accent: #c96442;
-  --accent-hover: #b6573a;
+  /* アクセント: 虹色（iris は虹の女神）。塗り・文字・線・アイコンは下の --rainbow-* を使う。
+     --accent 系は虹にできない所（outline・ネイティブのチェックボックス・選択範囲・下線・focus の光）用の単色（すみれ色） */
+  --accent: oklch(0.55 0.15 290);
+  --accent-hover: oklch(0.5 0.15 290);
   --accent-fg: #ffffff;
-  --accent-soft: #f8ece6;
-  --accent-text: #ad4f2e;
+  --accent-soft: oklch(0.955 0.025 290);
+  --accent-text: oklch(0.5 0.15 290);
+
+  /* 虹の明るさと彩度（oklch の L C）。色相はグラデーション側で 25→65→100→150→200→255→305 */
+  --rb-fill: 0.52 0.13; /* 塗り（上に白文字） */
+  --rb-ink: 0.5 0.14; /* 文字・アイコン */
+  --rb-soft: 0.955 0.03; /* 淡い背景 */
+  --rb-line: 0.78 0.09; /* 淡い枠線 */
+  --rainbow-hover: linear-gradient(rgb(0 0 0 / 0.1) 0 0);
 
   /* 状態 */
   --ok: #2c7445;
@@ -58,6 +66,105 @@
   --overlay: rgba(20, 20, 18, 0.36);
   --focus-ring: 0 0 0 3px color-mix(in srgb, var(--accent) 26%, transparent);
   --focus-ring-err: 0 0 0 3px color-mix(in srgb, var(--err) 24%, transparent);
+
+  /* 虹のグラデーション（2 周分。background-size: var(--rainbow-size) で要素の幅にちょうど 1 周見える）。
+     使い方は GUIDE.md「虹色アクセント」。動きは --rainbow-anim（動きを減らす設定では none） */
+  --rainbow: linear-gradient(
+    90deg,
+    oklch(var(--rb-fill) 25),
+    oklch(var(--rb-fill) 65),
+    oklch(var(--rb-fill) 100),
+    oklch(var(--rb-fill) 150),
+    oklch(var(--rb-fill) 200),
+    oklch(var(--rb-fill) 255),
+    oklch(var(--rb-fill) 305),
+    oklch(var(--rb-fill) 25),
+    oklch(var(--rb-fill) 65),
+    oklch(var(--rb-fill) 100),
+    oklch(var(--rb-fill) 150),
+    oklch(var(--rb-fill) 200),
+    oklch(var(--rb-fill) 255),
+    oklch(var(--rb-fill) 305),
+    oklch(var(--rb-fill) 25)
+  );
+  --rainbow-ink: linear-gradient(
+    90deg,
+    oklch(var(--rb-ink) 25),
+    oklch(var(--rb-ink) 65),
+    oklch(var(--rb-ink) 100),
+    oklch(var(--rb-ink) 150),
+    oklch(var(--rb-ink) 200),
+    oklch(var(--rb-ink) 255),
+    oklch(var(--rb-ink) 305),
+    oklch(var(--rb-ink) 25),
+    oklch(var(--rb-ink) 65),
+    oklch(var(--rb-ink) 100),
+    oklch(var(--rb-ink) 150),
+    oklch(var(--rb-ink) 200),
+    oklch(var(--rb-ink) 255),
+    oklch(var(--rb-ink) 305),
+    oklch(var(--rb-ink) 25)
+  );
+  --rainbow-soft: linear-gradient(
+    90deg,
+    oklch(var(--rb-soft) 25),
+    oklch(var(--rb-soft) 65),
+    oklch(var(--rb-soft) 100),
+    oklch(var(--rb-soft) 150),
+    oklch(var(--rb-soft) 200),
+    oklch(var(--rb-soft) 255),
+    oklch(var(--rb-soft) 305),
+    oklch(var(--rb-soft) 25),
+    oklch(var(--rb-soft) 65),
+    oklch(var(--rb-soft) 100),
+    oklch(var(--rb-soft) 150),
+    oklch(var(--rb-soft) 200),
+    oklch(var(--rb-soft) 255),
+    oklch(var(--rb-soft) 305),
+    oklch(var(--rb-soft) 25)
+  );
+  --rainbow-line: linear-gradient(
+    90deg,
+    oklch(var(--rb-line) 25),
+    oklch(var(--rb-line) 65),
+    oklch(var(--rb-line) 100),
+    oklch(var(--rb-line) 150),
+    oklch(var(--rb-line) 200),
+    oklch(var(--rb-line) 255),
+    oklch(var(--rb-line) 305),
+    oklch(var(--rb-line) 25),
+    oklch(var(--rb-line) 65),
+    oklch(var(--rb-line) 100),
+    oklch(var(--rb-line) 150),
+    oklch(var(--rb-line) 200),
+    oklch(var(--rb-line) 255),
+    oklch(var(--rb-line) 305),
+    oklch(var(--rb-line) 25)
+  );
+  --rainbow-size: 200% 100%;
+  --rainbow-anim: iris-rainbow 10s linear infinite;
+  /* 縦長の物（左端の帯など）用: 縦向きの虹と縦に流れる動き */
+  --rainbow-v: linear-gradient(
+    180deg,
+    oklch(var(--rb-fill) 25),
+    oklch(var(--rb-fill) 65),
+    oklch(var(--rb-fill) 100),
+    oklch(var(--rb-fill) 150),
+    oklch(var(--rb-fill) 200),
+    oklch(var(--rb-fill) 255),
+    oklch(var(--rb-fill) 305),
+    oklch(var(--rb-fill) 25),
+    oklch(var(--rb-fill) 65),
+    oklch(var(--rb-fill) 100),
+    oklch(var(--rb-fill) 150),
+    oklch(var(--rb-fill) 200),
+    oklch(var(--rb-fill) 255),
+    oklch(var(--rb-fill) 305),
+    oklch(var(--rb-fill) 25)
+  );
+  --rainbow-v-size: 100% 200%;
+  --rainbow-anim-v: iris-rainbow-v 10s linear infinite;
+  --rainbow-stroke: url(#iris-rainbow) var(--accent-text);
 
   /* 形 */
   --radius-sm: 6px;
@@ -102,11 +209,16 @@
     --text: #ecebe6;
     --muted: #a5a49d;
     --faint: #75746e;
-    --accent: #d97757;
-    --accent-hover: #e3896b;
+    --accent: oklch(0.7 0.13 290);
+    --accent-hover: oklch(0.76 0.12 290);
     --accent-fg: #ffffff;
-    --accent-soft: #3a2721;
-    --accent-text: #ea9473;
+    --accent-soft: oklch(0.3 0.045 290);
+    --accent-text: oklch(0.8 0.11 290);
+    --rb-fill: 0.54 0.12;
+    --rb-ink: 0.8 0.11;
+    --rb-soft: 0.3 0.045;
+    --rb-line: 0.5 0.09;
+    --rainbow-hover: linear-gradient(rgb(255 255 255 / 0.12) 0 0);
     --ok: #74c290;
     --ok-soft: #1d3125;
     --warn: #e1b562;
@@ -144,11 +256,16 @@
   --text: #ecebe6;
   --muted: #a5a49d;
   --faint: #75746e;
-  --accent: #d97757;
-  --accent-hover: #e3896b;
+  --accent: oklch(0.7 0.13 290);
+  --accent-hover: oklch(0.76 0.12 290);
   --accent-fg: #ffffff;
-  --accent-soft: #3a2721;
-  --accent-text: #ea9473;
+  --accent-soft: oklch(0.3 0.045 290);
+  --accent-text: oklch(0.8 0.11 290);
+  --rb-fill: 0.54 0.12;
+  --rb-ink: 0.8 0.11;
+  --rb-soft: 0.3 0.045;
+  --rb-line: 0.5 0.09;
+  --rainbow-hover: linear-gradient(rgb(255 255 255 / 0.12) 0 0);
   --ok: #74c290;
   --ok-soft: #1d3125;
   --warn: #e1b562;
@@ -215,6 +332,15 @@ a {
   text-underline-offset: 2px;
 }
 
+/* 文中のリンク（クラスの無い a）は虹色の文字。下線は単色 --accent-text */
+a:not([class]) {
+  background: var(--rainbow-ink) 0 0 / var(--rainbow-size);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  animation: var(--rainbow-anim);
+}
+
 button,
 input,
 select,
@@ -252,6 +378,74 @@ progress {
 
 ::selection {
   background: color-mix(in srgb, var(--accent) 22%, transparent);
+}
+
+/* ================================================================
+ * 虹色アクセント（ゆっくり流れる）
+ * 塗り:   background: var(--rainbow) 0 0 / var(--rainbow-size); animation: var(--rainbow-anim);
+ * 文字:   .rainbow-text と同じ 5 行（background-clip: text）
+ * アイコン: svg { stroke: var(--rainbow-stroke); }（index.html の #iris-rainbow を参照）
+ * 枠線:   背景 2 枚（padding-box に面の色 / border-box に虹）+ border-color: transparent
+ * 成功・警告・エラーの色は虹にしない
+ * ================================================================ */
+
+@keyframes iris-rainbow {
+  to {
+    background-position: 100% 0;
+  }
+}
+
+@keyframes iris-rainbow-v {
+  to {
+    background-position: 0 100%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --rainbow-anim: none;
+    --rainbow-anim-v: none;
+  }
+}
+
+.rainbow-text {
+  background: var(--rainbow-ink) 0 0 / var(--rainbow-size);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  animation: var(--rainbow-anim);
+}
+
+/* アイコン用の共有グラデーション（index.html の <svg class="rainbow-defs">）。色はテーマに合わせて CSS で付ける */
+.rainbow-defs {
+  position: absolute;
+  width: 0;
+  height: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.rainbow-defs stop:nth-child(1),
+.rainbow-defs stop:nth-child(8) {
+  stop-color: oklch(var(--rb-ink) 25);
+}
+.rainbow-defs stop:nth-child(2) {
+  stop-color: oklch(var(--rb-ink) 65);
+}
+.rainbow-defs stop:nth-child(3) {
+  stop-color: oklch(var(--rb-ink) 100);
+}
+.rainbow-defs stop:nth-child(4) {
+  stop-color: oklch(var(--rb-ink) 150);
+}
+.rainbow-defs stop:nth-child(5) {
+  stop-color: oklch(var(--rb-ink) 200);
+}
+.rainbow-defs stop:nth-child(6) {
+  stop-color: oklch(var(--rb-ink) 255);
+}
+.rainbow-defs stop:nth-child(7) {
+  stop-color: oklch(var(--rb-ink) 305);
 }
 
 * {
@@ -467,15 +661,16 @@ main {
 
 .btn-primary,
 button.primary {
-  background: var(--accent);
-  border-color: var(--accent);
+  background: var(--rainbow) border-box 0 0 / var(--rainbow-size);
+  border-color: transparent;
   color: var(--accent-fg);
+  animation: var(--rainbow-anim);
 }
 
 .btn-primary:hover:not(:disabled),
 button.primary:hover:not(:disabled) {
-  background: var(--accent-hover);
-  border-color: var(--accent-hover);
+  background-image: var(--rainbow-hover), var(--rainbow);
+  border-color: transparent;
 }
 
 button.primary:focus-visible {
@@ -599,9 +794,19 @@ button.primary:focus-visible {
   border: 0;
   padding: 2px 0;
   color: var(--accent-text);
+  background: var(--rainbow-ink) 0 0 / var(--rainbow-size);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  animation: var(--rainbow-anim);
   font-size: var(--fs-sm);
   font-weight: 500;
   border-radius: 4px;
+}
+
+.btn-link svg,
+.link-btn svg {
+  stroke: var(--rainbow-stroke);
 }
 
 .btn-link:hover:not(:disabled),
@@ -668,6 +873,17 @@ button.primary:focus-visible {
   outline: none;
   border-color: var(--accent);
   box-shadow: var(--focus-ring);
+}
+
+/* 入力の枠は虹（select は矢印の背景があるので単色のまま） */
+.input:focus,
+.textarea:focus {
+  border-color: transparent;
+  background:
+    linear-gradient(var(--surface) 0 0) padding-box,
+    var(--rainbow) border-box;
+  background-size: var(--rainbow-size);
+  animation: var(--rainbow-anim);
 }
 
 .input[aria-invalid='true'],
@@ -843,7 +1059,8 @@ button.primary:focus-visible {
 }
 
 .switch:checked {
-  background: var(--accent);
+  background: var(--rainbow) 0 0 / var(--rainbow-size);
+  animation: var(--rainbow-anim);
 }
 
 .switch:checked::after {
@@ -948,8 +1165,13 @@ button.primary:focus-visible {
 }
 
 .badge-accent {
-  background: var(--accent-soft);
-  color: var(--accent-text);
+  background: var(--rainbow-soft) 0 0 / var(--rainbow-size);
+  color: var(--text);
+  animation: var(--rainbow-anim);
+}
+
+.badge-accent svg {
+  stroke: var(--rainbow-stroke);
 }
 
 /* 数を出す小さな丸（ナビの未読数など） */
@@ -960,7 +1182,8 @@ button.primary:focus-visible {
   height: 18px;
   padding: 0 5px;
   border-radius: var(--radius-full);
-  background: var(--accent);
+  background: var(--rainbow) 0 0 / var(--rainbow-size);
+  animation: var(--rainbow-anim);
   color: var(--accent-fg);
   font-size: 11px;
   font-weight: 600;
@@ -1057,7 +1280,8 @@ button.primary:focus-visible {
   display: block;
   height: 100%;
   border-radius: inherit;
-  background: var(--accent);
+  background: var(--rainbow) 0 0 / var(--rainbow-size);
+  animation: var(--rainbow-anim);
   transition: width 300ms ease;
 }
 
@@ -1232,8 +1456,13 @@ button.list-row:hover,
 }
 
 .callout-accent {
-  background: var(--accent-soft);
-  color: var(--accent-text);
+  background: var(--rainbow-soft) 0 0 / var(--rainbow-size);
+  color: var(--text);
+  animation: var(--rainbow-anim);
+}
+
+.callout-accent > svg {
+  stroke: var(--rainbow-stroke);
 }
 
 /* ================================================================
@@ -1582,6 +1811,10 @@ button.list-row:hover,
   background: var(--surface-3);
 }
 
+.nav-item.active svg {
+  stroke: var(--rainbow-stroke);
+}
+
 .nav-item:focus-visible {
   outline: none;
   box-shadow: var(--focus-ring);
@@ -1672,7 +1905,8 @@ button.list-row:hover,
     bottom: -1px;
     height: 2px;
     border-radius: 2px;
-    background: var(--accent);
+    background: var(--rainbow) 0 0 / var(--rainbow-size);
+    animation: var(--rainbow-anim);
   }
 
   .topbar-divider {
@@ -1745,7 +1979,8 @@ button.list-row:hover,
 
 .usage-ring {
   --usage-percent: 0%;
-  --usage-color: var(--accent);
+  /* 埋まった部分の塗り（通常は虹、warn/hot は単色） */
+  --usage-color: var(--rainbow);
   position: relative;
   isolation: isolate;
   display: grid;
@@ -1754,7 +1989,7 @@ button.list-row:hover,
   height: 26px;
   flex: 0 0 26px;
   border-radius: 50%;
-  background: conic-gradient(var(--usage-color) var(--usage-percent), var(--surface-3) 0);
+  background: var(--surface-3);
   color: var(--text);
   font-size: 9.5px;
   font-weight: 600;
@@ -1771,12 +2006,25 @@ button.list-row:hover,
   background: var(--bg);
 }
 
+/* 埋まった部分: 塗りを円錐のマスクで使用率ぶんだけ見せる */
+.usage-ring::after {
+  content: '';
+  position: absolute;
+  z-index: -2;
+  inset: 0;
+  border-radius: inherit;
+  background: var(--usage-color) 0 0 / var(--rainbow-size);
+  -webkit-mask: conic-gradient(#000 var(--usage-percent), transparent 0);
+  mask: conic-gradient(#000 var(--usage-percent), transparent 0);
+  animation: var(--rainbow-anim);
+}
+
 .usage-ring.warn {
-  --usage-color: var(--warn);
+  --usage-color: linear-gradient(var(--warn) 0 0);
 }
 
 .usage-ring.hot {
-  --usage-color: var(--err);
+  --usage-color: linear-gradient(var(--err) 0 0);
 }
 
 .usage-popover {

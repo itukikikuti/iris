@@ -100,6 +100,15 @@
 
 .sh-meta-link:hover {
   color: var(--accent-text);
+  background: var(--rainbow-ink) 0 0 / var(--rainbow-size);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  animation: var(--rainbow-anim);
+}
+
+.sh-meta-link:hover svg {
+  stroke: var(--rainbow-stroke);
 }
 
 /* ---- 返信待ちのお知らせ ---- */
@@ -110,16 +119,26 @@
   gap: 10px;
   margin: var(--space-3) 0 0;
   padding: 10px 12px;
-  border: 1px solid color-mix(in srgb, var(--accent) 22%, transparent);
+  border: 1px solid transparent;
   border-radius: var(--radius-md);
-  background: var(--accent-soft);
-  color: var(--accent-text);
+  background:
+    var(--rainbow-soft) padding-box,
+    var(--rainbow-line) border-box;
+  background-size: var(--rainbow-size);
+  color: var(--text);
   text-decoration: none;
-  transition: border-color var(--ease);
+  animation: var(--rainbow-anim);
 }
 
 .waiting-banner:hover {
-  border-color: color-mix(in srgb, var(--accent) 50%, transparent);
+  background:
+    var(--rainbow-soft) padding-box,
+    var(--rainbow) border-box;
+  background-size: var(--rainbow-size);
+}
+
+.waiting-banner > svg {
+  stroke: var(--rainbow-stroke);
 }
 
 .waiting-banner > svg {
@@ -196,7 +215,8 @@
 }
 
 .bubble.answer {
-  background: var(--accent-soft);
+  background: var(--rainbow-soft) 0 0 / var(--rainbow-size);
+  animation: var(--rainbow-anim);
 }
 
 .bubble-label {
@@ -206,6 +226,15 @@
   font-size: var(--fs-xs);
   font-weight: 500;
   color: var(--accent-text);
+  background: var(--rainbow-ink) 0 0 / var(--rainbow-size);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  animation: var(--rainbow-anim);
+}
+
+.bubble-label svg {
+  stroke: var(--rainbow-stroke);
 }
 
 .input-text {
@@ -366,6 +395,7 @@
 .tool-state {
   flex-shrink: 0;
   color: var(--accent);
+  stroke: var(--rainbow-stroke);
 }
 
 .tool-error-tag {
@@ -394,10 +424,12 @@ details[open] > summary .chev {
 /* iris のツール（結果の送信やセッションの作成）はアクセント色 */
 .tool-head .tool-icon {
   color: var(--accent);
+  stroke: var(--rainbow-stroke);
 }
 
 .is-error > .tool-row .tool-icon {
   color: var(--err);
+  stroke: currentColor;
 }
 
 .tool-progress {
@@ -463,6 +495,11 @@ details[open] > summary .chev {
 
 a.path:hover {
   color: var(--accent-text);
+  background: var(--rainbow-ink) 0 0 / var(--rainbow-size);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  animation: var(--rainbow-anim);
   text-decoration: underline;
 }
 
@@ -787,14 +824,20 @@ pre.json {
 }
 
 .todo-in_progress .box {
-  border-color: var(--accent);
+  border-color: transparent;
+  background:
+    linear-gradient(var(--surface) 0 0) padding-box,
+    var(--rainbow) border-box;
+  background-size: var(--rainbow-size);
+  animation: var(--rainbow-anim);
 }
 
 .box-dot {
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: var(--accent);
+  background: var(--rainbow) 0 0 / var(--rainbow-size);
+  animation: var(--rainbow-anim);
 }
 
 /* ---- ターンの終わり・お知らせ・エラー ---- */
@@ -971,6 +1014,7 @@ pre.json {
 .run-status > svg {
   flex-shrink: 0;
   color: var(--accent);
+  stroke: var(--rainbow-stroke);
 }
 
 .run-label {
@@ -1003,8 +1047,13 @@ pre.json {
 }
 
 .composer:focus-within {
-  border-color: var(--accent);
+  border-color: transparent;
+  background:
+    linear-gradient(var(--surface) 0 0) padding-box,
+    var(--rainbow) border-box;
+  background-size: var(--rainbow-size);
   box-shadow: var(--focus-ring);
+  animation: var(--rainbow-anim);
 }
 
 .composer .chips {
@@ -1062,15 +1111,16 @@ pre.json {
   padding: 0;
   border: 0;
   border-radius: var(--radius-full);
-  background: var(--accent);
+  background: var(--rainbow) 0 0 / var(--rainbow-size);
   color: var(--accent-fg);
+  animation: var(--rainbow-anim);
   transition:
     background-color var(--ease),
     color var(--ease);
 }
 
 .send-btn:hover:not(:disabled) {
-  background: var(--accent-hover);
+  background-image: var(--rainbow-hover), var(--rainbow);
 }
 
 .send-btn:active:not(:disabled) {
@@ -1165,7 +1215,8 @@ pre.json {
 }
 
 .is-waiting .session-dot {
-  background: var(--accent);
+  background: var(--rainbow) 0 0 / var(--rainbow-size);
+  animation: var(--rainbow-anim);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -1326,6 +1377,11 @@ pre.json {
 
 .md a {
   color: var(--accent-text);
+  background: var(--rainbow-ink) 0 0 / var(--rainbow-size);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  animation: var(--rainbow-anim);
 }
 
 .md strong {

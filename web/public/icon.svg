@@ -1,5 +1,25 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <rect width="64" height="64" rx="14" fill="#c96442"/>
+  <style>
+    .flow { animation: flow 10s linear infinite; }
+    @keyframes flow { to { transform: translateX(-64px); } }
+    @media (prefers-reduced-motion: reduce) { .flow { animation: none; } }
+  </style>
+  <defs>
+    <linearGradient id="rb" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="64" y2="0" spreadMethod="repeat">
+      <stop offset="0" stop-color="#cf4a5e"/>
+      <stop offset="0.1429" stop-color="#d0702d"/>
+      <stop offset="0.2857" stop-color="#ad8f1c"/>
+      <stop offset="0.4286" stop-color="#3e9a5a"/>
+      <stop offset="0.5714" stop-color="#1797a6"/>
+      <stop offset="0.7143" stop-color="#4b7bd6"/>
+      <stop offset="0.8571" stop-color="#9a5fc9"/>
+      <stop offset="1" stop-color="#cf4a5e"/>
+    </linearGradient>
+    <clipPath id="r"><rect width="64" height="64" rx="14"/></clipPath>
+  </defs>
+  <g clip-path="url(#r)">
+    <rect class="flow" width="128" height="64" fill="url(#rb)"/>
+  </g>
   <circle cx="32" cy="30" r="14" fill="none" stroke="#faf9f5" stroke-width="4"/>
   <circle cx="26.5" cy="29" r="2.4" fill="#faf9f5"/>
   <circle cx="37.5" cy="29" r="2.4" fill="#faf9f5"/>
