@@ -4,6 +4,7 @@ import crypto from 'node:crypto';
 import path from 'node:path';
 import { readFile } from 'node:fs/promises';
 import { Hono } from 'hono';
+import { bodyLimit } from 'hono/body-limit';
 import { streamSSE } from 'hono/streaming';
 import { serve } from '@hono/node-server';
 import { serveStatic } from '@hono/node-server/serve-static';
@@ -16,7 +17,7 @@ import { readTurns } from './transcript.ts';
 import { loadAsr, speakable, synthesize, transcribe } from './call.ts';
 import { answerResult, finishTodo } from './tools.ts';
 import { checkBody } from './self.ts';
-import { checkFiles, saveUpload, withAttachments } from './uploads.ts';
+import { MAX_UPLOAD_BYTES, checkFiles, saveUpload, withAttachments } from './uploads.ts';
 
 /** 合言葉を、かかる時間で中身が漏れない形で比べる */
 function sameSecret(given: string | undefined, secret: string): boolean {
@@ -104,7 +105,11 @@ export function startHttp(app: App): void {
     await next();
   });
 
-  api.onError((e, c) => c.json({ error: e.message }, 400));
+  // 失敗は画面にそのまま返す。入力の間違いだけでなく中の失敗（書き込めない等）もここに来るので、記録にも残す
+  api.onError((e, c) => {
+    console.error(`[iris] ${c.req.method} ${c.req.path}: ${e.message}`);
+    return c.json({ error: e.message }, 400);
+  });
 
   api.get('/state', (c) => c.json(app.state()));
 
@@ -143,7 +148,7 @@ export function startHttp(app: App): void {
   );
 
   // 画面から預かったファイルを置く。置いたパスを、そのままセッションへのメッセージに添える
-  api.post('/uploads', async (c) => {
+  api.post('/uploads', bodyLimit({ maxSize: MAX_UPLOAD_BYTES + 1024 * 1024, onError: (c) => c.json({ error: 'ファイルが大きすぎる（32MBまで）' }, 413) }), async (c) => {
     const file = (await c.req.parseBody()).file;
     if (!(file instanceof File)) throw new Error('ファイルが無い');
     return c.json(await saveUpload(app.config, file));
@@ -206,7 +211,8 @@ export function startHttp(app: App): void {
     }
     const s = app.store.session(String(b.sessionId));
     if (!s) throw new Error('セッションが見つからない');
-    const from = s.turns + 1 + (s.status === 'running' ? s.queue.length : 0);
+    // 動いている最中に届いたものは、待っている分とまとめて次の1ターンになる。どちらでも返事は次のターンから
+    const from = s.turns + 1;
     app.runner.send(s.id, { text, source: 'user', at });
     return c.json({ id: s.id, from });
   });

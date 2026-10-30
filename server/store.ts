@@ -83,8 +83,13 @@ export class Store extends EventEmitter {
     this.emit('change');
   }
 
+  /** ID で探す。ID の頭だけでも、当てはまるのが1つだけなら見つける（空や、いくつにも当てはまるものは見つからない扱い） */
   session(id: string): SessionMeta | undefined {
-    return this.sessions.find((s) => s.id === id || s.id.startsWith(id));
+    if (!id) return undefined;
+    const exact = this.sessions.find((s) => s.id === id);
+    if (exact) return exact;
+    const hits = this.sessions.filter((s) => s.id.startsWith(id));
+    return hits.length === 1 ? hits[0] : undefined;
   }
 
   addSession(s: SessionMeta): SessionMeta {

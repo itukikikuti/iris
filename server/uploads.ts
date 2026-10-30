@@ -8,7 +8,7 @@ import type { Config } from './config.ts';
 import { localDate, shortId } from './util.ts';
 
 /** これより大きいファイルは断る */
-const MAX_BYTES = 32 * 1024 * 1024;
+export const MAX_UPLOAD_BYTES = 32 * 1024 * 1024;
 
 export function uploadsDir(config: Config): string {
   return path.join(config.dataDir, 'uploads');
@@ -27,8 +27,8 @@ function safeName(name: string): string {
 
 /** 預かって、置いた場所を返す */
 export async function saveUpload(config: Config, file: File): Promise<UploadedFile> {
-  if (file.size > MAX_BYTES) {
-    throw new Error(`大きすぎる（${Math.round(file.size / 1024 / 1024)}MB）。${MAX_BYTES / 1024 / 1024}MB まで`);
+  if (file.size > MAX_UPLOAD_BYTES) {
+    throw new Error(`大きすぎる（${Math.round(file.size / 1024 / 1024)}MB）。${MAX_UPLOAD_BYTES / 1024 / 1024}MB まで`);
   }
   const name = safeName(file.name);
   const dir = path.join(uploadsDir(config), localDate(new Date(), config.timezone));
