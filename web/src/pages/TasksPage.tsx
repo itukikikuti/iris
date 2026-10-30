@@ -16,6 +16,7 @@ import { RESULT_LABEL, type AppState, type ResultKind, type SessionMeta, type Se
 import { api } from '../api.ts';
 import { AttachButton, AttachChips, useAttachments } from '../components/Attachments.tsx';
 import { Markdown } from '../components/Markdown.tsx';
+import { useSendKey } from '../components/sendKey.ts';
 import { ago, cx, dateTime } from '../util.ts';
 
 const KIND_ICON: Record<ResultKind, typeof ListTodo> = {
@@ -29,9 +30,6 @@ const KIND_BADGE: Record<ResultKind, string> = {
   done: 'badge-ok',
   progress: 'badge-info',
 };
-
-const IS_MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
-const SEND_KEYS = IS_MAC ? '⌘ + Enter' : 'Ctrl + Enter';
 
 /** テキスト欄を中身に合わせて伸ばす（幅が変わったときも測り直す） */
 function useAutoGrow(value: string) {
@@ -216,6 +214,8 @@ function ReplyForm({
     }
   };
 
+  const sendKey = useSendKey(() => void send());
+
   return (
     <div className="reply-form">
       <div className="reply-field">
@@ -228,12 +228,7 @@ function ReplyForm({
           aria-label={placeholder}
           placeholder={placeholder}
           onChange={(e) => setText(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
-              e.preventDefault();
-              void send();
-            }
-          }}
+          {...sendKey}
         />
       </div>
       <div className="reply-actions">
@@ -241,7 +236,7 @@ function ReplyForm({
         {hint && <span className="reply-hint">{hint}</span>}
         <span className="spacer" />
         {actions?.(busy)}
-        <button type="button" className="btn btn-primary btn-sm" disabled={!ready || busy || up.busy} onClick={send} title={`${submitLabel}（${SEND_KEYS}）`}>
+        <button type="button" className="btn btn-primary btn-sm" disabled={!ready || busy || up.busy} onClick={send} title={`${submitLabel}（Enter）`}>
           {busy ? <Loader2 className="spin" size={14} aria-hidden="true" /> : submitIcon}
           {submitLabel}
         </button>

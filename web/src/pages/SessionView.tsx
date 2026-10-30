@@ -36,6 +36,7 @@ import {
 } from "../components/Attachments.tsx";
 import { alertDialog, confirmDialog } from "../components/Dialog.tsx";
 import { EffortPicker } from "../components/EffortPicker.tsx";
+import { useSendKey } from "../components/sendKey.ts";
 import { Transcript, type SessionLookup } from "../transcript/Transcript.tsx";
 import { cx, dateTime, shortPath } from "../util.ts";
 
@@ -63,11 +64,6 @@ function applyEvent(list: TurnData[], ev: LiveEvent): TurnData[] {
   copy[idx] = { ...t, events: [...t.events, ev.event] };
   return copy;
 }
-
-const IS_MAC =
-  typeof navigator !== "undefined" &&
-  /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
-const SEND_KEYS = IS_MAC ? "⌘ + Enter" : "Ctrl + Enter";
 
 /** メイン画面。メインがまだ無ければ、最初のメッセージで作る */
 export function MainPage({ state }: { state: AppState }) {
@@ -577,6 +573,8 @@ function ReplyBar({
     }
   };
 
+  const sendKey = useSendKey(() => void send());
+
   return (
     <div className="composer-dock">
       {status}
@@ -605,19 +603,14 @@ function ReplyBar({
                 : "メインへのメッセージ"
           }
           onChange={(e) => setText(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
-              e.preventDefault();
-              void send();
-            }
-          }}
+          {...sendKey}
         />
         <div className="composer-bar">
           <AttachButton up={up} />
           {tools}
           <span className="spacer" />
           <span className="composer-hint" aria-hidden="true">
-            {SEND_KEYS} で送信
+            Enter で送信・Shift + Enter で改行
           </span>
           <button
             type="button"
@@ -625,7 +618,7 @@ function ReplyBar({
             disabled={!ready || busy || up.busy}
             onClick={send}
             aria-label="送信"
-            title={`送信（${SEND_KEYS}）`}
+            title="送信（Enter）"
           >
             {busy ? (
               <Loader2 className="spin" size={16} />
