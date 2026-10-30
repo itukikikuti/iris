@@ -14,15 +14,31 @@ export function uploadsDir(config: Config): string {
   return path.join(config.dataDir, 'uploads');
 }
 
+/** 名前の長さの上限（後ろを残す）。文字数（UTF-16）と、ファイル名の上限（255バイト）に収まるバイト数の両方で切る */
+const NAME_MAX_UNITS = 120;
+const NAME_MAX_BYTES = 200;
+
 /** 画面から来た名前を、置ける名前に直す（道は持たせない） */
 function safeName(name: string): string {
   const base = path
     .basename(name || 'file')
+    // 制御文字（DEL・C1 も）と、表示の向きを変える文字（拡張子を偽って見せられる）も落とす
     // eslint-disable-next-line no-control-regex
-    .replace(/[\u0000-\u001f/\\]/g, '_')
+    .replace(/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069/\\]/g, '_')
     .trim();
   if (!base || base === '.' || base === '..') return 'file';
-  return base.length > 120 ? base.slice(-120) : base;
+  if (base.length <= NAME_MAX_UNITS && Buffer.byteLength(base) <= NAME_MAX_BYTES) return base;
+  // 後ろから1文字（コードポイント）ずつ残す（サロゲートペアを割らない）
+  const cps = [...base];
+  let out = '';
+  let bytes = 0;
+  for (let i = cps.length - 1; i >= 0; i--) {
+    const b = Buffer.byteLength(cps[i]);
+    if (out.length + cps[i].length > NAME_MAX_UNITS || bytes + b > NAME_MAX_BYTES) break;
+    out = cps[i] + out;
+    bytes += b;
+  }
+  return out || 'file';
 }
 
 /** 預かって、置いた場所を返す */
@@ -46,7 +62,17 @@ export function checkFiles(config: Config, input: unknown): string[] {
   return input.map((raw) => {
     const p = path.resolve(raw);
     if (!p.startsWith(root)) throw new Error(`預かり所の外のファイルは添えられない: ${raw}`);
-    if (!fs.existsSync(p)) throw new Error(`添付ファイルが見つからない: ${raw}`);
+    // 中に置かれたシンボリックリンクで外を指せないよう、実体の場所でも確かめる（預かり所そのものがリンクの場合もあるので、両方とも実体で比べる）
+    let real: string;
+    let realRoot: string;
+    try {
+      real = fs.realpathSync(p);
+      realRoot = `${fs.realpathSync(uploadsDir(config))}${path.sep}`;
+    } catch {
+      throw new Error(`添付ファイルが見つからない: ${raw}`);
+    }
+    if (!real.startsWith(realRoot)) throw new Error(`預かり所の外のファイルは添えられない: ${raw}`);
+    if (!fs.statSync(real).isFile()) throw new Error(`添付できるのはファイルだけ: ${raw}`);
     return p;
   });
 }

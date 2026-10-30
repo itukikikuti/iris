@@ -18,6 +18,43 @@ export interface TurnEndpoints {
   hooks?: Record<string, (input: any) => any | Promise<any>>;
 }
 
+/** 本文の上限（道具の引数は大きめになることがあるので、ゆとりをもたせる） */
+const MAX_BODY_BYTES = 8 * 1024 * 1024;
+
+/**
+ * 本文を読む。上限を超えたら undefined（残りは読み捨てる。途中で止めて req を壊すと、413 の返事まで切れてしまうため）。
+ * 読み切る前に切れたら失敗にする
+ */
+function readBody(req: http.IncomingMessage, limit: number): Promise<Buffer | undefined> {
+  return new Promise((resolve, reject) => {
+    if (Number(req.headers['content-length'] ?? 0) > limit) {
+      req.on('error', () => {});
+      req.resume();
+      resolve(undefined);
+      return;
+    }
+    const chunks: Buffer[] = [];
+    let size = 0;
+    let over = false;
+    req.on('data', (c: Buffer) => {
+      if (over) return;
+      size += c.length;
+      if (size > limit) {
+        over = true;
+        chunks.length = 0;
+        resolve(undefined);
+        return;
+      }
+      chunks.push(c);
+    });
+    req.on('end', () => resolve(over ? undefined : Buffer.concat(chunks)));
+    req.on('error', reject);
+    req.on('close', () => {
+      if (!req.complete) reject(new Error('本文を読み切る前に切れた'));
+    });
+  });
+}
+
 export class McpHttp {
   private server: http.Server | undefined;
   private port = 0;
@@ -67,11 +104,14 @@ export class McpHttp {
       res.writeHead(405).end();
       return;
     }
-    const chunks: Buffer[] = [];
-    for await (const c of req) chunks.push(c as Buffer);
+    const raw = await readBody(req, MAX_BODY_BYTES);
+    if (!raw) {
+      res.writeHead(413, { connection: 'close' }).end();
+      return;
+    }
     let body: any;
     try {
-      body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
+      body = JSON.parse(raw.toString('utf8') || '{}');
     } catch {
       res.writeHead(400).end();
       return;
