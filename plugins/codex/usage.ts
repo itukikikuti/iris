@@ -7,10 +7,10 @@ type RawWindow = { usedPercent?: number; windowDurationMins?: number | null; res
 
 function labelOf(mins: number | null | undefined): string | undefined {
   if (!mins) return undefined;
-  if (mins < 60 * 24) return `${Math.round(mins / 60)}時間`;
-  if (mins === 7 * 24 * 60) return '週';
-  if (mins >= 28 * 24 * 60 && mins <= 31 * 24 * 60) return '月';
-  return `${Math.round(mins / (24 * 60))}日`;
+  if (mins < 60 * 24) return `${Math.round(mins / 60)}時間枠`;
+  if (mins === 7 * 24 * 60) return '週間枠';
+  if (mins >= 28 * 24 * 60 && mins <= 31 * 24 * 60) return '月間枠';
+  return `${Math.round(mins / (24 * 60))}日枠`;
 }
 
 function resetText(sec: number | null | undefined): string {

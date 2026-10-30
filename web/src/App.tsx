@@ -3,50 +3,74 @@ import { createPortal } from 'react-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, Route, Router, Switch, useLocation } from 'wouter';
 import { useHashLocation } from 'wouter/use-hash-location';
-import { Phone, Settings as SettingsIcon } from 'lucide-react';
+import { Eye, EyeOff, Inbox, Layers, Loader2, MessageSquare, Phone, RefreshCw, Settings as SettingsIcon, CircleAlert } from 'lucide-react';
 import type { UsageSnapshot, UsageWindow } from '../../shared/types.ts';
-import { UnauthorizedError, api, connectEvents, onServerEvent, setToken } from './api.ts';
+import { UnauthorizedError, api, connectEvents, getToken, onServerEvent, setToken } from './api.ts';
 import { MainPage, SessionView } from './pages/SessionView.tsx';
 import { SessionsPage } from './pages/SessionsPage.tsx';
 import { CallPage } from './pages/CallPage.tsx';
 import { SettingsPage } from './pages/SettingsPage.tsx';
 import { TasksPage } from './pages/TasksPage.tsx';
-import { cx } from './util.ts';
+import { DialogHost } from './components/Dialog.tsx';
+import { ago, cx, usageLevel, usageWindowLabel } from './util.ts';
 
 /** 状態はサーバーからの知らせ（SSE）で更新し続ける */
 function useAppState() {
   const qc = useQueryClient();
   const [online, setOnline] = useState(false);
+  const [epoch, setEpoch] = useState(0);
   const query = useQuery({ queryKey: ['state'], queryFn: api.state, staleTime: Infinity, retry: false });
+  useEffect(
+    () =>
+      onServerEvent((ev) => {
+        if (ev.type === 'state') qc.setQueryData(['state'], ev.state);
+      }),
+    [qc],
+  );
+  // epoch が変わるたびに繋ぎ直す（ログインし直したとき、切れたままのとき）
+  useEffect(() => connectEvents(setOnline), [epoch]);
+  // EventSource は HTTP のエラー（401・502 など）で閉じると自分では繋ぎ直さないので、切れたままなら作り直す
   useEffect(() => {
-    const off = onServerEvent((ev) => {
-      if (ev.type === 'state') qc.setQueryData(['state'], ev.state);
-    });
-    const close = connectEvents(setOnline);
-    return () => {
-      off();
-      close();
-    };
-  }, [qc]);
-  return { ...query, online };
+    if (online) return;
+    const timer = setInterval(() => setEpoch((n) => n + 1), 10_000);
+    return () => clearInterval(timer);
+  }, [online]);
+  return { ...query, online, reconnect: () => setEpoch((n) => n + 1) };
+}
+
+/** 少しの間だけ切れたときは知らせない（読み込み直後のちらつきを防ぐ） */
+function useShowOffline(online: boolean): boolean {
+  const [show, setShow] = useState(false);
+  useEffect(() => {
+    if (online) {
+      setShow(false);
+      return;
+    }
+    const timer = setTimeout(() => setShow(true), 2500);
+    return () => clearTimeout(timer);
+  }, [online]);
+  return show;
 }
 
 export function App() {
   return (
     <Router hook={useHashLocation}>
       <Shell />
+      <DialogHost />
     </Router>
   );
 }
 
 function Shell() {
-  const { data: state, error, online, refetch } = useAppState();
+  const { data: state, error, online, refetch, isFetching, reconnect } = useAppState();
+  const showOffline = useShowOffline(online);
   const [location] = useLocation();
-  // 返事が要るもの：まだ片づけていない質問と、あなたのToDo
+  // 返信が要るもの：未読の質問と、未完了の ToDo
   const openCount =
     (state?.results.filter((r) => r.kind === 'question' && !r.seen).length ?? 0) +
     (state?.todos.filter((t) => t.status === 'open').length ?? 0);
   const runningCount = state?.sessions.filter((s) => s.status === 'running').length ?? 0;
+  const mainRunning = state?.main?.status === 'running';
 
   useEffect(() => {
     document.title = openCount ? `(${openCount}) iris` : 'iris';
@@ -56,12 +80,56 @@ function Shell() {
     if (!location.startsWith('/sessions/') && location !== '/') window.scrollTo(0, 0);
   }, [location]);
 
-  if (error instanceof UnauthorizedError) return <TokenForm onDone={() => refetch()} />;
-  if (!state) return <div className="boot">{error ? `つながらない：${error.message}` : '起こしています…'}</div>;
+  if (error instanceof UnauthorizedError) {
+    return (
+      <LoginScreen
+        onLogin={async () => {
+          const r = await refetch();
+          if (r.error instanceof UnauthorizedError) return false;
+          reconnect();
+          return true;
+        }}
+      />
+    );
+  }
+  if (!state) {
+    if (error) {
+      return (
+        <div className="boot" role="alert">
+          <img className="boot-logo" src="/icon.svg" alt="" />
+          <h1 className="boot-title">サーバーに接続できません</h1>
+          <p className="boot-detail">{error.message}</p>
+          <button
+            type="button"
+            className="btn btn-secondary"
+            disabled={isFetching}
+            onClick={() => {
+              void refetch();
+              reconnect();
+            }}
+          >
+            {isFetching ? <Loader2 className="spin" size={16} /> : <RefreshCw size={16} />}
+            {isFetching ? '接続中…' : '再試行'}
+          </button>
+        </div>
+      );
+    }
+    return (
+      <div className="boot" role="status">
+        <span className="boot-status">
+          <Loader2 className="spin" size={18} />
+          読み込み中…
+        </span>
+      </div>
+    );
+  }
 
-  const tab = (href: string, active: boolean, label: React.ReactNode) => (
-    <Link href={href} className={cx(active && 'active')}>
-      {label}
+  const usage = Object.entries(state.usage ?? {}).filter(([, u]) => u.session || u.week);
+  const nav = (href: string, active: boolean, icon: React.ReactNode, label: string, extra?: React.ReactNode) => (
+    <Link href={href} className={cx('nav-item', active && 'active')} aria-current={active ? 'page' : undefined}>
+      {icon}
+      <span className="nav-label">{label}</span>
+      {extra}
     </Link>
   );
 
@@ -69,28 +137,88 @@ function Shell() {
     <div className="app">
       <header className="topbar">
         <div className="topbar-inner">
-          <Link className="brand" href="/">
-            <img src="/icon.svg" alt="" width={22} height={22} />
-            <span>iris</span>
-            <span className={cx('conn', online ? 'on' : 'off')} title={online ? 'つながっている' : '切れている（自動で繋ぎ直す）'} />
+          <Link className="brand" href="/" aria-label="iris（メイン）">
+            <span className="brand-mark">
+              <img src="/icon.svg" alt="" width={24} height={24} />
+              <span
+                className={cx('conn-dot', online ? 'on' : 'off')}
+                title={online ? 'サーバーに接続中' : '再接続中…'}
+                aria-label={online ? 'サーバーに接続中' : '再接続中…'}
+                role="img"
+              />
+            </span>
+            <span className="brand-name">iris</span>
           </Link>
-          <nav className="tabs">
-            {tab('/', location === '/', <>メイン{state.main?.status === 'running' && <span className="badge live">…</span>}</>)}
-            {tab('/tasks', location === '/tasks', <>タスク{openCount > 0 && <span className="badge">{openCount}</span>}</>)}
-            {tab('/sessions', location.startsWith('/sessions'), <>セッション{runningCount > 0 && <span className="badge live">{runningCount}</span>}</>)}
+          <nav className="nav" aria-label="ページ">
+            {nav(
+              '/',
+              location === '/',
+              <MessageSquare size={16} />,
+              'メイン',
+              mainRunning && <span className="pulse-dot" role="img" aria-label="実行中" title="実行中" />,
+            )}
+            {nav(
+              '/tasks',
+              location === '/tasks',
+              <Inbox size={16} />,
+              'タスク',
+              openCount > 0 && (
+                <span className="count-badge" title={`対応待ち ${openCount} 件`}>
+                  {openCount}
+                  <span className="sr-only"> 件の対応待ち</span>
+                </span>
+              ),
+            )}
+            {nav(
+              '/sessions',
+              location.startsWith('/sessions'),
+              <Layers size={16} />,
+              'セッション',
+              runningCount > 0 && (
+                <span className="count-badge count-badge-ok" title={`実行中 ${runningCount} 件`}>
+                  {runningCount}
+                  <span className="sr-only"> 件実行中</span>
+                </span>
+              ),
+            )}
           </nav>
-          <div className="usage-strip">
-            {Object.entries(state.usage ?? {}).map(([head, u]) => (
-              <UsageMeter key={head} u={u} />
-            ))}
+          <div className="topbar-actions">
+            {usage.length > 0 && (
+              <>
+                <div className="usage-strip">
+                  {usage.map(([key, u]) => (
+                    <UsageMeter key={key} name={u.label ?? key} u={u} />
+                  ))}
+                </div>
+                <span className="topbar-divider" aria-hidden="true" />
+              </>
+            )}
+            <Link
+              href="/call"
+              className={cx('icon-btn', location.startsWith('/call') && 'active')}
+              title="通話"
+              aria-label="通話"
+              aria-current={location.startsWith('/call') ? 'page' : undefined}
+            >
+              <Phone size={18} />
+            </Link>
+            <Link
+              href="/settings"
+              className={cx('icon-btn', location === '/settings' && 'active')}
+              title="設定"
+              aria-label="設定"
+              aria-current={location === '/settings' ? 'page' : undefined}
+            >
+              <SettingsIcon size={18} />
+            </Link>
           </div>
-          <Link href="/call" className={cx('icon-btn', location.startsWith('/call') && 'active')} title="通話">
-            <Phone size={17} />
-          </Link>
-          <Link href="/settings" className={cx('icon-btn', location === '/settings' && 'active')} title="設定">
-            <SettingsIcon size={17} />
-          </Link>
         </div>
+        {showOffline && (
+          <div className="conn-banner" role="status">
+            <Loader2 className="spin" size={13} />
+            再接続中…
+          </div>
+        )}
       </header>
       <main>
         <Switch>
@@ -117,8 +245,8 @@ function Shell() {
   );
 }
 
-/** 頭ごとの利用枠。覗けたときの、最後に分かった値 */
-function UsageMeter({ u }: { u: UsageSnapshot }) {
+/** プロバイダーごとの使用量。最後に取得できた値を出す */
+function UsageMeter({ name, u }: { name: string; u: UsageSnapshot }) {
   const [open, setOpen] = useState(false);
   const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
   const ref = useRef<HTMLDivElement>(null);
@@ -136,7 +264,7 @@ function UsageMeter({ u }: { u: UsageSnapshot }) {
       const trigger = triggerRef.current?.getBoundingClientRect();
       if (!trigger) return;
       const popover = popoverRef.current?.getBoundingClientRect();
-      const width = popover?.width ?? 210;
+      const width = popover?.width ?? 248;
       const height = popover?.height ?? 0;
       const margin = 8;
       const maxLeft = Math.max(margin, window.innerWidth - width - margin);
@@ -163,7 +291,10 @@ function UsageMeter({ u }: { u: UsageSnapshot }) {
       if (!ref.current?.contains(target) && !popoverRef.current?.contains(target)) setOpen(false);
     };
     const escape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setOpen(false);
+      if (event.key === 'Escape') {
+        setOpen(false);
+        triggerRef.current?.focus();
+      }
     };
     document.addEventListener('pointerdown', outside);
     document.addEventListener('keydown', escape);
@@ -173,63 +304,144 @@ function UsageMeter({ u }: { u: UsageSnapshot }) {
     };
   }, [open]);
 
-  const win = (fallback: string, w?: UsageWindow) => {
-    if (!w) return null;
-    const label = w.label ?? fallback;
-    return (
-      <span key={label} className={cx('usage-win', w.percent >= 90 && 'hot')}>
-        <span className="usage-label">{label}</span>
-        <span>{w.percent}%</span>
-        <span className="usage-reset">（{w.resetsAt}）</span>
-      </span>
-    );
-  };
-  if (!u.session && !u.week) return null;
+  const windows = ([['5時間', u.session], ['週', u.week]] as [string, UsageWindow | undefined][]).flatMap(([fallback, w]) =>
+    w ? [{ ...w, name: usageWindowLabel(w.label ?? fallback), percent: Math.max(0, Math.min(100, w.percent)) }] : [],
+  );
+  if (!windows.length) return null;
+  const summary = windows.map((w) => `${w.name} ${w.percent}%`).join('、');
+
   return (
     <div className="usage" ref={ref}>
-      <button ref={triggerRef} type="button" className="usage-trigger" aria-label={`${u.label ?? '利用枠'} の使用状況`} aria-expanded={open} onClick={() => setOpen((value) => !value)}>
-        {u.label && <span className="usage-head">{u.label}</span>}
-        {([['5時間', u.session], ['週', u.week]] as const).map(([fallback, w]) => w && (
-          <span key={fallback} className={cx('usage-ring', w.percent >= 90 && 'hot')} style={{ '--usage-percent': `${Math.max(0, Math.min(100, w.percent))}%` } as React.CSSProperties} title={`${w.label ?? fallback} ${w.percent}%`}>
-            <span>{w.percent}</span>
-          </span>
-        ))}
+      <button
+        ref={triggerRef}
+        type="button"
+        className="usage-trigger"
+        aria-label={`${name} の使用量: ${summary}`}
+        title={`${name}: ${summary}`}
+        aria-expanded={open}
+        aria-haspopup="dialog"
+        onClick={() => setOpen((value) => !value)}
+      >
+        <span className="usage-head">{name}</span>
+        <span className="usage-rings">
+          {windows.map((w) => (
+            <span
+              key={w.name}
+              className={cx('usage-ring', usageLevel(w.percent))}
+              style={{ '--usage-percent': `${w.percent}%` } as React.CSSProperties}
+              aria-hidden="true"
+            >
+              {w.percent}
+            </span>
+          ))}
+        </span>
       </button>
-      {open && createPortal(
-        <div
-          ref={popoverRef}
-          className="usage-popover"
-          style={pos ? { top: pos.top, left: pos.left } : { top: 0, left: 0, visibility: 'hidden' }}
-        >
-          <strong>{u.label ?? '使用状況'}</strong>
-          {win('5時間', u.session)}
-          {win('週', u.week)}
-        </div>,
-        document.body,
-      )}
+      {open &&
+        createPortal(
+          <div
+            ref={popoverRef}
+            className="popover usage-popover"
+            role="dialog"
+            aria-label={`${name} の使用量`}
+            style={pos ? { top: pos.top, left: pos.left } : { top: 0, left: 0, visibility: 'hidden' }}
+          >
+            <div className="usage-pop-head">
+              <strong>{name}</strong>
+              {u.at && <span>更新: {ago(u.at)}</span>}
+            </div>
+            {windows.map((w) => (
+              <div key={w.name} className="usage-pop-win">
+                <div className="usage-pop-line">
+                  <span>{w.name}</span>
+                  <strong className={cx(usageLevel(w.percent) === 'hot' && 'hot')}>{w.percent}%</strong>
+                </div>
+                <div className={cx('meter', usageLevel(w.percent))}>
+                  <span style={{ width: `${w.percent}%` }} />
+                </div>
+                {w.resetsAt && w.resetsAt !== '?' && <div className="usage-pop-reset">リセット: {w.resetsAt}</div>}
+              </div>
+            ))}
+          </div>,
+          document.body,
+        )}
     </div>
   );
 }
 
-function TokenForm({ onDone }: { onDone: () => void }) {
+function LoginScreen({ onLogin }: { onLogin: () => Promise<boolean> }) {
+  // 保存済みのトークンで 401 になったときは、最初からそれを伝える
+  const [error, setError] = useState(() => (getToken() ? '保存されているアクセストークンではログインできませんでした。' : ''));
+  const [value, setValue] = useState('');
+  const [visible, setVisible] = useState(false);
+  const [busy, setBusy] = useState(false);
+
   return (
-    <form
-      className="token-form"
-      onSubmit={(e) => {
-        e.preventDefault();
-        setToken(String(new FormData(e.currentTarget).get('token') ?? ''));
-        onDone();
-      }}
-    >
-      <img src="/icon.svg" alt="" width={48} height={48} />
-      <label>
-        合言葉
-        <input name="token" type="password" autoFocus />
-      </label>
-      <button type="submit" className="primary">
-        入る
-      </button>
-    </form>
+    <div className="auth">
+      <form
+        className="auth-card"
+        onSubmit={async (e) => {
+          e.preventDefault();
+          const token = value.trim();
+          if (!token) {
+            setError('アクセストークンを入力してください。');
+            return;
+          }
+          setBusy(true);
+          setError('');
+          setToken(token);
+          const ok = await onLogin().catch(() => false);
+          setBusy(false);
+          if (!ok) setError('アクセストークンが正しくありません。');
+        }}
+      >
+        <div className="auth-head">
+          <img src="/icon.svg" alt="" width={44} height={44} />
+          <h1 className="auth-title">iris にログイン</h1>
+          <p className="auth-desc">アクセストークンを入力してください。</p>
+        </div>
+        <label className="field">
+          アクセストークン
+          <span className="input-wrap">
+            <input
+              className="input"
+              name="token"
+              type={visible ? 'text' : 'password'}
+              autoComplete="current-password"
+              autoCapitalize="off"
+              autoCorrect="off"
+              spellCheck={false}
+              autoFocus
+              value={value}
+              aria-invalid={error ? true : undefined}
+              aria-describedby={error ? 'token-error' : 'token-hint'}
+              onChange={(e) => setValue(e.target.value)}
+            />
+            <button
+              type="button"
+              className="icon-btn"
+              aria-label={visible ? 'アクセストークンを隠す' : 'アクセストークンを表示'}
+              title={visible ? '隠す' : '表示'}
+              onClick={() => setVisible((v) => !v)}
+            >
+              {visible ? <EyeOff size={16} /> : <Eye size={16} />}
+            </button>
+          </span>
+          {error ? (
+            <span id="token-error" className="form-error" role="alert">
+              <CircleAlert size={14} />
+              {error}
+            </span>
+          ) : (
+            <span id="token-hint" className="hint">
+              サーバーの config.json にある authToken の値です。
+            </span>
+          )}
+        </label>
+        <button type="submit" className="btn btn-primary btn-lg btn-block" disabled={busy}>
+          {busy && <Loader2 className="spin" size={16} />}
+          {busy ? 'ログイン中…' : 'ログイン'}
+        </button>
+      </form>
+    </div>
   );
 }
-

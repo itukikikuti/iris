@@ -25,16 +25,16 @@ const WEB_DIST = path.relative(process.cwd(), path.join(APP_DIR, 'web', 'dist'))
 function toDevice(b: any): Omit<Device, 'createdAt'> {
   const str = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
   const id = str(b.id).toLowerCase();
-  if (!DEVICE_ID.test(id)) throw new Error('名前は英小文字・数字・- で（先頭は英数字、32文字まで）');
-  if (id === IRIS_DEVICE_ID) throw new Error(`「${IRIS_DEVICE_ID}」は iris 自身の名前なので使えない`);
+  if (!DEVICE_ID.test(id)) throw new Error('名前は英小文字・数字・- で入力してください（先頭は英数字、32 文字まで）');
+  if (id === IRIS_DEVICE_ID) throw new Error(`「${IRIS_DEVICE_ID}」は iris 自身の名前のため使えません`);
   const os = b.os === 'windows' ? 'windows' : b.os === 'linux' ? 'linux' : null;
-  if (!os) throw new Error('OS は linux か windows');
+  if (!os) throw new Error('OS は linux か windows を指定してください');
   const host = str(b.host);
   const user = str(b.user);
-  if (!/^[\w.:-]+$/.test(host)) throw new Error('ホストが空か、使えない文字がある');
-  if (!/^[\w.$-]+$/.test(user)) throw new Error('ユーザーが空か、使えない文字がある');
+  if (!/^[\w.:-]+$/.test(host)) throw new Error('ホストが空か、使えない文字が含まれています');
+  if (!/^[\w.$-]+$/.test(user)) throw new Error('ユーザーが空か、使えない文字が含まれています');
   const port = b.port ? Number(b.port) : undefined;
-  if (port !== undefined && !(Number.isInteger(port) && port > 0 && port < 65536)) throw new Error('ポートが不正');
+  if (port !== undefined && !(Number.isInteger(port) && port > 0 && port < 65536)) throw new Error('ポートが正しくありません');
   return {
     id,
     label: str(b.label) || id,
@@ -68,12 +68,12 @@ export function startHttp(app: App): void {
   };
   const deviceOf = (id: string) => {
     const d = app.store.device(id);
-    if (!d) throw new Error('機器が見つからない');
+    if (!d) throw new Error('デバイスが見つかりません');
     return d;
   };
   const pluginOf = (id: string) => {
     const p = app.plugins.get(id);
-    if (!p) throw new Error(`プラグインが無い: ${id}`);
+    if (!p) throw new Error(`プラグインが見つかりません: ${id}`);
     return p;
   };
 
@@ -81,7 +81,7 @@ export function startHttp(app: App): void {
   api.use('*', async (c, next) => {
     const token = app.config.authToken;
     if (token && c.req.header('x-iris-token') !== token && c.req.query('token') !== token) {
-      return c.json({ error: '合言葉が違う' }, 401);
+      return c.json({ error: 'アクセストークンが正しくありません' }, 401);
     }
     await next();
   });
@@ -127,7 +127,7 @@ export function startHttp(app: App): void {
   // 画面から預かったファイルを置く。置いたパスを、そのままセッションへのメッセージに添える
   api.post('/uploads', async (c) => {
     const file = (await c.req.parseBody()).file;
-    if (!(file instanceof File)) throw new Error('ファイルが無い');
+    if (!(file instanceof File)) throw new Error('ファイルが見つかりません');
     return c.json(await saveUpload(app.config, file));
   });
 
@@ -137,7 +137,7 @@ export function startHttp(app: App): void {
     const b = await c.req.json();
     const files = checkFiles(app.config, b.files);
     const text = String(b.text ?? '').trim();
-    if (!text && !files.length) throw new Error('メッセージを書いて');
+    if (!text && !files.length) throw new Error('メッセージを入力してください');
     const main = app.runner.ensureMain();
     return c.json({ result: app.runner.send(main.id, { text: withAttachments(text, files), source: 'user', at: new Date().toISOString() }) });
   });
@@ -159,14 +159,14 @@ export function startHttp(app: App): void {
   // 話した声（16kHz の Float32 PCM）を文字にする
   api.post('/call/stt', async (c) => {
     const buf = await c.req.arrayBuffer();
-    if (buf.byteLength < 3200 || buf.byteLength > 16000 * 4 * 120) throw new Error('音の長さが合わない');
+    if (buf.byteLength < 3200 || buf.byteLength > 16000 * 4 * 120) throw new Error('音声の長さが正しくありません');
     return c.json({ text: await transcribe(new Float32Array(buf), app.config.dataDir) });
   });
 
   // 文字を声（mp3）にする
   api.post('/call/tts', async (c) => {
     const text = speakable(String((await c.req.json()).text ?? '')).slice(0, 1500);
-    if (!text) throw new Error('読み上げる文字が無い');
+    if (!text) throw new Error('読み上げるテキストがありません');
     return new Response(new Uint8Array(await synthesize(text)), { headers: { 'content-type': 'audio/mpeg' } });
   });
 
@@ -174,7 +174,7 @@ export function startHttp(app: App): void {
   api.post('/call/say', async (c) => {
     const b = await c.req.json();
     const text = String(b.text ?? '').trim();
-    if (!text) throw new Error('話した内容が空');
+    if (!text) throw new Error('音声を認識できませんでした');
     const at = new Date().toISOString();
     if (!b.sessionId) {
       const t = new Date();
@@ -187,7 +187,7 @@ export function startHttp(app: App): void {
       return c.json({ id: s.id, from: 1 });
     }
     const s = app.store.session(String(b.sessionId));
-    if (!s) throw new Error('セッションが見つからない');
+    if (!s) throw new Error('セッションが見つかりません');
     const from = s.turns + 1 + (s.status === 'running' ? s.queue.length : 0);
     app.runner.send(s.id, { text, source: 'user', at });
     return c.json({ id: s.id, from });
@@ -195,7 +195,7 @@ export function startHttp(app: App): void {
 
   api.get('/call/reply', (c) => {
     const s = app.store.session(c.req.query('id') ?? '');
-    if (!s) return c.json({ error: 'セッションが見つからない' }, 404);
+    if (!s) return c.json({ error: 'セッションが見つかりません' }, 404);
     const from = Number(c.req.query('from')) || 1;
     const turns = readTurns(app.config.dataDir, s, from);
     const text = turns
@@ -237,7 +237,7 @@ export function startHttp(app: App): void {
 
   api.get('/sessions/:id/transcript', (c) => {
     const s = app.store.session(c.req.param('id'));
-    if (!s) return c.json({ error: 'セッションが見つからない' }, 404);
+    if (!s) return c.json({ error: 'セッションが見つかりません' }, 404);
     return c.json({ session: s, turns: readTurns(app.config.dataDir, s, Number(c.req.query('from')) || 1) });
   });
 
@@ -246,7 +246,7 @@ export function startHttp(app: App): void {
     const b = await c.req.json();
     const files = checkFiles(app.config, b.files);
     const text = String(b.text ?? '').trim();
-    if (!text && !files.length) throw new Error('メッセージを書いて');
+    if (!text && !files.length) throw new Error('メッセージを入力してください');
     return c.json({
       result: app.runner.send(c.req.param('id'), {
         text: withAttachments(text, files),
@@ -265,7 +265,7 @@ export function startHttp(app: App): void {
   api.post('/sessions/:id/effort', async (c) => {
     const b = await c.req.json();
     const effort = b.effort === null ? null : asEffort(b.effort);
-    if (effort === undefined) throw new Error('知らないエフォート');
+    if (effort === undefined) throw new Error('不明なエフォートです');
     return c.json(app.runner.setEffort(c.req.param('id'), effort));
   });
 
@@ -285,7 +285,7 @@ export function startHttp(app: App): void {
   });
   api.put('/devices/:id', async (c) => {
     const cur = app.store.device(c.req.param('id'));
-    if (!cur) throw new Error('機器が見つからない');
+    if (!cur) throw new Error('デバイスが見つかりません');
     const d = toDevice({ ...(await c.req.json()), id: cur.id });
     // つなぎ方が変わったら、前に確かめた結果は当てにならない
     return c.json(app.store.updateDevice(cur.id, { ...d, check: undefined }));
@@ -299,7 +299,7 @@ export function startHttp(app: App): void {
   api.post('/devices/:id/install/:plugin', async (c) => {
     const d = deviceOf(c.req.param('id'));
     const p = pluginOf(c.req.param('plugin'));
-    if (!p.device?.install) throw new Error(`${p.label} は機器に入れられない`);
+    if (!p.device?.install) throw new Error(`${p.label} はデバイスにインストールできません`);
     const log = await p.device.install(d, app.plugins.host(p.id));
     return c.json({ device: app.store.updateDevice(d.id, { check: await checkDevice(d) }), log });
   });
@@ -307,7 +307,7 @@ export function startHttp(app: App): void {
   api.post('/devices/:id/prepare/:plugin', async (c) => {
     const d = deviceOf(c.req.param('id'));
     const p = pluginOf(c.req.param('plugin'));
-    if (!p.device?.prepare) throw new Error(`${p.label} には配るものが無い`);
+    if (!p.device?.prepare) throw new Error(`${p.label} には同期するログイン情報がありません`);
     await p.device.prepare(d, app.plugins.host(p.id));
     return c.json(app.store.updateDevice(d.id, { check: await checkDevice(d) }));
   });
@@ -324,13 +324,13 @@ export function startHttp(app: App): void {
   });
   const loginOf = (id: string) => {
     const p = pluginOf(id);
-    if (!p.login) throw new Error(`${p.label} にはログインが無い`);
+    if (!p.login) throw new Error(`${p.label} にはログインがありません`);
     return { p, login: p.login, host: app.plugins.host(p.id) };
   };
   api.get('/plugins/:id/login', (c) => c.json(loginOf(c.req.param('id')).login.state?.() ?? { status: 'idle' }));
   api.post('/plugins/:id/login/start', async (c) => {
     const { p, login, host } = loginOf(c.req.param('id'));
-    if (!login.start) throw new Error(`${p.label} は画面からはログインしない（キーを貼る）`);
+    if (!login.start) throw new Error(`${p.label} は画面からログインできません（キーを貼り付けてください）`);
     // account を指せば、そのアカウントのログインし直し。無ければアカウントを足す
     const b = await c.req.json().catch(() => ({}));
     return c.json(await login.start(host, typeof b?.account === 'string' ? b.account : undefined));
@@ -338,7 +338,7 @@ export function startHttp(app: App): void {
   // 画面から貼ってもらったコード（Claude）。トークンを預かったら、登録してある機器にも配る
   api.post('/plugins/:id/login/code', async (c) => {
     const { p, login } = loginOf(c.req.param('id'));
-    if (!login.submit) throw new Error(`${p.label} ではコードを貼らない`);
+    if (!login.submit) throw new Error(`${p.label} ではコードの入力は不要です`);
     return c.json(login.submit(String((await c.req.json()).code ?? '')));
   });
   api.post('/plugins/:id/login/cancel', (c) => {
@@ -349,7 +349,7 @@ export function startHttp(app: App): void {
   // 手でトークンなどを貼る（書くだけ。中身は返さない）
   api.put('/plugins/:id/secret', async (c) => {
     const { p, login, host } = loginOf(c.req.param('id'));
-    if (!login.setSecret) throw new Error(`${p.label} には手で貼るものが無い`);
+    if (!login.setSecret) throw new Error(`${p.label} にはトークンを貼り付ける項目がありません`);
     await login.setSecret(host, String((await c.req.json()).value ?? ''));
     void app.plugins.refreshUsage(p.id);
     app.touch();
@@ -358,7 +358,7 @@ export function startHttp(app: App): void {
   // ---- アカウント（複数のアカウントを持てるプラグイン） ----
   const accountsOf = (id: string) => {
     const p = pluginOf(id);
-    if (!p.accounts) throw new Error(`${p.label} はアカウントを複数持てない`);
+    if (!p.accounts) throw new Error(`${p.label} はアカウントを複数追加できません`);
     return { p, accounts: p.accounts, host: app.plugins.host(p.id) };
   };
   api.post('/plugins/:id/accounts/:account/activate', async (c) => {
@@ -391,12 +391,12 @@ export function startHttp(app: App): void {
   // 登録してある機器に、その頭のログインを配り直す（ログインし直したあとに）
   api.post('/plugins/:id/prepare-devices', async (c) => {
     const p = pluginOf(c.req.param('id'));
-    if (!p.device?.prepare) throw new Error(`${p.label} には配るものが無い`);
+    if (!p.device?.prepare) throw new Error(`${p.label} には同期するログイン情報がありません`);
     const results: Record<string, string> = {};
     for (const d of app.store.devices) {
       try {
         await p.device.prepare(d, app.plugins.host(p.id));
-        results[d.id] = '配った';
+        results[d.id] = '同期しました';
       } catch (e) {
         results[d.id] = (e as Error).message;
       }
@@ -426,8 +426,8 @@ export function startHttp(app: App): void {
     const b = await c.req.json();
     const m = { kind: String(b.model?.kind ?? ''), name: String(b.model?.name ?? '') };
     const found = app.plugins.forKind(m.kind);
-    if (!found) return c.json({ ok: false, message: `種類「${m.kind}」を動かすプラグインを入れていない` });
-    if (!found.plugin.checkModel) return c.json({ ok: true, message: '確かめる方法が無い' });
+    if (!found) return c.json({ ok: false, message: `種類「${m.kind}」を実行するプラグインがインストールされていません` });
+    if (!found.plugin.checkModel) return c.json({ ok: true, message: '確認する方法がありません' });
     return c.json(await found.plugin.checkModel(m, app.plugins.host(found.plugin.id)));
   });
   // その種類で選べるモデルの一覧（設定画面の候補）
@@ -444,7 +444,7 @@ export function startHttp(app: App): void {
     const b = await c.req.json().catch(() => ({}));
     const reason = String(b?.reason ?? '設定画面の再起動ボタン').slice(0, 200);
     const r = await checkBody();
-    if (!r.ok) throw new Error(`確認に失敗したので再起動しない\n${r.log}`);
+    if (!r.ok) throw new Error(`確認に失敗したため再起動しませんでした\n${r.log}`);
     app.runner.restartWhenIdle(reason);
     app.touch();
     return c.json({ ok: true, log: r.log });
@@ -462,12 +462,12 @@ export function startHttp(app: App): void {
       gif: 'image/gif',
       webp: 'image/webp',
     };
-    if (!/^[A-Za-z0-9._-]+$/.test(name) || !types[ext]) return c.json({ error: '見られない名前' }, 400);
+    if (!/^[A-Za-z0-9._-]+$/.test(name) || !types[ext]) return c.json({ error: 'このファイル名は表示できません' }, 400);
     try {
       const data = await readFile(path.join(app.config.dataDir, 'files', name));
       return c.body(new Uint8Array(data), 200, { 'Content-Type': types[ext], 'Cache-Control': 'no-cache' });
     } catch {
-      return c.json({ error: '無い' }, 404);
+      return c.json({ error: '見つかりません' }, 404);
     }
   });
 

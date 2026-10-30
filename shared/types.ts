@@ -6,11 +6,11 @@ export type SessionStatus = 'running' | 'idle' | 'error';
 export const EFFORT_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
 export type EffortLevel = (typeof EFFORT_LEVELS)[number];
 export const EFFORT_LABEL: Record<EffortLevel, string> = {
-  low: '低い',
-  medium: '普通',
-  high: '高い',
-  xhigh: 'とても高い',
-  max: '最大',
+  low: 'Low',
+  medium: 'Medium',
+  high: 'High',
+  xhigh: 'Extra high',
+  max: 'Max',
 };
 
 /** 頭（セッションを考えて動かすもの）。頭はプラグインが受け持ち、プラグインの名前で表す（例: claude・codex） */
@@ -53,7 +53,7 @@ export interface SessionMeta {
 /** 結果の種類。done=完了 / question=質問（返事が要る） / progress=途中 */
 export type ResultKind = 'done' | 'question' | 'progress';
 
-export const RESULT_LABEL: Record<ResultKind, string> = { done: '完了', question: '質問', progress: '途中' };
+export const RESULT_LABEL: Record<ResultKind, string> = { done: '完了', question: '質問', progress: '途中経過' };
 
 /** 作ったセッションが1ターンの終わりに必ず1件だけ出すもの。セッションごとに最新の1件だけを持つ */
 export interface SessionResult {

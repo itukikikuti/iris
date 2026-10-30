@@ -39,7 +39,7 @@ export async function synthesize(text: string): Promise<Buffer> {
         headers: { 'user-agent': 'Mozilla/5.0' },
         signal: AbortSignal.timeout(15_000),
       });
-      if (!res.ok) throw new Error(`読み上げに失敗した（${res.status}）`);
+      if (!res.ok) throw new Error(`読み上げに失敗しました（${res.status}）`);
       return Buffer.from(await res.arrayBuffer());
     }),
   );

@@ -96,7 +96,7 @@ export class Store extends EventEmitter {
   /** touch=false なら「最後に動いた時刻」を変えない */
   updateSession(id: string, patch: Partial<SessionMeta>, touch = true): SessionMeta {
     const s = this.session(id);
-    if (!s) throw new Error(`セッションが見つからない: ${id}`);
+    if (!s) throw new Error(`セッションが見つかりません: ${id}`);
     Object.assign(s, patch, touch ? { updatedAt: nowIso() } : {});
     this.save('sessions');
     return s;
@@ -137,7 +137,7 @@ export class Store extends EventEmitter {
 
   updateTodo(id: string, patch: Partial<Todo>): Todo {
     const t = this.todo(id);
-    if (!t) throw new Error(`ToDoが見つからない: ${id}`);
+    if (!t) throw new Error(`ToDo が見つかりません: ${id}`);
     Object.assign(t, patch, { updatedAt: nowIso() });
     this.save('todos');
     return t;
@@ -156,7 +156,7 @@ export class Store extends EventEmitter {
   }
 
   addDevice(d: Device): Device {
-    if (this.device(d.id)) throw new Error(`同じ名前の機器がある: ${d.id}`);
+    if (this.device(d.id)) throw new Error(`同じ名前のデバイスがあります: ${d.id}`);
     this.devices.push(d);
     this.save('devices');
     return d;
@@ -164,7 +164,7 @@ export class Store extends EventEmitter {
 
   updateDevice(id: string, patch: Partial<Device>): Device {
     const d = this.device(id);
-    if (!d) throw new Error(`機器が見つからない: ${id}`);
+    if (!d) throw new Error(`デバイスが見つかりません: ${id}`);
     Object.assign(d, patch);
     this.save('devices');
     return d;

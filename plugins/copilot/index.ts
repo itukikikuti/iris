@@ -34,7 +34,7 @@ function cleanEnv(base: NodeJS.ProcessEnv): Record<string, string> {
 /** Copilot の本体を起こす（記録はこのプラグインの置き場所に） */
 async function startClient(host: IrisHost, cwd: string): Promise<CopilotClient> {
   const token = readToken(host);
-  if (!token) throw new Error('GitHub のトークンをまだ貼っていない（プラグインの画面で貼る）');
+  if (!token) throw new Error('GitHub のトークンが未設定です（プラグイン画面で貼り付けてください）');
   const home = path.join(host.home, 'copilot-home');
   fs.mkdirSync(home, { recursive: true });
   const client = new CopilotClient({ baseDirectory: home, gitHubToken: token, env: cleanEnv(process.env), workingDirectory: cwd, logLevel: 'error' });
@@ -85,14 +85,14 @@ function sessionConfig(t: PluginTurn, cwd: string): Omit<SessionConfig, 'session
 const plugin: IrisPlugin = {
   id: 'copilot',
   label: 'GitHub Copilot',
-  kinds: [{ key: 'copilot', label: 'GitHub Copilot', placeholder: 'モデル（空なら既定。例: claude-sonnet-5・gpt-5.6）', nameOptional: true, effort: true }],
+  kinds: [{ key: 'copilot', label: 'GitHub Copilot', placeholder: 'モデル（空欄でデフォルト。例: claude-sonnet-5、gpt-5.6）', nameOptional: true, effort: true }],
 
   login: {
     loggedIn: async (host) => !!readToken(host),
     secret: {
-      label: 'GitHub のトークンを貼る',
+      label: 'GitHub のトークンを貼り付け',
       placeholder: 'github_pat_… など',
-      help: 'GitHub の Settings → Developer settings → Fine-grained tokens で、権限の「Copilot Requests」を付けて作る。GitHub Copilot の契約（無料の Copilot Free でもよい）が要る。',
+      help: 'GitHub の Settings → Developer settings → Fine-grained tokens で、権限「Copilot Requests」を付けて作成します。GitHub Copilot の契約（無料の Copilot Free でも可）が必要です。',
     },
     async setSecret(host, value) {
       const token = value.trim();
@@ -106,7 +106,7 @@ const plugin: IrisPlugin = {
     const client = await startClient(host, os.tmpdir());
     try {
       const models = await client.listModels();
-      return [{ name: '', label: '既定（Copilot が決める）' }, ...models.map((m) => ({ name: m.id, label: m.name }))];
+      return [{ name: '', label: 'デフォルト（Copilot が選択）' }, ...models.map((m) => ({ name: m.id, label: m.name }))];
     } finally {
       await client.stop();
     }
@@ -126,7 +126,7 @@ const plugin: IrisPlugin = {
         try {
           session = await client.resumeSession(t.resumeId, cfg);
         } catch (e) {
-          yield { type: 'system', subtype: 'notice', text: `前の会話を続けられなかったので、新しく始める: ${(e as Error).message}` };
+          yield { type: 'system', subtype: 'notice', text: `前の会話を続けられなかったため、新しく開始します: ${(e as Error).message}` };
         }
       }
       session ??= await client.createSession({ ...cfg, sessionId: t.newSessionId });
@@ -182,7 +182,7 @@ const plugin: IrisPlugin = {
         }
       }
       t.abort.signal.removeEventListener('abort', onAbort);
-      if (t.abort.signal.aborted) throw new Error('止めた');
+      if (t.abort.signal.aborted) throw new Error('停止しました');
       if (error && !lastText) throw new Error(error);
       yield { type: 'result', subtype: 'success', is_error: false, result: lastText, num_turns: 1, duration_ms: Date.now() - started, usage };
     } catch (e) {
@@ -202,13 +202,13 @@ const plugin: IrisPlugin = {
     try {
       client = await startClient(host, os.tmpdir());
       const auth = await client.getAuthStatus();
-      if (!auth.isAuthenticated) return { ok: false, message: `GitHub にログインできていない: ${auth.statusMessage ?? ''}` };
+      if (!auth.isAuthenticated) return { ok: false, message: `GitHub にログインしていません: ${auth.statusMessage ?? ''}` };
       const s = await client.createSession({ model: model.name || undefined, onPermissionRequest: approveAll, workingDirectory: os.tmpdir() });
       const r = await s.sendAndWait({ prompt: 'Reply with exactly: ok' }, 120_000);
       await s.disconnect();
-      return { ok: true, message: `答えが返ってきた（${auth.login ?? ''}・${(r?.data.content ?? '').trim().slice(0, 40)}）` };
+      return { ok: true, message: `応答がありました（${auth.login ?? ''}・${(r?.data.content ?? '').trim().slice(0, 40)}）` };
     } catch (e) {
-      return { ok: false, message: `使えない: ${(e as Error).message.slice(0, 300)}` };
+      return { ok: false, message: `利用できません: ${(e as Error).message.slice(0, 300)}` };
     } finally {
       await client?.stop().catch(() => {});
     }

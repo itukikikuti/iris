@@ -22,12 +22,12 @@ import { nowIso } from './util.ts';
 export function irisDevice(cfg: { defaultCwd: string }): Device {
   return {
     id: IRIS_DEVICE_ID,
-    label: process.env.IRIS_HOST ? 'iris の入れ物' : 'iris 自身',
+    label: process.env.IRIS_HOST ? 'iris のコンテナ' : 'iris 自身',
     os: process.platform === 'win32' ? 'windows' : 'linux',
     host: 'localhost',
     user: '',
     defaultCwd: cfg.defaultCwd,
-    note: 'iris が動いている所（既定）。iris の記録や画面から預かったファイルも見える',
+    note: 'iris が動作している環境（デフォルト）。iris の記録やアップロードしたファイルも参照できます',
     createdAt: '',
     builtin: true,
   };
@@ -57,7 +57,7 @@ export async function ensureKey(dataDir: string): Promise<string> {
   if (!fs.existsSync(key)) {
     fs.mkdirSync(sshDir(dataDir), { recursive: true, mode: 0o700 });
     const r = await exec('ssh-keygen', ['-t', 'ed25519', '-N', '', '-C', 'iris', '-q', '-f', key]);
-    if (r.code !== 0) throw new Error(`SSH の鍵を作れなかった: ${r.stderr.trim()}`);
+    if (r.code !== 0) throw new Error(`SSH の鍵を作成できませんでした: ${r.stderr.trim()}`);
   }
   return fs.readFileSync(`${key}.pub`, 'utf8').trim();
 }
@@ -223,7 +223,7 @@ export function sshTools(dataDir: string): SshTools {
             Buffer.from(body, 'utf8').toString('base64'),
           )
         : await run(d, `umask 077 && mkdir -p "$HOME/.iris-run" && find "$HOME/.iris-run" -type f -mmin +360 -delete 2>/dev/null; cat > "$HOME/.iris-run/${name}"`, body);
-    if (r.code !== 0) throw new Error(`機器「${d.label}」に起動の準備を置けなかった: ${(r.stderr || r.stdout).trim().slice(0, 500)}`);
+    if (r.code !== 0) throw new Error(`デバイス「${d.label}」に起動の準備を配置できませんでした: ${(r.stderr || r.stdout).trim().slice(0, 500)}`);
   };
 
   return {
@@ -267,14 +267,14 @@ export async function checkConnection(dataDir: string, d: Device): Promise<Devic
       .join('\n')
       .trim();
     const hint = /Permission denied/i.test(err)
-      ? '（iris の公開鍵が機器に登録されていない）'
+      ? '（iris の公開鍵がデバイスに登録されていません）'
       : /timed out|No route|refused|resolve/i.test(err)
-        ? '（機器に届かない。ホスト名・ポート・SSH サーバーを確かめて）'
+        ? '（デバイスに届きません。ホスト名・ポート・SSH サーバーを確認してください）'
         : '';
-    return { at, ok: false, message: `つながらない${hint}: ${err.slice(0, 300)}` };
+    return { at, ok: false, message: `接続できませんでした${hint}: ${err.slice(0, 300)}` };
   }
   const os = r.stdout.match(/^os=(.*)$/m)?.[1]?.trim() ?? '';
-  return { at, ok: true, message: `つながった（${os}）` };
+  return { at, ok: true, message: `接続できました（${os}）` };
 }
 
 /** テスト用に、スクリプトの中身を外から見られるようにしておく */

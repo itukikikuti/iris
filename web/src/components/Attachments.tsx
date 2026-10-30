@@ -1,9 +1,9 @@
 // 画面からファイルを預ける。預けた先は、そのままセッションから読める場所。
 
 import { useRef, useState } from 'react';
-import { Loader2, Paperclip, X } from 'lucide-react';
+import { CircleAlert, FileText, Loader2, Paperclip, X } from 'lucide-react';
 import type { UploadedFile } from '../../../shared/types.ts';
-import { uploadFile } from '../api.ts';
+import { UnauthorizedError, uploadFile } from '../api.ts';
 
 export interface Attachments {
   files: UploadedFile[];
@@ -29,7 +29,7 @@ export function useAttachments(): Attachments {
         setFiles((cur) => [...cur, up]);
       }
     } catch (e) {
-      setError((e as Error).message);
+      setError(e instanceof UnauthorizedError ? 'アップロードできませんでした: もう一度ログインしてください' : `アップロードできませんでした: ${(e as Error).message}`);
     } finally {
       setBusy(false);
     }
@@ -63,8 +63,8 @@ export function AttachButton({ up }: { up: Attachments }) {
       <button
         type="button"
         className="icon-btn"
-        title="ファイルを添える"
-        aria-label="ファイルを添える"
+        title="ファイルを添付"
+        aria-label="ファイルを添付"
         disabled={up.busy}
         onClick={() => ref.current?.click()}
       >
@@ -82,15 +82,21 @@ export function AttachChips({ up }: { up: Attachments }) {
         <div className="chips">
           {up.files.map((f) => (
             <span key={f.path} className="chip" title={f.path}>
+              <FileText size={13} />
               {f.name}
-              <button type="button" aria-label={`${f.name} を外す`} onClick={() => up.remove(f.path)}>
-                <X size={12} />
+              <button type="button" aria-label={`${f.name} を添付から削除`} title="添付から削除" onClick={() => up.remove(f.path)}>
+                <X size={13} />
               </button>
             </span>
           ))}
         </div>
       )}
-      {up.error && <div className="form-error">{up.error}</div>}
+      {up.error && (
+        <div className="form-error" role="alert">
+          <CircleAlert size={14} />
+          {up.error}
+        </div>
+      )}
     </>
   );
 }

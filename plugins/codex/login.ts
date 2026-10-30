@@ -61,7 +61,7 @@ export class CodexLogin {
     this.stop();
     fs.mkdirSync(this.codexHome, { recursive: true });
     this.out = '';
-    this.state = { status: 'starting', message: 'Codex を起こしている…' };
+    this.state = { status: 'starting', message: 'Codex を起動中…' };
     const child = spawn(process.execPath, [this.codexJs, 'login', '--device-auth'], {
       env: { ...process.env, CODEX_HOME: this.codexHome, NO_COLOR: '1' },
       stdio: ['ignore', 'pipe', 'pipe'],
@@ -72,7 +72,7 @@ export class CodexLogin {
       const s = plain(this.out);
       const url = s.match(/https:\/\/\S+\/device\b\S*/)?.[0];
       const code = s.match(/\b[A-Z0-9]{4}-[A-Z0-9]{4,6}\b/)?.[0];
-      if (this.state.status === 'starting' && url && code) this.state = { status: 'waiting', url, code, message: 'URL を開き、コードを入れて許可する（15分以内）' };
+      if (this.state.status === 'starting' && url && code) this.state = { status: 'waiting', url, code, message: 'URL を開き、コードを入力して許可してください（15分以内）' };
     };
     child.stdout!.on('data', read);
     child.stderr!.on('data', read);
@@ -80,10 +80,10 @@ export class CodexLogin {
       if (this.child !== child) return;
       this.child = undefined;
       if (code === 0 && fs.existsSync(path.join(this.codexHome, 'auth.json'))) {
-        this.state = { status: 'done', message: 'ログインした' };
+        this.state = { status: 'done', message: 'ログインしました' };
         this.onDone();
       } else {
-        this.state = { status: 'error', message: `ログインが終わらないまま止まった。\n${tail(plain(this.out))}`.trim() };
+        this.state = { status: 'error', message: `ログインが完了しないまま停止しました。\n${tail(plain(this.out))}`.trim() };
         this.onFail();
       }
     });

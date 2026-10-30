@@ -128,16 +128,16 @@ async function oauthUsage(host: IrisHost, id: string): Promise<UsageSnapshot> {
   } catch {
     // 無ければ下で断る
   }
-  if (!token) throw new Error('ログインが見つからない（ログインし直す）');
+  if (!token) throw new Error('ログイン情報が見つかりません（ログインし直してください）');
   const res = await fetch(USAGE_URL, {
     headers: { Authorization: `Bearer ${token}`, 'anthropic-beta': 'oauth-2025-04-20' },
     signal: AbortSignal.timeout(20_000),
   });
   // 期限が切れていても、Claude Code はこのアカウントで次に動いたときに自分で更新する
-  if (res.status === 401) throw new Error('ログインの期限が切れている（このアカウントで一度動かすと戻る）');
-  if (!res.ok) throw new Error(`使用量を取れなかった（HTTP ${res.status}）`);
+  if (res.status === 401) throw new Error('ログインの期限が切れています（このアカウントで一度実行すると復旧します）');
+  if (!res.ok) throw new Error(`使用量を取得できませんでした（HTTP ${res.status}）`);
   const j: any = await res.json();
-  return { at: new Date().toISOString(), session: toWindow(j.five_hour, '5時間'), week: toWindow(j.seven_day, '週') };
+  return { at: new Date().toISOString(), session: toWindow(j.five_hour, '5時間枠'), week: toWindow(j.seven_day, '週間枠') };
 }
 
 /** そのアカウントの使用量を覗き、アカウントに残す */

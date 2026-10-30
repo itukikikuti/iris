@@ -22,11 +22,11 @@ export function resolveInside(root: string, p: string | undefined): string {
   const realRoot = fs.realpathSync(root);
   const raw = (p ?? '').trim();
   const target = path.resolve(realRoot, raw);
-  if (!inside(realRoot, target)) throw new Error(`専用フォルダの外は扱えない: ${raw}`);
+  if (!inside(realRoot, target)) throw new Error(`ワークスペースの外は扱えません: ${raw}`);
   // 存在するいちばん近い所までたどり、リンクの先も中にあるか確かめる
   let probe = target;
   while (!fs.existsSync(probe)) probe = path.dirname(probe);
-  if (!inside(realRoot, fs.realpathSync(probe))) throw new Error(`専用フォルダの外は扱えない: ${raw}`);
+  if (!inside(realRoot, fs.realpathSync(probe))) throw new Error(`ワークスペースの外は扱えません: ${raw}`);
   return target;
 }
 

@@ -117,7 +117,7 @@ export class ClaudeLogin {
   async start(): Promise<LoginState> {
     this.out = '';
     this.codeSent = false;
-    this.state = { status: 'starting', message: 'Claude Code を起こしている…' };
+    this.state = { status: 'starting', message: 'Claude Code を起動中…' };
     const child = spawn(this.claude, ['auth', 'login', '--claudeai'], {
       // ブラウザは開かせない（ここには画面が無い）。URL は出力から拾う
       env: { ...this.env, BROWSER: process.platform === 'win32' ? 'cmd /c rem' : 'true', NO_COLOR: '1' },
@@ -130,32 +130,32 @@ export class ClaudeLogin {
       if (this.state.status !== 'starting') return;
       const url = signInUrl(plain(this.out));
       if (url) {
-        this.state = { status: 'waiting', url, needsCode: true, message: 'URL を開いて許可し、出てきたコードを貼る' };
+        this.state = { status: 'waiting', url, needsCode: true, message: 'URL を開いて許可し、表示されたコードを貼り付けてください' };
         this.onChange();
       }
     };
     child.stdout!.on('data', read);
     child.stderr!.on('data', read);
-    child.on('error', (e) => this.fail(`Claude Code を起こせなかった: ${e.message}`));
+    child.on('error', (e) => this.fail(`Claude Code を起動できませんでした: ${e.message}`));
     child.on('close', (code) => {
       if (this.child !== child) return;
       this.child = undefined;
       clearTimeout(this.timer);
       if (code !== 0) {
         return this.fail(
-          this.codeSent ? 'コードが受け付けられなかった。もう一度ログインを始めて。' : `ログインが終わらないまま止まった（終了コード ${code}）。\n${tail(plain(this.out))}`.trim(),
+          this.codeSent ? 'コードが受け付けられませんでした。もう一度ログインしてください。' : `ログインが完了しないまま停止しました（終了コード ${code}）。\n${tail(plain(this.out))}`.trim(),
         );
       }
       void authStatus(this.claude, this.env).then((s) => {
-        if (!s.loggedIn) return this.fail('ログインが書かれていなかった。もう一度ログインを始めて。');
-        this.state = { status: 'done', message: `ログインした${s.email ? `（${s.email}）` : ''}` };
+        if (!s.loggedIn) return this.fail('ログイン情報が保存されませんでした。もう一度ログインしてください。');
+        this.state = { status: 'done', message: `ログインしました${s.email ? `（${s.email}）` : ''}` };
         this.onDone(s);
         this.onChange();
       });
     });
     this.timer = setTimeout(() => {
       this.stop();
-      this.fail('時間内にコードが貼られなかった。もう一度ログインを始めて。');
+      this.fail('時間内にコードが入力されませんでした。もう一度ログインしてください。');
     }, TIMEOUT_MS);
     for (let i = 0; i < 80 && this.state.status === 'starting' && this.child; i++) await new Promise((r) => setTimeout(r, 250));
     return this.state;
@@ -164,11 +164,11 @@ export class ClaudeLogin {
   /** 画面から貼ってもらったコードを、Claude Code に渡す */
   submit(code: string): LoginState {
     const c = code.trim();
-    if (!c) throw new Error('コードが空');
-    if (!this.child || this.state.status !== 'waiting') throw new Error('ログインを待っていない（もう一度始めて）');
+    if (!c) throw new Error('コードを入力してください');
+    if (!this.child || this.state.status !== 'waiting') throw new Error('ログインが開始されていません（もう一度開始してください）');
     this.codeSent = true;
     this.child.stdin!.write(`${c}\n`);
-    this.state = { status: 'checking', url: this.state.url, needsCode: true, message: 'コードを確かめている…' };
+    this.state = { status: 'checking', url: this.state.url, needsCode: true, message: 'コードを確認中…' };
     return this.state;
   }
 

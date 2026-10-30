@@ -12,7 +12,7 @@ export function Output({ text, lang, maxLines = 24 }: { text: string; lang?: str
       {lang ? <Code code={shown} lang={lang} /> : <pre className="plain">{shown}</pre>}
       {long && (
         <button type="button" className="link-btn" onClick={() => setAll(!all)}>
-          {all ? '折りたたむ' : `すべて表示（${lines.length}行）`}
+          {all ? '折りたたむ' : `すべて表示（${lines.length} 行）`}
         </button>
       )}
     </div>

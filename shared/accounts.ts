@@ -68,7 +68,7 @@ export class AccountStore {
 
   /** そのアカウントのフォルダ */
   dir(id: string): string {
-    if (!/^[\w-]+$/.test(id)) throw new Error(`アカウントの ID が変: ${id}`);
+    if (!/^[\w-]+$/.test(id)) throw new Error(`アカウントの ID が正しくありません: ${id}`);
     return path.join(this.root, id);
   }
 
@@ -98,7 +98,7 @@ export class AccountStore {
 
   activate(id: string): void {
     const d = this.read();
-    if (!d.accounts.some((a) => a.id === id)) throw new Error(`アカウントが無い: ${id}`);
+    if (!d.accounts.some((a) => a.id === id)) throw new Error(`アカウントが見つかりません: ${id}`);
     d.active = id;
     this.write(d);
   }

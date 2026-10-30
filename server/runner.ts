@@ -41,8 +41,8 @@ function mergeInputs(inputs: TurnInput[]): TurnInput {
 /** 結果が出なかったターンで、仕組みが代わりに作る結果の中身 */
 function fallbackBody(result: any, error: string | undefined): string {
   const said = typeof result?.result === 'string' ? result.result.trim() : '';
-  if (error) return `エラーで止まった: ${error}${said ? `\n\n最後の返答:\n${said}` : ''}`;
-  if (result?.is_error) return `エラーで止まった: ${String(result.result ?? result.subtype ?? '')}`;
+  if (error) return `エラーで停止しました: ${error}${said ? `\n\n最後の返答:\n${said}` : ''}`;
+  if (result?.is_error) return `エラーで停止しました: ${String(result.result ?? result.subtype ?? '')}`;
   return said || '（結果も返答も無いまま、ターンが終わった）';
 }
 
@@ -83,7 +83,7 @@ export class Runner {
       const file = path.join(sessionDir(config.dataDir, s.id), 'transcript.md');
       if (s.turns > 0 && !fs.existsSync(file)) this.writeTranscript(s);
       // サーバーが止まったときに動いていたターンは、そこで途切れている
-      if (s.status === 'running') store.updateSession(s.id, { status: 'error', lastError: 'サーバーの再起動で中断された' });
+      if (s.status === 'running') store.updateSession(s.id, { status: 'error', lastError: 'サーバーの再起動により中断されました' });
     }
     // 再起動を待つ間に届いたメッセージを、ここで渡す
     for (const s of store.sessions) {
@@ -102,7 +102,7 @@ export class Runner {
   /** そのモデルを動かすプラグイン（頭）と、考える量を選べるか。プラグインが無ければ投げる */
   private headOf(modelId: string): { head: string; effort: boolean } {
     const model = this.app.config.models.find((m) => m.id === modelId);
-    if (!model) throw new Error(`知らないモデル: ${modelId}`);
+    if (!model) throw new Error(`不明なモデル: ${modelId}`);
     const plugin = this.app.plugins.forModel(model);
     return { head: plugin.id, effort: !!plugin.kinds.find((k) => k.key === model.kind)?.effort };
   }
@@ -125,7 +125,7 @@ export class Runner {
     fs.mkdirSync(dir, { recursive: true });
     const now = nowIso();
     const modelId = this.isMainModel(config.defaultModelId) ? config.defaultModelId : this.mainModels()[0]?.id;
-    if (!modelId) throw new Error('メインに使える Claude のモデルが無い（設定画面で Claude のモデルを足す）');
+    if (!modelId) throw new Error('メインに使える Claude のモデルがありません（設定画面で Claude のモデルを追加してください）');
     return store.addSession({
       id: newId(),
       role: 'main',
@@ -144,15 +144,15 @@ export class Runner {
   /** メインのモデルを変える（Claude のモデルの中だけ）。次のターンから効き、会話はそのまま続く */
   setMainModel(modelId: string): SessionMeta {
     const main = this.ensureMain();
-    if (!this.isMainModel(modelId)) throw new Error('メインは Claude のモデルだけで動く');
+    if (!this.isMainModel(modelId)) throw new Error('メインは Claude のモデルのみ使用できます');
     return this.app.store.updateSession(main.id, { modelId }, false);
   }
 
   /** 作業セッションのモデルを変える（頭が Claude のものだけ）。次のターンから効く */
   setSessionModel(sessionId: string, modelId: string): SessionMeta {
     const s = this.app.store.session(sessionId);
-    if (!s) throw new Error('そのセッションは無い');
-    if (s.head !== MAIN_HEAD || !this.isMainModel(modelId)) throw new Error('Claude のセッションは、Claude のモデルの中だけで切り替えられる');
+    if (!s) throw new Error('セッションが見つかりません');
+    if (s.head !== MAIN_HEAD || !this.isMainModel(modelId)) throw new Error('Claude のセッションは Claude のモデル間でのみ切り替えられます');
     return this.app.store.updateSession(s.id, { modelId }, false);
   }
 
@@ -164,16 +164,16 @@ export class Runner {
     // iris 自身（既定）は、機器を指さないのと同じ
     const wanted = opts.deviceId && opts.deviceId !== IRIS_DEVICE_ID ? opts.deviceId : undefined;
     const device = wanted ? store.device(wanted) : undefined;
-    if (wanted && !device) throw new Error(`機器が見つからない: ${opts.deviceId}（使える機器: ${[IRIS_DEVICE_ID, ...store.devices.map((d) => d.id)].join('、')}）`);
+    if (wanted && !device) throw new Error(`デバイスが見つかりません: ${opts.deviceId}（使えるデバイス: ${[IRIS_DEVICE_ID, ...store.devices.map((d) => d.id)].join('、')}）`);
     // 機器の上のフォルダは、ここからは確かめられない（無ければ機器の上で起こすときに分かる）
     const cwd = device ? opts.cwd?.trim() || device.defaultCwd || '' : opts.cwd?.trim() ? path.resolve(opts.cwd.trim()) : config.defaultCwd;
-    if (!device && !fs.existsSync(cwd)) throw new Error(`作業フォルダが存在しない: ${cwd}`);
-    if (device && !this.app.plugins.get(head)?.device) throw new Error(`頭「${head}」は、まだ機器の上では動かせない（機器を指さないで）`);
+    if (!device && !fs.existsSync(cwd)) throw new Error(`作業ディレクトリが存在しません: ${cwd}`);
+    if (device && !this.app.plugins.get(head)?.device) throw new Error(`プロバイダー「${head}」はまだデバイス上で実行できません（デバイスを指定しないでください）`);
     const now = nowIso();
     const meta = store.addSession({
       id: newId(),
       role: 'work',
-      title: opts.title?.trim() || firstLine(opts.message, 40) || '（無題）',
+      title: opts.title?.trim() || firstLine(opts.message, 40) || '無題',
       modelId,
       head,
       cwd,
@@ -195,7 +195,7 @@ export class Runner {
   send(sessionId: string, input: TurnInput): 'started' | 'queued' {
     const { store } = this.app;
     const s = store.session(sessionId);
-    if (!s) throw new Error(`セッションが見つからない: ${sessionId}`);
+    if (!s) throw new Error(`セッションが見つかりません: ${sessionId}`);
     if (s.status === 'running' || this.restartReason !== null) {
       store.updateSession(s.id, { queue: [...s.queue, input] });
       return 'queued';
@@ -213,7 +213,7 @@ export class Runner {
   setEffort(sessionId: string, effort: EffortLevel | null): SessionMeta {
     const { store } = this.app;
     const s = store.session(sessionId);
-    if (!s) throw new Error(`セッションが見つからない: ${sessionId}`);
+    if (!s) throw new Error(`セッションが見つかりません: ${sessionId}`);
     const updated = store.updateSession(s.id, { effort: effort ?? undefined }, false);
     this.live.get(s.id)?.setEffort(effort);
     return updated;
@@ -279,7 +279,7 @@ export class Runner {
       const plugin = this.app.plugins.forModel(model);
       const host = this.app.plugins.host(plugin.id);
       const device = cur.deviceId ? store.device(cur.deviceId) : undefined;
-      if (cur.deviceId && !device) throw new Error(`機器「${cur.deviceId}」の登録が消えている`);
+      if (cur.deviceId && !device) throw new Error(`デバイス「${cur.deviceId}」の登録が見つかりません`);
       const isMain = cur.role === 'main';
       const hasResult = () => this.submitted.has(meta.id);
       const inside = (p: string) => {
@@ -290,7 +290,7 @@ export class Runner {
           return false;
         }
       };
-      if (isMain && plugin.id !== MAIN_HEAD) throw new Error('メインは Claude のモデルだけで動く');
+      if (isMain && plugin.id !== MAIN_HEAD) throw new Error('メインは Claude のモデルのみ使用できます');
       const tools = () => (isMain ? createMainTools(this.app, meta.id) : createWorkTools(this.app, meta.id));
       const hooks = {
         stop: (active: boolean) => stopReason(cur.role, hasResult(), active),
@@ -335,7 +335,7 @@ export class Runner {
         this.app.emit({ type: 'session-event', sessionId: meta.id, turn, event: ev });
       }
     } catch (e) {
-      error = abort.signal.aborted ? '止めた' : (e as Error).message;
+      error = abort.signal.aborted ? '停止しました' : (e as Error).message;
     } finally {
       close();
       fs.closeSync(out);
@@ -350,7 +350,7 @@ export class Runner {
       lastError = String(result.result ?? result.subtype ?? 'エラー');
     } else if (!result) {
       status = 'error';
-      lastError = error ?? (lastRetry ? `APIエラーで止まった（${lastRetry.error_status ?? ''} ${lastRetry.error ?? ''}）` : '結果を返さずに終わった');
+      lastError = error ?? (lastRetry ? `API エラーで停止しました（${lastRetry.error_status ?? ''} ${lastRetry.error ?? ''}）` : '結果が返されないまま終了しました');
     }
     store.updateSession(meta.id, { status, lastError, lastCostUsd: result?.total_cost_usd });
 

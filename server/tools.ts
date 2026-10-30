@@ -56,7 +56,7 @@ const guard =
 function parseTime(s: string | undefined): string | undefined {
   if (!s) return undefined;
   const ms = Date.parse(s);
-  if (Number.isNaN(ms)) throw new Error(`時刻の形式が不正: ${s}`);
+  if (Number.isNaN(ms)) throw new Error(`時刻の形式が正しくありません: ${s}`);
   return new Date(ms).toISOString();
 }
 
@@ -243,12 +243,12 @@ export function resultMessage(app: App, r: SessionResult): string {
 export function answerResult(app: App, sessionId: string, body: { text?: string; files?: string[] }): SessionResult {
   const { store, runner, config } = app;
   const r = store.result(sessionId);
-  if (!r) throw new Error('結果が見つからない');
+  if (!r) throw new Error('結果が見つかりません');
   const t = body.text?.trim() ?? '';
   const files = checkFiles(config, body.files);
-  if (!t && !files.length) throw new Error('返事を入力して');
+  if (!t && !files.length) throw new Error('返信を入力してください');
   runner.send(sessionId, {
-    text: withAttachments(`【タスク画面からの返事】（${RESULT_LABEL[r.kind]}「${r.body.split('\n')[0].slice(0, 60)}」に）\n${t}`, files),
+    text: withAttachments(`【タスク画面からの返信】（${RESULT_LABEL[r.kind]}「${r.body.split('\n')[0].slice(0, 60)}」に）\n${t}`, files),
     source: 'answer',
     at: nowIso(),
   });
@@ -260,8 +260,8 @@ export function answerResult(app: App, sessionId: string, body: { text?: string;
 export function finishTodo(app: App, id: string, body: { text?: string; files?: string[] }): Todo {
   const { store, runner, config } = app;
   const todo = store.todo(id);
-  if (!todo) throw new Error('ToDoが見つからない');
-  if (todo.status === 'done') throw new Error('このToDoはもう済んでいる');
+  if (!todo) throw new Error('ToDo が見つかりません');
+  if (todo.status === 'done') throw new Error('この ToDo はすでに完了しています');
   const t = body.text?.trim() ?? '';
   const files = checkFiles(config, body.files);
   const updated = store.updateTodo(id, { status: 'done', answer: t || '完了', closedAt: nowIso() });

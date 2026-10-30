@@ -195,9 +195,9 @@ const plugin: IrisPlugin = {
   id: 'claude',
   label: 'Claude',
   kinds: [
-    { key: 'claude', label: 'Claude', placeholder: 'モデル（空なら既定。例: opus）', nameOptional: true, effort: true },
+    { key: 'claude', label: 'Claude', placeholder: 'モデル（空欄でデフォルト。例: opus）', nameOptional: true, effort: true },
     // Claude Code を Ollama の口へ向けて動かす（Ollama プラグインで場所とログインを決める）
-    { key: 'ollama', label: 'Ollama', placeholder: 'モデル名（例: kimi-k3:cloud・クラウドのモデルは pull しなくても使える）', nameOptional: false, effort: false },
+    { key: 'ollama', label: 'Ollama', placeholder: 'モデル名（例: kimi-k3:cloud。クラウドのモデルは pull 不要）', nameOptional: false, effort: false },
   ],
 
   /** Claude Code に、このアカウントで使えるモデルを聞く（モデルには何も頼まない） */
@@ -249,13 +249,13 @@ const plugin: IrisPlugin = {
       login?.stop();
       const s = store(host);
       if (pending?.isNew) s.discard(pending.id);
-      if (account && !s.get(account)) throw new Error(`アカウントが無い: ${account}`);
+      if (account && !s.get(account)) throw new Error(`アカウントが見つかりません: ${account}`);
       const target = account ? { id: account, isNew: false, host } : { id: s.reserve().id, isNew: true, host };
       pending = target;
       const dir = configDir(host, target.id);
       prepareProfile(dir);
       const claude = bundledClaude(host.appDir);
-      if (!claude) throw new Error('同梱の Claude Code が見つからない');
+      if (!claude) throw new Error('同梱の Claude Code が見つかりません');
       login = new ClaudeLogin(
         claude,
         { ...accountEnv(host, handEnv(process.env), undefined), CLAUDE_CONFIG_DIR: dir },
@@ -276,7 +276,7 @@ const plugin: IrisPlugin = {
       return login.start();
     },
     submit: (code) => {
-      if (!login) throw new Error('ログインを始めていない（もう一度始めて）');
+      if (!login) throw new Error('ログインが開始されていません（もう一度開始してください）');
       return login.submit(code);
     },
     cancel: () => {
@@ -288,13 +288,13 @@ const plugin: IrisPlugin = {
     },
     // `claude setup-token` で作ったトークンを貼ると、トークンのアカウントが1つ増える
     secret: {
-      label: 'トークンでアカウントを足す（機器に配るとき）',
+      label: 'トークンでアカウントを追加（デバイスで使う場合）',
       placeholder: 'sk-ant-oat…',
-      help: 'ほかの端末で claude setup-token を動かして作ったトークン。機器に配れるのは、トークンのアカウントだけ（画面からのログインは、期限が来ると自分で更新するので、複数の機械には配れない）。',
+      help: 'ほかの端末で claude setup-token を実行して作成したトークンです。デバイスに同期できるのはトークンのアカウントのみです（画面からのログインは自動更新されるため、複数の環境では使えません）。',
     },
     setSecret: async (host, value) => {
       const token = value.trim();
-      if (!token) throw new Error('トークンが空');
+      if (!token) throw new Error('トークンを入力してください');
       addTokenAccount(host, token);
       host.changed();
     },
@@ -371,10 +371,10 @@ const plugin: IrisPlugin = {
       const version = get('claude').match(/\d+\.\d+\.\d+/)?.[0];
       const tokenReady = /true/i.test(get('token'));
       const notes: string[] = [];
-      if (!version) notes.push('Claude Code が入っていない（「入れる」で入る）');
-      else if (BUNDLED_VERSION && version !== BUNDLED_VERSION) notes.push(`Claude Code ${version}（iris は ${BUNDLED_VERSION}。「入れる」で揃えられる）`);
+      if (!version) notes.push('Claude Code がインストールされていません（「インストール」で追加できます）');
+      else if (BUNDLED_VERSION && version !== BUNDLED_VERSION) notes.push(`Claude Code ${version}（iris は ${BUNDLED_VERSION}。「インストール」で揃えられます）`);
       else notes.push(`Claude Code ${version}`);
-      notes.push(tokenReady ? 'トークンは置いてある' : 'トークンがまだ無い（「配る」で置く）');
+      notes.push(tokenReady ? 'トークンは設定済み' : 'トークンが未設定（「ログイン情報を同期」で設定できます）');
       return { ready: !!version && tokenReady, message: notes.join('・') };
     },
     // 機器に Claude Code を入れる（iris と同じ版）。公式の入れ方を使う
@@ -385,14 +385,14 @@ const plugin: IrisPlugin = {
           ? await host.ssh.run(d, host.ssh.ps(`& ([scriptblock]::Create((Invoke-RestMethod https://claude.ai/install.ps1))) ${v}`), undefined, 15 * 60_000)
           : await host.ssh.run(d, `curl -fsSL https://claude.ai/install.sh | bash -s ${v}`, undefined, 15 * 60_000);
       const out = `${r.stdout}\n${r.stderr}`.trim();
-      if (r.code !== 0) throw new Error(`入れられなかった: ${out.slice(-800)}`);
+      if (r.code !== 0) throw new Error(`インストールできませんでした: ${out.slice(-800)}`);
       return out.slice(-800);
     },
     // 使うアカウントのトークンを機器に置く（本人だけが読める所に）。配れるのはトークンのアカウントだけ
     async prepare(d, host) {
       const acc = store(host).active();
       const token = acc?.kind === 'token' ? readToken(host, acc.id) : undefined;
-      if (!token) throw new Error('機器に配れるのはトークンのアカウントだけ（プラグインの画面でトークンのアカウントを足して、使うアカウントにする）');
+      if (!token) throw new Error('デバイスに同期できるのはトークンのアカウントのみです（プラグイン画面でトークンのアカウントを追加し、使用するアカウントに設定してください）');
       const r =
         d.os === 'windows'
           ? await host.ssh.run(
@@ -404,7 +404,7 @@ const plugin: IrisPlugin = {
               token,
             )
           : await host.ssh.run(d, `umask 077 && mkdir -p "$HOME/.config/iris" && cat > "$HOME/${DEVICE_TOKEN}"`, token);
-      if (r.code !== 0) throw new Error(`トークンを置けなかった: ${(r.stderr || r.stdout).trim().slice(0, 300)}`);
+      if (r.code !== 0) throw new Error(`トークンを配置できませんでした: ${(r.stderr || r.stdout).trim().slice(0, 300)}`);
     },
   },
 };
@@ -431,13 +431,13 @@ async function checkClaude(model: string, env: Record<string, string>): Promise<
     });
     for await (const msg of q) if ((msg as any).type === 'result') result = msg;
   } catch (e) {
-    return { ok: false, message: abort.signal.aborted ? '時間内に答えなかった（ログインしていないかも）' : `使えない: ${(e as Error).message}` };
+    return { ok: false, message: abort.signal.aborted ? '時間内に応答がありませんでした（ログインしていない可能性があります）' : `利用できません: ${(e as Error).message}` };
   } finally {
     clearTimeout(timer);
   }
-  if (!result) return { ok: false, message: '答えが返らなかった（ログインしていないかも）' };
-  if (result.is_error) return { ok: false, message: `使えない: ${String(result.result ?? result.subtype ?? 'エラー').slice(0, 200)}` };
+  if (!result) return { ok: false, message: '応答がありませんでした（ログインしていない可能性があります）' };
+  if (result.is_error) return { ok: false, message: `利用できません: ${String(result.result ?? result.subtype ?? 'エラー').slice(0, 200)}` };
   // どのモデルが答えたかも出す（環境変数で別の所に流れていると、ここで気づける）
   const answered = Object.keys(result.modelUsage ?? {}).map((name) => name.replace(/\[[^\]]*\]$/, ''));
-  return { ok: true, message: `答えが返ってきた（${(answered.length ? answered.join(', ') : String(result.result ?? '').trim()).slice(0, 60)}）` };
+  return { ok: true, message: `応答がありました（${(answered.length ? answered.join(', ') : String(result.result ?? '').trim()).slice(0, 60)}）` };
 }

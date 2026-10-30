@@ -28,7 +28,7 @@ function safeName(name: string): string {
 /** 預かって、置いた場所を返す */
 export async function saveUpload(config: Config, file: File): Promise<UploadedFile> {
   if (file.size > MAX_BYTES) {
-    throw new Error(`大きすぎる（${Math.round(file.size / 1024 / 1024)}MB）。${MAX_BYTES / 1024 / 1024}MB まで`);
+    throw new Error(`ファイルが大きすぎます（${Math.round(file.size / 1024 / 1024)}MB）。${MAX_BYTES / 1024 / 1024}MB まで添付できます`);
   }
   const name = safeName(file.name);
   const dir = path.join(uploadsDir(config), localDate(new Date(), config.timezone));
@@ -41,12 +41,12 @@ export async function saveUpload(config: Config, file: File): Promise<UploadedFi
 /** 画面から来たパスが、本当に預かり所の中にあるかを確かめる */
 export function checkFiles(config: Config, input: unknown): string[] {
   if (input === undefined || input === null) return [];
-  if (!Array.isArray(input) || input.some((p) => typeof p !== 'string')) throw new Error('添付ファイルの指定が不正');
+  if (!Array.isArray(input) || input.some((p) => typeof p !== 'string')) throw new Error('添付ファイルの指定が正しくありません');
   const root = `${uploadsDir(config)}${path.sep}`;
   return input.map((raw) => {
     const p = path.resolve(raw);
-    if (!p.startsWith(root)) throw new Error(`預かり所の外のファイルは添えられない: ${raw}`);
-    if (!fs.existsSync(p)) throw new Error(`添付ファイルが見つからない: ${raw}`);
+    if (!p.startsWith(root)) throw new Error(`アップロード先の外のファイルは添付できません: ${raw}`);
+    if (!fs.existsSync(p)) throw new Error(`添付ファイルが見つかりません: ${raw}`);
     return p;
   });
 }

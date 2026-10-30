@@ -86,3 +86,16 @@ export function savePref(key: string, value: string): void {
     // 保存できなくても困らない
   }
 }
+
+/** 使用量の枠の表示名（「5時間」→「5時間枠」、「週」→「週間枠」、「月」→「月間枠」） */
+export function usageWindowLabel(label: string): string {
+  if (label.endsWith('枠')) return label;
+  if (label === '週') return '週間枠';
+  if (label === '月') return '月間枠';
+  return `${label}枠`;
+}
+
+/** 使用率の段階（バーやリングの色に使う） */
+export function usageLevel(percent: number): '' | 'warn' | 'hot' {
+  return percent >= 90 ? 'hot' : percent >= 75 ? 'warn' : '';
+}

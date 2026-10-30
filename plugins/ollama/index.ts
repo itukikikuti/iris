@@ -22,7 +22,7 @@ async function me(host: IrisHost): Promise<{ user?: string; signinUrl?: string }
   const j: any = await res.json().catch(() => ({}));
   if (res.ok) return { user: String(j.name || j.email || 'ログイン済み') };
   if (typeof j.signin_url === 'string') return { signinUrl: j.signin_url };
-  throw new Error(`Ollama が答えなかった（${res.status}）`);
+  throw new Error(`Ollama から応答がありませんでした（${res.status}）`);
 }
 
 // 利用枠用の API キー（ollama.com の設定で作る）。環境変数 OLLAMA_API_KEY が先、無ければ貼ったもの
@@ -55,12 +55,12 @@ async function checkUsage(host: IrisHost): Promise<UsageSnapshot | undefined | n
   const inc = j.included;
   if (inc && Number(inc.allowance_usd) > 0) {
     const used = Number(inc.allowance_usd) - Number(inc.balance_usd);
-    out.session = { percent: pct((used / Number(inc.allowance_usd)) * 100), resetsAt: when(j.period?.until), label: '月' };
+    out.session = { percent: pct((used / Number(inc.allowance_usd)) * 100), resetsAt: when(j.period?.until), label: '月間枠' };
   }
   const win = (w: any, label: string): UsageWindow | undefined =>
     w && typeof w.remaining_percent === 'number' ? { percent: pct(100 - w.remaining_percent), resetsAt: when(w.resets_at), label } : undefined;
-  out.session ??= win(j.session, '5時間');
-  out.week = win(j.weekly, '週');
+  out.session ??= win(j.session, '5時間枠');
+  out.week = win(j.weekly, '週間枠');
   return out.session || out.week ? out : undefined;
 }
 
@@ -79,10 +79,10 @@ const plugin: IrisPlugin = {
   settings: [
     {
       key: 'ollamaHost',
-      label: 'Ollama の場所',
+      label: 'Ollama のアドレス',
       placeholder: DEFAULT_OLLAMA,
       default: DEFAULT_OLLAMA,
-      help: 'Ollama が動いている場所。ログインすると、Claude のセッションのモデル一覧に Ollama のモデルが出る（Claude Code を Ollama に向けて動かす）。クラウドのモデル（〜:cloud）はログインが要る。',
+      help: 'Ollama が動作しているアドレスです。ログインすると、Claude のセッションのモデル一覧に Ollama のモデルが表示されます。クラウドのモデル（〜:cloud）にはログインが必要です。',
     },
   ],
 
@@ -91,9 +91,9 @@ const plugin: IrisPlugin = {
 
   login: {
     secret: {
-      label: '利用枠用の API キーを貼る',
+      label: '使用量表示用の API キーを貼り付け',
       placeholder: 'ollama.com の API キー',
-      help: 'ollama.com の設定で作る。貼ると画面上部に Ollama の残りクレジットが出る（環境変数 OLLAMA_API_KEY でも可）。',
+      help: 'ollama.com の設定で作成します。設定すると画面上部に Ollama の残りクレジットが表示されます（環境変数 OLLAMA_API_KEY でも設定できます）。',
     },
     async setSecret(host, value) {
       const key = value.trim();
@@ -106,8 +106,8 @@ const plugin: IrisPlugin = {
       stopPolling();
       try {
         const r = await me(host);
-        if (r.user) return (state = { status: 'done', message: `${r.user} でログインしてある` });
-        state = { status: 'waiting', url: r.signinUrl, message: '許可されるのを待っている' };
+        if (r.user) return (state = { status: 'done', message: `${r.user} でログイン済みです` });
+        state = { status: 'waiting', url: r.signinUrl, message: '許可を待っています' };
       } catch (e) {
         return (state = { status: 'error', message: (e as Error).message });
       }
@@ -118,11 +118,11 @@ const plugin: IrisPlugin = {
           const r = await me(host);
           if (r.user) {
             stopPolling();
-            state = { status: 'done', message: `${r.user} でログインした` };
+            state = { status: 'done', message: `${r.user} でログインしました` };
             host.changed();
           } else if (Date.now() > until) {
             stopPolling();
-            state = { status: 'error', message: '許可されないまま時間が過ぎた。もう一度始めて' };
+            state = { status: 'error', message: '許可されないまま時間切れになりました。もう一度開始してください' };
           }
         } catch {
           // つながらない間は待つ
@@ -137,7 +137,7 @@ const plugin: IrisPlugin = {
   },
 
   async *run() {
-    throw new Error('Ollama のプラグインはモデルを直接動かさない（Claude のモデルとして「ollama/モデル名」を選ぶ）');
+    throw new Error('Ollama プラグインはモデルを直接実行できません（Claude のモデルとして「ollama/モデル名」を選択してください）');
   },
 };
 

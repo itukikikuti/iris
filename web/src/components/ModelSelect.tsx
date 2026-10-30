@@ -65,10 +65,10 @@ export function ModelSelect({
         if (picked) onPick(picked);
       }}
     >
-      {!cur && <option value="">{placeholder ?? '選ぶ'}</option>}
+      {!cur && <option value="">{placeholder ?? '選択してください'}</option>}
       {options.map((m) => (
         <option key={keyOf(m)} value={keyOf(m)}>
-          {m.label || '（頭の既定）'}
+          {m.label || 'デフォルト'}
         </option>
       ))}
     </select>

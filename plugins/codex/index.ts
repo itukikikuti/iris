@@ -123,7 +123,7 @@ async function refreshAccountUsage(host: IrisHost, id: string) {
 const plugin: IrisPlugin = {
   id: 'codex',
   label: 'Codex',
-  kinds: [{ key: 'codex', label: 'Codex', placeholder: 'モデル（空なら既定。例: gpt-5.6）', nameOptional: true, effort: true }],
+  kinds: [{ key: 'codex', label: 'Codex', placeholder: 'モデル（空欄でデフォルト。例: gpt-5.6）', nameOptional: true, effort: true }],
 
   setup(host) {
     // 移せなくても、プラグインは読み込む（ログインし直せば使える）
@@ -148,7 +148,7 @@ const plugin: IrisPlugin = {
         process.execPath,
         [codexJs(host), 'debug', 'models'],
         { env: { ...cleanEnv(process.env), CODEX_HOME: codexHome(host) }, timeout: 60_000, maxBuffer: 32 * 1024 * 1024 },
-        (e, stdout, stderr) => (e ? reject(new Error(`モデルの一覧を取れなかった: ${(stderr || e.message).trim().slice(0, 300)}`)) : resolve(stdout)),
+        (e, stdout, stderr) => (e ? reject(new Error(`モデル一覧を取得できませんでした: ${(stderr || e.message).trim().slice(0, 300)}`)) : resolve(stdout)),
       );
     });
     const models: any[] = JSON.parse(out.slice(out.indexOf('{'))).models ?? [];
@@ -170,7 +170,7 @@ const plugin: IrisPlugin = {
       login?.stop();
       const s = store(host);
       if (pending?.isNew) s.discard(pending.id);
-      if (account && !s.get(account)) throw new Error(`アカウントが無い: ${account}`);
+      if (account && !s.get(account)) throw new Error(`アカウントが見つかりません: ${account}`);
       const target = account ? { id: account, isNew: false, host } : { id: s.reserve().id, isNew: true, host };
       pending = target;
       const home = prepareHome(host, homeOf(host, target.id));
@@ -279,7 +279,7 @@ const plugin: IrisPlugin = {
             usage = ev.usage;
           } else if (ev.type === 'turn.failed') {
             // 理由が空のこともあるので、そのときは出来事を丸ごと出す
-            throw new Error(ev.error?.message || `ターンが失敗した: ${JSON.stringify(ev)}`);
+            throw new Error(ev.error?.message || `ターンが失敗しました: ${JSON.stringify(ev)}`);
           } else if (ev.type === 'error') {
             // 「つなぎ直している」などの途中の知らせ。これだけでは失敗ではない（失敗なら turn.failed か、codex が終わる）
             t.log(`${ev.message}\n`);
@@ -294,7 +294,7 @@ const plugin: IrisPlugin = {
       yield { type: 'result', subtype: 'success', is_error: false, result: lastText, num_turns: 1, duration_ms: Date.now() - started, usage };
     } catch (e) {
       if (t.abort.signal.aborted) throw e;
-      const msg = (e as Error).message || String(e) || '（理由が分からない）';
+      const msg = (e as Error).message || String(e) || '（理由不明）';
       t.log(`${(e as Error).stack ?? msg}\n`);
       yield { type: 'result', subtype: 'error', is_error: true, result: msg, duration_ms: Date.now() - started };
     }
@@ -308,12 +308,12 @@ const plugin: IrisPlugin = {
       const codex = new Codex({ env: { ...cleanEnv(process.env), CODEX_HOME: codexHome(host) } });
       const thread = codex.startThread({ model: model.name || undefined, skipGitRepoCheck: true, sandboxMode: 'read-only', approvalPolicy: 'never', workingDirectory: os.tmpdir() });
       const turn = await thread.run('Reply with exactly: ok', { signal: abort.signal });
-      return { ok: true, message: `答えが返ってきた（${turn.finalResponse.trim().slice(0, 40)}）` };
+      return { ok: true, message: `応答がありました（${turn.finalResponse.trim().slice(0, 40)}）` };
     } catch (e) {
       const msg = (e as Error).message;
       return {
         ok: false,
-        message: abort.signal.aborted ? '時間内に答えなかった' : /auth|login|401/i.test(msg) ? `Codex にログインしていない（プラグインの画面でログインする）: ${msg.slice(0, 160)}` : `使えない: ${msg.slice(0, 200)}`,
+        message: abort.signal.aborted ? '時間内に応答がありませんでした' : /auth|login|401/i.test(msg) ? `Codex にログインしていません（プラグイン画面でログインしてください）: ${msg.slice(0, 160)}` : `利用できません: ${msg.slice(0, 200)}`,
       };
     } finally {
       clearTimeout(timer);

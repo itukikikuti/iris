@@ -16,10 +16,10 @@ export function EffortPicker({
       value={value ?? ''}
       disabled={disabled}
       onChange={(e) => onChange((e.target.value || null) as EffortLevel | null)}
-      aria-label="考える量"
-      title="考える量（エフォート）。Claude のときだけ効く"
+      aria-label="エフォート"
+      title="エフォート（Claude のみ有効）"
     >
-      <option value="">既定</option>
+      <option value="">デフォルト</option>
       {EFFORT_LEVELS.map((l) => (
         <option key={l} value={l}>
           {EFFORT_LABEL[l]}

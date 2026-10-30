@@ -14,9 +14,9 @@ export const APP_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url))
  * name はその種類でのモデル名（空ならその頭の既定）
  */
 const ModelSchema = z.object({
-  id: z.string().trim().min(1, 'モデルのIDは必須'),
-  label: z.string().trim().min(1, 'モデルの表示名は必須'),
-  kind: z.string().trim().min(1, 'モデルの種類が空'),
+  id: z.string().trim().min(1, 'モデルの ID を入力してください'),
+  label: z.string().trim().min(1, 'モデルの表示名を入力してください'),
+  kind: z.string().trim().min(1, 'モデルの種類を入力してください'),
   name: z.string().trim().default(''),
 });
 
@@ -27,7 +27,7 @@ const WorkDefaultSchema = z.object({
 
 const SettingsSchema = z
   .object({
-    models: z.array(ModelSchema).min(1, 'モデルが1つも無い'),
+    models: z.array(ModelSchema).min(1, 'モデルが 1 つもありません'),
     defaultModelId: z.string(),
     /** 入れているプラグイン（無ければ、同梱のものを全部） */
     plugins: z.array(z.string()).optional(),
@@ -36,8 +36,8 @@ const SettingsSchema = z
     /** start_session の既定（モデルを指さなかったときのモデルと、エフォート）。無ければ今まで通り */
     workDefault: WorkDefaultSchema.optional(),
   })
-  .refine((s) => s.models.some((m) => m.id === s.defaultModelId), { message: '既定のモデルが一覧に無い' })
-  .refine((s) => new Set(s.models.map((m) => m.id)).size === s.models.length, { message: 'モデルのIDが重複している' });
+  .refine((s) => s.models.some((m) => m.id === s.defaultModelId), { message: 'デフォルトのモデルが一覧にありません' })
+  .refine((s) => new Set(s.models.map((m) => m.id)).size === s.models.length, { message: 'モデルの ID が重複しています' });
 
 export type ModelConfig = z.infer<typeof ModelSchema>;
 export type WorkDefault = z.infer<typeof WorkDefaultSchema>;
@@ -193,7 +193,7 @@ export function saveWorkDefault(cfg: Config, input: unknown): WorkDefault {
   const r = WorkDefaultSchema.safeParse(input);
   if (!r.success) throw new Error(r.error.issues.map((i) => i.message).join('、'));
   const { modelId, effort } = r.data;
-  if (modelId && !cfg.models.some((m) => m.id === modelId)) throw new Error(`知らないモデル: ${modelId}`);
+  if (modelId && !cfg.models.some((m) => m.id === modelId)) throw new Error(`不明なモデル: ${modelId}`);
   const wd: WorkDefault = { ...(modelId ? { modelId } : {}), ...(effort ? { effort } : {}) };
   cfg.workDefault = Object.keys(wd).length ? wd : undefined;
   writeRaw({ workDefault: cfg.workDefault });

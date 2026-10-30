@@ -97,7 +97,7 @@ export class Plugins {
   /** プラグインの設定を変える（項目に無いものは捨てる） */
   setValues(id: string, input: Record<string, unknown>): Record<string, string> {
     const p = this.get(id);
-    if (!p) throw new Error(`プラグインが無い: ${id}`);
+    if (!p) throw new Error(`プラグインが見つかりません: ${id}`);
     const values: Record<string, string> = {};
     for (const f of p.settings ?? []) if (typeof input[f.key] === 'string') values[f.key] = (input[f.key] as string).trim();
     savePluginSettings(this.app.config, id, values);
@@ -152,13 +152,13 @@ export class Plugins {
 
   host(id: string): IrisHost {
     const l = this.loaded.get(id);
-    if (!l) throw new Error(`プラグインが無い: ${id}`);
+    if (!l) throw new Error(`プラグインが見つかりません: ${id}`);
     return l.host;
   }
 
   /** 入れる・外す */
   setEnabled(id: string, on: boolean): void {
-    if (!this.loaded.has(id)) throw new Error(`プラグインが無い: ${id}`);
+    if (!this.loaded.has(id)) throw new Error(`プラグインが見つかりません: ${id}`);
     const now = new Set(this.app.config.plugins ?? [...this.loaded.keys()]);
     if (on) now.add(id);
     else now.delete(id);
@@ -182,8 +182,8 @@ export class Plugins {
     const owner = this.all().find((p) => p.kinds.some((k) => k.key === m.kind));
     throw new Error(
       owner
-        ? `モデル「${m.label}」を動かすプラグイン「${owner.label}」を入れていない（プラグインの画面で入れる）`
-        : `モデル「${m.label}」の種類「${m.kind}」を出すプラグインが無い`,
+        ? `モデル「${m.label}」を実行するプラグイン「${owner.label}」がインストールされていません（プラグイン画面でインストールしてください）`
+        : `モデル「${m.label}」の種類「${m.kind}」に対応するプラグインがありません`,
     );
   }
 
@@ -200,7 +200,7 @@ export class Plugins {
               start: !!p.login.start,
               needsCode: !!p.login.submit,
               optional: !!p.login.optional,
-              secret: p.login.setSecret ? (p.login.secret ?? { label: 'トークンを手で貼る', placeholder: 'トークン' }) : undefined,
+              secret: p.login.setSecret ? (p.login.secret ?? { label: 'トークンを貼り付け', placeholder: 'トークン' }) : undefined,
             }
           : undefined,
         kinds: p.kinds,

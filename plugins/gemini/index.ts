@@ -17,7 +17,7 @@ import type { IrisHost, IrisPlugin, ModelChoice, PluginTurn } from '../../shared
 
 /** API キーが無いとき（Google のアカウントでのログイン）に出す、Gemini CLI が知っているモデル */
 const KNOWN_MODELS: ModelChoice[] = [
-  { name: '', label: '既定（Gemini CLI が決める）' },
+  { name: '', label: 'デフォルト（Gemini CLI が選択）' },
   { name: 'auto-gemini-3', label: '自動（Gemini 3）' },
   { name: 'gemini-3-pro-preview', label: 'Gemini 3 Pro（プレビュー）' },
   { name: 'gemini-3-flash-preview', label: 'Gemini 3 Flash（プレビュー）' },
@@ -158,11 +158,11 @@ async function* toEvents(t: PluginTurn, run: AsyncGenerator<any>, state: { lastT
       case 'result':
         yield* flush();
         if (ev.stats) state.usage = { input_tokens: ev.stats.input_tokens ?? 0, output_tokens: ev.stats.output_tokens ?? 0, cache_read_input_tokens: ev.stats.cached ?? 0 };
-        if (ev.status === 'error') state.error = ev.error?.message ?? 'Gemini CLI がエラーで終わった';
+        if (ev.status === 'error') state.error = ev.error?.message ?? 'Gemini CLI がエラーで終了しました';
         break;
       case 'exit':
         yield* flush();
-        state.error ??= `Gemini CLI が終わった（終了コード ${ev.code}）: ${String(ev.stderr ?? '').trim().slice(-500)}`;
+        state.error ??= `Gemini CLI が終了しました（終了コード ${ev.code}）: ${String(ev.stderr ?? '').trim().slice(-500)}`;
         break;
     }
   }
@@ -172,14 +172,14 @@ async function* toEvents(t: PluginTurn, run: AsyncGenerator<any>, state: { lastT
 const plugin: IrisPlugin = {
   id: 'gemini',
   label: 'Gemini CLI',
-  kinds: [{ key: 'gemini', label: 'Gemini', placeholder: 'モデル（空なら既定。例: gemini-3-pro-preview）', nameOptional: true, effort: false }],
+  kinds: [{ key: 'gemini', label: 'Gemini', placeholder: 'モデル（空欄でデフォルト。例: gemini-3-pro-preview）', nameOptional: true, effort: false }],
 
   login: {
     loggedIn: async (host) => !!readKey(host),
     secret: {
-      label: 'Gemini の API キーを貼る',
+      label: 'Gemini の API キーを貼り付け',
       placeholder: 'AIza…',
-      help: 'Google AI Studio（aistudio.google.com）の「Get API key」で作る。無料の枠もある。',
+      help: 'Google AI Studio（aistudio.google.com）の「Get API key」で作成します。無料枠もあります。',
     },
     async setSecret(host, value) {
       const key = value.trim();
@@ -193,7 +193,7 @@ const plugin: IrisPlugin = {
     const key = readKey(host);
     if (!key) return KNOWN_MODELS;
     const res = await fetch('https://generativelanguage.googleapis.com/v1beta/models?pageSize=1000', { headers: { 'x-goog-api-key': key }, signal: AbortSignal.timeout(20_000) });
-    if (!res.ok) throw new Error(`モデルの一覧を取れなかった（HTTP ${res.status}）: ${(await res.text()).slice(0, 200)}`);
+    if (!res.ok) throw new Error(`モデル一覧を取得できませんでした（HTTP ${res.status}）: ${(await res.text()).slice(0, 200)}`);
     const j = (await res.json()) as { models?: { name: string; displayName?: string; description?: string; supportedGenerationMethods?: string[] }[] };
     const models = (j.models ?? [])
       .filter((m) => m.name.includes('gemini') && (m.supportedGenerationMethods ?? []).includes('generateContent'))
@@ -207,7 +207,7 @@ const plugin: IrisPlugin = {
     const state: { lastText: string; sessionId?: string; usage: any; error?: string } = { lastText: '', usage: undefined };
     try {
       const key = readKey(host);
-      if (!key) throw new Error('Gemini の API キーをまだ貼っていない（プラグインの画面で貼る）');
+      if (!key) throw new Error('Gemini の API キーが未設定です（プラグイン画面で貼り付けてください）');
       const home = prepareHome(host, t.session.id, { mcpUrl: t.tools.url, instructions: t.instructions });
       const once = (prompt: string, resume?: string) =>
         toEvents(
@@ -219,14 +219,14 @@ const plugin: IrisPlugin = {
       yield* once(t.prompt, t.resumeId);
       // 続きの会話が無くなっていたら、新しく始め直す
       if (t.resumeId && !state.sessionId && state.error && !t.abort.signal.aborted) {
-        yield { type: 'system', subtype: 'notice', text: `前の会話を続けられなかったので、新しく始める: ${state.error}` };
+        yield { type: 'system', subtype: 'notice', text: `前の会話を続けられなかったため、新しく開始します: ${state.error}` };
         state.error = undefined;
         yield* once(t.prompt);
       }
       // Stop hook に当たるものは使わないので、結果を出さずに終えたら一度だけ頼み直す
       const again = !state.error && state.sessionId ? t.hooks.stop(false) : undefined;
       if (again && !t.abort.signal.aborted) yield* once(again, state.sessionId);
-      if (t.abort.signal.aborted) throw new Error('止めた');
+      if (t.abort.signal.aborted) throw new Error('停止しました');
       if (state.error) throw new Error(state.error);
       yield { type: 'result', subtype: 'success', is_error: false, result: state.lastText, num_turns: 1, duration_ms: Date.now() - started, usage: state.usage };
     } catch (e) {
@@ -240,7 +240,7 @@ const plugin: IrisPlugin = {
   /** そのモデルに短い質問をして、答えが返るか見る */
   async checkModel(model, host) {
     const key = readKey(host);
-    if (!key) return { ok: false, message: 'Gemini の API キーをまだ貼っていない（プラグインの画面で貼る）' };
+    if (!key) return { ok: false, message: 'Gemini の API キーが未設定です（プラグイン画面で貼り付けてください）' };
     const abort = new AbortController();
     const timer = setTimeout(() => abort.abort(), 120_000);
     try {
@@ -252,8 +252,8 @@ const plugin: IrisPlugin = {
         if (ev.type === 'result' && ev.status === 'error') error = ev.error?.message ?? 'エラー';
         if (ev.type === 'exit') error ||= String(ev.stderr ?? '').trim().slice(-300) || `終了コード ${ev.code}`;
       }
-      if (abort.signal.aborted) return { ok: false, message: '時間内に答えなかった' };
-      return error ? { ok: false, message: `使えない: ${error.slice(0, 300)}` } : { ok: true, message: `答えが返ってきた（${said.trim().slice(0, 40)}）` };
+      if (abort.signal.aborted) return { ok: false, message: '時間内に応答がありませんでした' };
+      return error ? { ok: false, message: `利用できません: ${error.slice(0, 300)}` } : { ok: true, message: `応答がありました（${said.trim().slice(0, 40)}）` };
     } finally {
       clearTimeout(timer);
     }

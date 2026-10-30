@@ -101,9 +101,9 @@ export function turnPieces(turn: TurnData, opts: { resultChars?: number } = {}):
   const pieces: Piece[] = [];
   const src: Record<string, string> = {
     user: 'ユーザー',
-    answer: 'タスク画面からの返事',
-    wakeup: '目覚まし',
-    session: '別の手から',
+    answer: 'タスク画面からの返信',
+    wakeup: 'アラーム',
+    session: '別のセッションから',
     system: 'システム',
   };
   if (turn.input.text) pieces.push({ role: src[turn.input.source] ?? 'ユーザー', text: turn.input.text, depth: 0 });

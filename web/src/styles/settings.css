@@ -1,0 +1,268 @@
+/* 設定（プロバイダー / デバイス / 新規セッションのデフォルト / 再起動）。styles.css から移したもの。設定担当が作り直す。 */
+
+/* base.css の .select / .tool-select（矢印付き）は上書きしない */
+.settings input,
+.settings select:not(.select):not(.tool-select) {
+  border: 1px solid var(--border);
+  background: var(--bg);
+  border-radius: 8px;
+  padding: 6px 10px;
+  font-size: 14px;
+  min-width: 0;
+}
+
+/* 形はどのボタンも同じ（色だけ primary で変わる） */
+.settings button:not(.icon-btn) {
+  border-radius: 8px;
+  padding: 6px 12px;
+  font-size: 13.5px;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.settings button.primary {
+  border: 1px solid var(--accent);
+}
+
+.settings button:not(.icon-btn):not(.primary) {
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  border-radius: 8px;
+  padding: 6px 12px;
+  font-size: 13.5px;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.check {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12.5px;
+  margin-top: 6px;
+}
+
+.check.ok {
+  color: var(--ok);
+}
+
+.check.ng {
+  color: var(--err);
+}
+
+.check.busy {
+  color: var(--muted);
+}
+
+.model-row {
+  padding: 10px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.model-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.model-label {
+  flex: 1;
+  font-weight: 600;
+}
+
+.radio {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 13px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.add-row {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding-top: 10px;
+}
+
+.save-bar {
+  position: sticky;
+  bottom: 0;
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 0 calc(14px + env(safe-area-inset-bottom));
+  background: linear-gradient(to bottom, transparent, var(--bg) 30%);
+}
+
+.save-bar .primary {
+  border-radius: 10px;
+  padding: 8px 18px;
+  border: 1px solid var(--accent);
+}
+
+.raw-body {
+  background: var(--code-bg);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 10px 12px;
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 75vh;
+  overflow: auto;
+  margin: 0;
+}
+
+/* ---- 機器 ---- */
+
+.device {
+  margin-bottom: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.device-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.device-head .spacer {
+  flex: 1;
+}
+
+.device-form {
+  margin-bottom: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.grid2 {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px 12px;
+}
+
+@media (max-width: 640px) {
+  .grid2 {
+    grid-template-columns: 1fr;
+  }
+}
+
+.devices .setup details {
+  margin-top: 8px;
+}
+
+.devices .setup summary {
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.pubkey {
+  font-family: var(--mono);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+  background: var(--code-bg);
+  border-radius: 6px;
+  padding: 6px 8px;
+  flex: 1;
+}
+
+.login {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 8px 0;
+  align-items: flex-start;
+}
+
+.login .field-row {
+  width: 100%;
+}
+
+.login-error {
+  white-space: pre-wrap;
+  font-family: inherit;
+  margin: 0;
+}
+
+.login-code {
+  font-family: var(--mono);
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  background: var(--code-bg);
+  border-radius: 6px;
+  padding: 2px 8px;
+}
+
+.head-actions {
+  display: inline-flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.plugin {
+  margin-bottom: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.plugin.off {
+  opacity: 0.7;
+}
+
+/* 頭のアカウント（複数持って切り替える） */
+.accounts {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.account-row {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.account-row.active {
+  border-color: var(--accent);
+}
+
+.account-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.account-head .radio {
+  color: var(--text);
+}
+
+.account-head .spacer {
+  flex: 1;
+}
+
+.account-usage {
+  margin: 0;
+}
