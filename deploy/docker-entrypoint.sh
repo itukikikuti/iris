@@ -1,6 +1,6 @@
 #!/bin/sh
 # 入れ物の入口。依存を（変わったときだけ）入れ、画面を組んでから本体を起こす。
-# 本体が終わる（restart_self など）と入れ物も終わり、compose が起こし直してまたここから始まる。
+# 本体が終わる（設定画面の「再起動」ボタンなど）と入れ物も終わり、compose が起こし直してまたここから始まる。
 set -e
 cd /app
 
@@ -28,5 +28,13 @@ if gh auth status >/dev/null 2>&1; then
   fi
 fi
 
-npm run build --silent
+# 画面を組めなくても、前に組んだ画面があればそれで起こす（ここで止まると、画面から直せないまま起き直しを繰り返すので）
+if ! npm run build --silent; then
+  if [ -f web/dist/index.html ]; then
+    echo "[iris] 画面を組めなかった。前に組んだ画面のまま起こす（web/dist の持ち主・書き込めるかを確かめて）" >&2
+  else
+    echo "[iris] 画面を組めず、前に組んだ画面も無い" >&2
+    exit 1
+  fi
+fi
 exec node --no-warnings server/main.ts

@@ -1,5 +1,8 @@
 node_modules/
 web/dist/
+# 再起動ボタンの確認で、脇に組む画面（組み上がったら web/dist と入れ替える）
+web/.dist-next/
+web/.dist-old/
 # ビルドのついでに残す、画面に束ねられた package の記録（desktop/tools/make-notices.mjs が読む）
 web/.bundled-packages.json
 /config.json

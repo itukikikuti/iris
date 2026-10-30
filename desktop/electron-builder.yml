@@ -27,7 +27,7 @@ extraResources:
     to: app/server
   - from: ../shared
     to: app/shared
-  # web/dist（画面）と、restart_self の型チェック・ビルドに要る web/tsconfig.json・vite.config.ts
+  # web/dist（画面）と、再起動ボタンの確認（型チェック・ビルド）に要る web/tsconfig.json・vite.config.ts
   - from: ../web
     to: app/web
     filter:

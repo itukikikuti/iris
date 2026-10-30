@@ -2,7 +2,7 @@
 //
 // Linux では systemd がやっていたことを、このアプリが代わりにやる：
 //  - 落ちたら起こし直す（Restart=always の代わり）
-//  - 秘書が自分を書き換えて process.exit(0) したら、起こし直す（restart_self の受け皿）
+//  - 本体が process.exit(0) したら（設定画面の「再起動」ボタン）、起こし直す
 //  - すぐ落ちる失敗が続いたら、間隔を空ける（StartLimitBurst の代わり）
 //
 // Electron を読み込まないので、窓なしで単体で試せる。
