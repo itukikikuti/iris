@@ -31,7 +31,7 @@ const isIrisTool = (name: string) => /(^|__|\.)iris(__|\.)/.test(name);
 
 /**
  * メインの道具を使う前に：断るなら理由を返す。
- * パスを省いた Grep・Glob は作業フォルダ（＝専用フォルダ）の中を探すので通す。Glob の pattern が絶対パスや .. で外へ出るのは断る。
+ * パスを省いた Grep・Glob は作業フォルダ（＝専用フォルダ）の中を探すので通す。Glob の pattern が絶対パス・~・.. で外へ出るのは断る。
  * それ以外の道具（シェル・ファイルの書き換えの別の道具など）は断る
  */
 export function mainToolReason(root: string, inside: (p: string) => boolean, tool: string, input: unknown): string | undefined {
@@ -44,7 +44,7 @@ export function mainToolReason(root: string, inside: (p: string) => boolean, too
     if (typeof p === 'string' && p.trim() && !inside(p)) return `専用フォルダ（${root}）の外は扱えない: ${p}`;
   }
   const pattern = args.pattern;
-  if (tool === 'Glob' && typeof pattern === 'string' && (/^([\\/]|[A-Za-z]:)/.test(pattern) || /(^|[\\/])\.\.([\\/]|$)/.test(pattern))) {
+  if (tool === 'Glob' && typeof pattern === 'string' && (/^([\\/~]|[A-Za-z]:)/.test(pattern) || /(^|[\\/])\.\.([\\/]|$)/.test(pattern))) {
     return `専用フォルダの外を指す pattern は使えない: ${pattern}`;
   }
   return undefined;
