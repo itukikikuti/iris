@@ -142,7 +142,7 @@
     oklch(var(--rb-line) 25)
   );
   --rainbow-size: 200% 100%;
-  --rainbow-anim: iris-rainbow 10s linear infinite;
+  --rainbow-anim: iris-rainbow 5s linear infinite;
   /* 縦長の物（左端の帯など）用: 縦向きの虹と縦に流れる動き */
   --rainbow-v: linear-gradient(
     180deg,
@@ -163,7 +163,7 @@
     oklch(var(--rb-fill) 25)
   );
   --rainbow-v-size: 100% 200%;
-  --rainbow-anim-v: iris-rainbow-v 10s linear infinite;
+  --rainbow-anim-v: iris-rainbow-v 5s linear infinite;
   --rainbow-stroke: url(#iris-rainbow) var(--accent-text);
 
   /* 形 */
