@@ -11,7 +11,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
-import { query, type Options, type PreToolUseHookInput, type SDKResultMessage, type StopHookInput } from '@anthropic-ai/claude-agent-sdk';
+import { query, type Options, type PreToolUseHookInput, type SDKMessage, type SDKResultMessage, type SDKUserMessage, type StopHookInput } from '@anthropic-ai/claude-agent-sdk';
 import type { IrisHost, IrisPlugin, PluginTurn } from '../../shared/plugin.ts';
 import type { Device } from '../../shared/types.ts';
 import { accountEnv, addTokenAccount, configDir, migrateLegacyToken, prepareProfile, readToken, refreshAccountUsage, store } from './accounts.ts';
@@ -34,6 +34,11 @@ const MAIN_TOOLS = ['WebSearch', 'WebFetch', 'Read', 'Write', 'Edit', 'Grep', 'G
 
 /** 画面の無い実行では使えない（またはこの仕組みの道具と役割が重なる）標準の道具 */
 const DISALLOWED_TOOLS = ['AskUserQuestion', 'EnterPlanMode', 'ExitPlanMode', 'CronCreate', 'CronDelete', 'CronList', 'ScheduleWakeup', 'PushNotification', 'RemoteTrigger'];
+
+/** 区切りのあと、バックグラウンドの作業が残ったまま何も起きないときに、入力を開けて待つ長さ（SDK・Claude Code の既定の待ち時間と同じ） */
+const BG_IDLE_MS = 10 * 60_000;
+/** バックグラウンドの作業が終わってから、その知らせで次の区切りが始まるのを待つ長さ */
+const NEXT_ROUND_MS = 60_000;
 
 const DEFAULT_OLLAMA = process.env.OLLAMA_HOST || 'http://127.0.0.1:11434';
 
@@ -335,11 +340,48 @@ const plugin: IrisPlugin = {
   },
 
   async *run(t, host) {
-    const q = query({ prompt: t.prompt, options: options(t, host) });
+    // 頼みは文字列ではなく流し込みで渡し、ターンが本当に終わるまで入力を開けておく。
+    // 文字列で渡すと、SDK は最初の区切り（result）のあとで入力を閉じてしまう。バックグラウンドの作業が終わって
+    // Claude Code が起き直した後の区切りでは、SDK の中の道具（iris の道具）と hook が届かなくなる（"interrupted"）
+    let finish = () => {};
+    const over = new Promise<void>((r) => (finish = r));
+    const input = async function* (): AsyncGenerator<SDKUserMessage> {
+      // 文字列で渡したときに SDK が送るのと同じ形
+      yield { type: 'user', session_id: '', message: { role: 'user', content: [{ type: 'text', text: t.prompt }] }, parent_tool_use_id: null };
+      await over;
+    };
+    const q = query({ prompt: input(), options: options(t, host) });
     t.onLive?.({ setEffort: (e) => void q.applyFlagSettings({ effortLevel: e }).catch(() => {}) });
     // 新しく始めたときは、渡した ID がそのまま会話の ID になる
     if (!t.resumeId) t.onSessionId(t.newSessionId);
-    for await (const msg of q) yield msg;
+    // 入力を閉じるのは、区切り（result）が来て、バックグラウンドの作業が残っていないとき。
+    // 閉じたあとは SDK が Claude Code の「終わった」を待ってから標準入力を閉じ、Claude Code が終わる
+    let tasks = 0;
+    let settled = false;
+    let timer: NodeJS.Timeout | undefined;
+    const settle = (msg: SDKMessage) => {
+      clearTimeout(timer);
+      if (!settled) return;
+      if (!tasks && msg.type === 'result') return finish();
+      // 作業が残っている間は待つ。ただし、ずっと何も起きなければ閉じる（残った作業は Claude Code が片づける）。
+      // 作業が終わったのに次の区切りが始まらないときも、少し待って閉じる
+      timer = setTimeout(finish, tasks ? BG_IDLE_MS : NEXT_ROUND_MS);
+    };
+    const onAbort = () => finish();
+    t.abort.signal.addEventListener('abort', onAbort, { once: true });
+    try {
+      for await (const msg of q) {
+        if (msg.type === 'system' && msg.subtype === 'background_tasks_changed') tasks = msg.tasks.filter((x) => !x.ambient).length;
+        if (msg.type === 'result') settled = true;
+        else if ((msg.type === 'system' && msg.subtype === 'init') || (msg.type === 'assistant' && msg.parent_tool_use_id === null)) settled = false;
+        settle(msg);
+        yield msg;
+      }
+    } finally {
+      clearTimeout(timer);
+      t.abort.signal.removeEventListener('abort', onAbort);
+      finish();
+    }
   },
 
   async checkModel(model, host) {

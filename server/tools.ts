@@ -36,6 +36,10 @@ function irisServer(tools: ToolDef[]): McpServer {
   return server;
 }
 
+/** submit_result の body の目安と、受け付ける上限（字数）。上限を超えたら、縮めて出し直させる */
+const RESULT_GUIDE = 3000;
+const RESULT_MAX = 12000;
+
 const text = (t: string): ToolResult => ({ content: [{ type: 'text', text: t }] });
 const fail = (t: string): ToolResult => ({ content: [{ type: 'text', text: t }], isError: true });
 
@@ -204,14 +208,17 @@ export function createWorkTools(app: App, sessionId: string) {
   return irisServer([
       tool(
         'submit_result',
-        'このターンの結果を出す。ターンを終える前に必ず1回呼ぶ（何回か呼んだら最後の1件だけが残る）。結果はタスク画面に載り、このセッションを作ったメインセッションにも届く。呼んだら、そのままターンを終える。',
+        'このターンの結果を出す。ターンを終える前に必ず1回呼ぶ（何回か呼んだら最後の1件だけが残る）。結果はタスク画面に載り、このセッションを作ったメインセッションにも届く。呼んだら、そのままターンを終える。\n\n' +
+          `body は ${RESULT_GUIDE} 字以内を目安にする（細かいことはファイルや記録に残して、その場所を書けばよい）。エラーになったり途中で切れたりしたら、短くして出し直す。それでも出せなければ、最後の返答に結果を書く（仕組みがそれを届ける）。`,
         {
           kind: z
             .enum(['done', 'question', 'progress'])
             .describe('done=頼まれたことが済んだ / question=返事が無いと進めない / progress=途中（区切りの報告）'),
-          body: z.string().describe('中身。Markdown可。これだけ読んで分かるように書く'),
+          body: z.string().describe(`中身。Markdown可。これだけ読んで分かるように書く（${RESULT_GUIDE} 字以内が目安）`),
         },
         guard(async (a) => {
+          const len = a.body.trim().length;
+          if (len > RESULT_MAX) return fail(`body が長すぎる（${len} 字）。${RESULT_GUIDE} 字くらいまで縮めて（細かいことはファイルに残して、その場所を書く）、出し直して。`);
           runner.submitResult(sessionId, a.kind, a.body);
           return text(`結果（${RESULT_LABEL[a.kind]}）を出した。このままターンを終えてよい。`);
         }),

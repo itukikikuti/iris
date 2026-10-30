@@ -6,7 +6,7 @@
 import dns from 'node:dns/promises';
 import fs from 'node:fs';
 import path from 'node:path';
-import { IRIS_DEVICE_ID, type EffortLevel, type HeadEvent, type InputSource, type ResultKind, type SessionMeta, type SessionResult, type SessionStatus, type TurnInput } from '../shared/types.ts';
+import { IRIS_DEVICE_ID, RESULT_LABEL, type EffortLevel, type HeadEvent, type InputSource, type ResultKind, type SessionMeta, type SessionResult, type SessionStatus, type TurnInput } from '../shared/types.ts';
 import type { App } from './app.ts';
 import { mainDir, resolveInside } from './folder.ts';
 import { mainToolReason, stopReason } from './hooks.ts';
@@ -89,8 +89,14 @@ export class Runner {
   private active = new Map<string, AbortController>();
   /** 動いているターンの頭への窓口。エフォートの切り替えなど、途中で指示を送るのに使う */
   private live = new Map<string, { setEffort: (e: EffortLevel | null) => void }>();
-  /** このターンに submit_result で出された結果（最後の1件） */
-  private submitted = new Map<string, { kind: ResultKind; body: string }>();
+  /** このターンに submit_result で出された結果（最後の1件）と、それを出した区切り */
+  private submitted = new Map<string, { kind: ResultKind; body: string; round: number }>();
+  /**
+   * 動いているターンの、いまの区切りの番号（頭が system/init を出すたびに進む）。
+   * Claude Code は、バックグラウンドの作業の知らせで1ターンの中で何度も起き直す。結果として数えるのは、最後の区切りで出したものだけ
+   * （区切りの result はまとめて後から届くことがあるので、result ではなく区切りの始まりで数える）
+   */
+  private rounds = new Map<string, number>();
   private restartReason: string | null = null;
 
   constructor(app: App) {
@@ -287,7 +293,13 @@ export class Runner {
 
   /** 作ったセッションが submit_result を呼んだ。このターンの結果として覚えておく（最後の1件が残る） */
   submitResult(sessionId: string, kind: ResultKind, body: string): void {
-    this.submitted.set(sessionId, { kind, body: body.trim() });
+    this.submitted.set(sessionId, { kind, body: body.trim(), round: this.rounds.get(sessionId) ?? 0 });
+  }
+
+  /** いまの区切りで出された結果（前の区切りで出したものは、そのあとも作業が続いたので数えない） */
+  private freshResult(sessionId: string): { kind: ResultKind; body: string } | undefined {
+    const sub = this.submitted.get(sessionId);
+    return sub && sub.round === (this.rounds.get(sessionId) ?? 0) ? sub : undefined;
   }
 
   /** 動いているセッションが全部区切りに来たら再起動する（systemd や窓が起こし直す） */
@@ -325,6 +337,7 @@ export class Runner {
     const abort = new AbortController();
     this.active.set(meta.id, abort);
     this.submitted.delete(meta.id);
+    this.rounds.delete(meta.id);
     store.updateSession(meta.id, { turns: turn, status: 'running', lastError: undefined });
     this.app.emit({ type: 'turn-start', sessionId: meta.id, turn, input });
     this.runTurn(meta, input, turn, abort).catch((e: Error) => {
@@ -359,7 +372,7 @@ export class Runner {
       const device = cur.deviceId ? store.device(cur.deviceId) : undefined;
       if (cur.deviceId && !device) throw new Error(`デバイス「${cur.deviceId}」の登録が見つかりません`);
       const isMain = cur.role === 'main';
-      const hasResult = () => this.submitted.has(meta.id);
+      const hasResult = () => !!this.freshResult(meta.id);
       const inside = (p: string) => {
         try {
           resolveInside(cur.cwd, p);
@@ -404,6 +417,7 @@ export class Runner {
       for await (const ev of events) {
         // 「考え中のトークン数」は大量に出るので、画面に流すだけで残さない
         if (!(ev.type === 'system' && ev.subtype === 'thinking_tokens')) fs.writeSync(out!, `${JSON.stringify(ev)}\n`);
+        if (ev.type === 'system' && ev.subtype === 'init') this.rounds.set(meta.id, (this.rounds.get(meta.id) ?? 0) + 1);
         if (ev.type === 'result') result = ev;
         if (ev.type === 'system' && ev.subtype === 'api_retry') lastRetry = ev;
         if (ev.type === 'system' && ev.subtype === 'post_turn_summary' && ev.status_detail) {
@@ -454,14 +468,21 @@ export class Runner {
     }
   }
 
-  /** このターンの結果を1件だけ残し、メインに届ける。出ていなければ、仕組みが「途中」として作る */
+  /**
+   * このターンの結果を1件だけ残し、メインに届ける。最後の区切りで出ていなければ、仕組みが最後の返答から「途中」として作る
+   * （前の区切りで出した途中の報告を、そのあとの作業の結果の代わりに届けない）
+   */
   private deliverResult(s: SessionMeta, turn: number, result: HeadEvent | undefined, error: string | undefined): void {
     const { store } = this.app;
-    const sub = this.submitted.get(s.id);
+    const sub = this.freshResult(s.id);
+    // 前の区切りで出した結果があれば、古くなったことを添える
+    const stale = sub ? undefined : this.submitted.get(s.id)?.kind;
+    const note = stale ? `\n\n（このターンの前のほうで出した結果（${RESULT_LABEL[stale]}）は、そのあとも作業が続いたので古い）` : '';
     this.submitted.delete(s.id);
+    this.rounds.delete(s.id);
     const r: SessionResult = sub
       ? { sessionId: s.id, turn, kind: sub.kind, body: sub.body, at: nowIso() }
-      : { sessionId: s.id, turn, kind: 'progress', body: truncate(fallbackBody(result, error), 4000), at: nowIso(), auto: true };
+      : { sessionId: s.id, turn, kind: 'progress', body: truncate(fallbackBody(result, error), 4000) + note, at: nowIso(), auto: true };
     store.setResult(r);
     const main = store.main();
     if (main && s.parentId === main.id) {
