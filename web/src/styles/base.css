@@ -141,8 +141,35 @@
     oklch(var(--rb-line) 305),
     oklch(var(--rb-line) 25)
   );
+  /* 斜め（主ボタンなど、面で見せる所）。135 度ぶんを 200% 四方で持たせる */
+  --rainbow-diag: linear-gradient(
+    135deg,
+    oklch(var(--rb-fill) 25),
+    oklch(var(--rb-fill) 65),
+    oklch(var(--rb-fill) 100),
+    oklch(var(--rb-fill) 150),
+    oklch(var(--rb-fill) 200),
+    oklch(var(--rb-fill) 255),
+    oklch(var(--rb-fill) 305),
+    oklch(var(--rb-fill) 25),
+    oklch(var(--rb-fill) 65),
+    oklch(var(--rb-fill) 100),
+    oklch(var(--rb-fill) 150),
+    oklch(var(--rb-fill) 200),
+    oklch(var(--rb-fill) 255),
+    oklch(var(--rb-fill) 305),
+    oklch(var(--rb-fill) 25)
+  );
   --rainbow-size: 200% 100%;
+  --rainbow-size-diag: 200% 200%;
+  /* 要素ごとの位相。同じ形の並びは負の値をずらして波にする（GUIDE.md「虹色アクセント」） */
+  --rainbow-delay: 0s;
   --rainbow-anim: iris-rainbow 5s linear infinite;
+  --rainbow-anim-diag: iris-rainbow-diag 5s linear infinite;
+  /* リンクの下線のような、細い所だけを流す動き */
+  --rainbow-anim-underline: iris-rainbow-underline 5s linear infinite;
+  /* 輪（使用量）: 円錐の虹を回す */
+  --rainbow-anim-turn: iris-rainbow-turn 6s linear infinite;
   /* 縦長の物（左端の帯など）用: 縦向きの虹と縦に流れる動き */
   --rainbow-v: linear-gradient(
     180deg,
@@ -332,13 +359,20 @@ a {
   text-underline-offset: 2px;
 }
 
-/* 文中のリンク（クラスの無い a）は虹色の文字。下線は単色 --accent-text */
+/* 文中のリンク（クラスの無い a）は文字を読ませ、下線だけを薄い虹にする */
 a:not([class]) {
-  background: var(--rainbow-ink) 0 0 / var(--rainbow-size);
-  -webkit-background-clip: text;
-  background-clip: text;
-  -webkit-text-fill-color: transparent;
-  animation: var(--rainbow-anim);
+  color: var(--accent-text);
+  text-decoration: none;
+  background: var(--rainbow-line) 0 100% no-repeat;
+  background-size: 200% 2px;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+  animation: var(--rainbow-anim-underline);
+  animation-delay: var(--rainbow-delay, 0s);
+}
+
+a:not([class]):hover {
+  background-image: var(--rainbow);
 }
 
 button,
@@ -382,6 +416,13 @@ progress {
 
 /* ================================================================
  * 虹色アクセント（ゆっくり流れる）
+ * 虹は「特別な所」だけに置く。役割ごとに角度と動きを変える:
+ *   主ボタン   : 斜め 135 度（--rainbow-diag）
+ *   輪・点     : 円錐を回す（--rainbow-turn / --rainbow-anim-turn）
+ *   縦の帯     : 下から上へ（--rainbow-v）
+ *   リンク     : 文字は普通の色、下線だけ虹
+ *   大きな面   : 淡い塗りでなく 1px の枠か 2px の端だけ
+ * 同じ形が並ぶ所は --rainbow-delay を負でずらして波にする。
  * 塗り:   background: var(--rainbow) 0 0 / var(--rainbow-size); animation: var(--rainbow-anim);
  * 文字:   .rainbow-text と同じ 5 行（background-clip: text）
  * アイコン: svg { stroke: var(--rainbow-stroke); }（index.html の #iris-rainbow を参照）
@@ -389,9 +430,22 @@ progress {
  * 成功・警告・エラーの色は虹にしない
  * ================================================================ */
 
+/* 円錐の虹の回転角（@property で補間する。非対応の環境では静止した虹になる） */
+@property --rainbow-turn {
+  syntax: '<angle>';
+  inherits: false;
+  initial-value: 0deg;
+}
+
 @keyframes iris-rainbow {
   to {
     background-position: 100% 0;
+  }
+}
+
+@keyframes iris-rainbow-diag {
+  to {
+    background-position: 100% 100%;
   }
 }
 
@@ -401,10 +455,43 @@ progress {
   }
 }
 
+@keyframes iris-rainbow-underline {
+  from {
+    background-position: 0 100%;
+  }
+  to {
+    background-position: 100% 100%;
+  }
+}
+
+@keyframes iris-rainbow-turn {
+  to {
+    --rainbow-turn: 360deg;
+  }
+}
+
+/* 主ボタンの上を一度だけ光が横切る（hover / focus 時） */
+@keyframes iris-sheen {
+  from {
+    transform: translateX(-130%);
+  }
+  to {
+    transform: translateX(130%);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   :root {
     --rainbow-anim: none;
+    --rainbow-anim-diag: none;
     --rainbow-anim-v: none;
+    --rainbow-anim-underline: none;
+    --rainbow-anim-turn: none;
+  }
+  .btn-primary::after,
+  .send-btn::after,
+  .call-start::after {
+    animation: none !important;
   }
 }
 
@@ -414,6 +501,7 @@ progress {
   background-clip: text;
   -webkit-text-fill-color: transparent;
   animation: var(--rainbow-anim);
+  animation-delay: var(--rainbow-delay, 0s);
 }
 
 /* アイコン用の共有グラデーション（index.html の <svg class="rainbow-defs">）。色はテーマに合わせて CSS で付ける */
@@ -661,16 +749,34 @@ main {
 
 .btn-primary,
 button.primary {
-  background: var(--rainbow) border-box 0 0 / var(--rainbow-size);
+  position: relative;
+  overflow: hidden;
+  background: var(--rainbow-diag) border-box 0 0 / var(--rainbow-size-diag);
   border-color: transparent;
   color: var(--accent-fg);
-  animation: var(--rainbow-anim);
+  animation: var(--rainbow-anim-diag);
+  animation-delay: var(--rainbow-delay, 0s);
 }
 
 .btn-primary:hover:not(:disabled),
 button.primary:hover:not(:disabled) {
-  background-image: var(--rainbow-hover), var(--rainbow);
+  background-image: var(--rainbow-hover), var(--rainbow-diag);
   border-color: transparent;
+}
+
+/* 斜めの虹の上を、hover のたびに光が一度だけ横切る */
+.btn-primary::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(115deg, transparent 38%, rgb(255 255 255 / 0.24) 50%, transparent 62%);
+  transform: translateX(-130%);
+  pointer-events: none;
+}
+
+.btn-primary:hover::after,
+.btn-primary:focus-visible::after {
+  animation: iris-sheen 800ms cubic-bezier(0.3, 0.7, 0.4, 1);
 }
 
 button.primary:focus-visible {
@@ -790,15 +896,13 @@ button.primary:focus-visible {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  background: none;
+  background: var(--rainbow-line) 0 100% no-repeat;
+  background-size: 200% 2px;
   border: 0;
   padding: 2px 0;
   color: var(--accent-text);
-  background: var(--rainbow-ink) 0 0 / var(--rainbow-size);
-  -webkit-background-clip: text;
-  background-clip: text;
-  -webkit-text-fill-color: transparent;
-  animation: var(--rainbow-anim);
+  animation: var(--rainbow-anim-underline);
+  animation-delay: var(--rainbow-delay, 0s);
   font-size: var(--fs-sm);
   font-weight: 500;
   border-radius: 4px;
@@ -806,12 +910,13 @@ button.primary:focus-visible {
 
 .btn-link svg,
 .link-btn svg {
-  stroke: var(--rainbow-stroke);
+  stroke: currentColor;
 }
 
 .btn-link:hover:not(:disabled),
 .link-btn:hover:not(:disabled) {
-  text-decoration: underline;
+  background-image: var(--rainbow);
+  text-decoration: none;
   text-underline-offset: 2px;
 }
 
@@ -884,6 +989,7 @@ button.primary:focus-visible {
     var(--rainbow) border-box;
   background-size: var(--rainbow-size);
   animation: var(--rainbow-anim);
+  animation-delay: var(--rainbow-delay, 0s);
 }
 
 .input[aria-invalid='true'],
@@ -1059,8 +1165,7 @@ button.primary:focus-visible {
 }
 
 .switch:checked {
-  background: var(--rainbow) 0 0 / var(--rainbow-size);
-  animation: var(--rainbow-anim);
+  background: var(--accent);
 }
 
 .switch:checked::after {
@@ -1168,13 +1273,14 @@ button.primary:focus-visible {
   background: var(--rainbow-soft) 0 0 / var(--rainbow-size);
   color: var(--text);
   animation: var(--rainbow-anim);
+  animation-delay: var(--rainbow-delay, 0s);
 }
 
 .badge-accent svg {
   stroke: var(--rainbow-stroke);
 }
 
-/* 数を出す小さな丸（ナビの未読数など） */
+/* 数を出す小さな丸（ナビの未読数など）。数は読ませたいので虹ではなく控えめなすみれ色 */
 .count-badge {
   display: inline-grid;
   place-items: center;
@@ -1182,9 +1288,8 @@ button.primary:focus-visible {
   height: 18px;
   padding: 0 5px;
   border-radius: var(--radius-full);
-  background: var(--rainbow) 0 0 / var(--rainbow-size);
-  animation: var(--rainbow-anim);
-  color: var(--accent-fg);
+  background: var(--accent-soft);
+  color: var(--accent-text);
   font-size: 11px;
   font-weight: 600;
   line-height: 1;
@@ -1282,6 +1387,7 @@ button.primary:focus-visible {
   border-radius: inherit;
   background: var(--rainbow) 0 0 / var(--rainbow-size);
   animation: var(--rainbow-anim);
+  animation-delay: var(--rainbow-delay, 0s);
   transition: width 300ms ease;
 }
 
@@ -1456,13 +1562,12 @@ button.list-row:hover,
 }
 
 .callout-accent {
-  background: var(--rainbow-soft) 0 0 / var(--rainbow-size);
-  color: var(--text);
-  animation: var(--rainbow-anim);
+  background: var(--accent-soft);
+  color: var(--accent);
 }
 
 .callout-accent > svg {
-  stroke: var(--rainbow-stroke);
+  stroke: currentColor;
 }
 
 /* ================================================================
@@ -1826,6 +1931,15 @@ button.list-row:hover,
   height: 6px;
 }
 
+/* 並んだタブの虹（選択中のアイコン・件数）を少しずつずらして波にする */
+.nav-item:nth-of-type(2) {
+  --rainbow-delay: -1.7s;
+}
+
+.nav-item:nth-of-type(3) {
+  --rainbow-delay: -3.4s;
+}
+
 /* 幅が足りないときは使用量の帯が縮んで横スクロールになる（折り返さない） */
 .topbar-actions {
   flex: 1 1 0;
@@ -1907,6 +2021,7 @@ button.list-row:hover,
     border-radius: 2px;
     background: var(--rainbow) 0 0 / var(--rainbow-size);
     animation: var(--rainbow-anim);
+    animation-delay: var(--rainbow-delay, 0s);
   }
 
   .topbar-divider {
@@ -1977,10 +2092,13 @@ button.list-row:hover,
   gap: 3px;
 }
 
+/* 5時間枠と週間枠の輪を少しずらす */
+.usage-rings .usage-ring:nth-child(2) {
+  --rainbow-delay: -3s;
+}
+
 .usage-ring {
   --usage-percent: 0%;
-  /* 埋まった部分の塗り（通常は虹、warn/hot は単色） */
-  --usage-color: var(--rainbow);
   position: relative;
   isolation: isolate;
   display: grid;
@@ -2006,25 +2124,38 @@ button.list-row:hover,
   background: var(--bg);
 }
 
-/* 埋まった部分: 塗りを円錐のマスクで使用率ぶんだけ見せる */
+/* 埋まった部分: 回る円錐の虹を、使用率ぶんのマスクで見せる */
 .usage-ring::after {
   content: '';
   position: absolute;
   z-index: -2;
   inset: 0;
   border-radius: inherit;
-  background: var(--usage-color) 0 0 / var(--rainbow-size);
+  background: conic-gradient(
+    from var(--rainbow-turn, 0deg),
+    oklch(var(--rb-fill) 25),
+    oklch(var(--rb-fill) 65),
+    oklch(var(--rb-fill) 100),
+    oklch(var(--rb-fill) 150),
+    oklch(var(--rb-fill) 200),
+    oklch(var(--rb-fill) 255),
+    oklch(var(--rb-fill) 305),
+    oklch(var(--rb-fill) 25)
+  );
   -webkit-mask: conic-gradient(#000 var(--usage-percent), transparent 0);
   mask: conic-gradient(#000 var(--usage-percent), transparent 0);
-  animation: var(--rainbow-anim);
+  animation: var(--rainbow-anim-turn);
+  animation-delay: var(--rainbow-delay, 0s);
 }
 
-.usage-ring.warn {
-  --usage-color: linear-gradient(var(--warn) 0 0);
+.usage-ring.warn::after {
+  background: var(--warn);
+  animation: none;
 }
 
-.usage-ring.hot {
-  --usage-color: linear-gradient(var(--err) 0 0);
+.usage-ring.hot::after {
+  background: var(--err);
+  animation: none;
 }
 
 .usage-popover {

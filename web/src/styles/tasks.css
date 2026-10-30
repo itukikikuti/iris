@@ -16,6 +16,15 @@
   box-shadow: var(--shadow);
 }
 
+/* 並んだカードの左端の帯を少しずつずらして、画面を虹の波が下りていくようにする */
+.task-card:nth-of-type(3n + 2) {
+  --rainbow-delay: -1.7s;
+}
+
+.task-card:nth-of-type(3n + 3) {
+  --rainbow-delay: -3.4s;
+}
+
 /* 要対応のカードは左端に色の帯 */
 .task-card.needs-action::before {
   content: '';
@@ -27,6 +36,7 @@
   border-radius: 0 3px 3px 0;
   background: var(--rainbow-v) 0 0 / var(--rainbow-v-size);
   animation: var(--rainbow-anim-v);
+  animation-delay: var(--rainbow-delay, 0s);
 }
 
 .task-card.kind-todo.needs-action::before {
@@ -208,6 +218,7 @@
   background-size: var(--rainbow-size);
   box-shadow: var(--focus-ring);
   animation: var(--rainbow-anim);
+  animation-delay: var(--rainbow-delay, 0s);
 }
 
 .reply-field .chips {

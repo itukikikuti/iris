@@ -379,11 +379,9 @@
   font-weight: 600;
 }
 
+/* プロバイダーの札は文字を読ませる。虹は使わない */
 .provider-card .provider-mark {
-  background: var(--rainbow-soft) 0 0 / var(--rainbow-size);
-  box-shadow: none;
   color: var(--text);
-  animation: var(--rainbow-anim);
 }
 
 .provider-head {
@@ -506,6 +504,7 @@
 }
 
 .account {
+  position: relative;
   padding: var(--space-3);
   min-width: 0;
 }
@@ -514,12 +513,22 @@
   border-top: 1px solid var(--border);
 }
 
+/* 使用中のアカウントは面を塗らず、左端の細い虹だけで示す */
 .account.active {
-  background:
-    linear-gradient(color-mix(in srgb, var(--surface) 45%, transparent) 0 0),
-    var(--rainbow-soft);
-  background-size: var(--rainbow-size);
-  animation: var(--rainbow-anim);
+  background: var(--surface-2);
+}
+
+.account.active::before {
+  content: '';
+  position: absolute;
+  top: 10px;
+  bottom: 10px;
+  left: 0;
+  width: 2px;
+  border-radius: 0 2px 2px 0;
+  background: var(--rainbow-v) 0 0 / var(--rainbow-v-size);
+  animation: var(--rainbow-anim-v);
+  animation-delay: var(--rainbow-delay, 0s);
 }
 
 .account-top {
@@ -614,6 +623,11 @@
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--space-2) var(--space-4);
   max-width: 520px;
+}
+
+/* 5時間枠と週間枠のバーを少しずらす */
+.usage-meter:nth-child(2) {
+  --rainbow-delay: -2.5s;
 }
 
 .usage-meter {
@@ -732,9 +746,8 @@
   width: 22px;
   height: 22px;
   border-radius: 50%;
-  background: var(--rainbow) 0 0 / var(--rainbow-size);
-  color: var(--accent-fg);
-  animation: var(--rainbow-anim);
+  background: var(--accent-soft);
+  color: var(--accent-text);
   font-size: var(--fs-xs);
   font-weight: 600;
 }
