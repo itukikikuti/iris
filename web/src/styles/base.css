@@ -180,8 +180,8 @@
   --rainbow-size-diag: 200% 200%;
   /* 要素ごとの位相。同じ形の並びは負の値をずらして波にする（GUIDE.md「虹色アクセント」） */
   --rainbow-delay: 0s;
-  --rainbow-anim: iris-rainbow 5s linear infinite;
-  --rainbow-anim-diag: iris-rainbow-diag 5s linear infinite;
+  --rainbow-anim: iris-rainbow 2.5s linear infinite;
+  --rainbow-anim-diag: iris-rainbow-diag 2.5s linear infinite;
   /* 輪（使用量）: 円錐の虹を回す */
   --rainbow-anim-turn: iris-rainbow-turn 6s linear infinite;
   /* 縦長の物（左端の帯など）用: 縦向きの虹と縦に流れる動き */
@@ -204,7 +204,7 @@
     oklch(var(--rb-fill-1))
   );
   --rainbow-v-size: 100% 200%;
-  --rainbow-anim-v: iris-rainbow-v 5s linear infinite;
+  --rainbow-anim-v: iris-rainbow-v 2.5s linear infinite;
   --rainbow-stroke: url(#iris-rainbow) var(--accent-text);
 
   /* 形 */
@@ -1992,11 +1992,11 @@ button.list-row:hover,
 
 /* 並んだタブの虹（選択中のアイコン・件数）を少しずつずらして波にする */
 .nav-item:nth-of-type(2) {
-  --rainbow-delay: -1.7s;
+  --rainbow-delay: -0.85s;
 }
 
 .nav-item:nth-of-type(3) {
-  --rainbow-delay: -3.4s;
+  --rainbow-delay: -1.7s;
 }
 
 /* 幅が足りないときは使用量の帯が縮んで横スクロールになる（折り返さない） */

@@ -391,11 +391,11 @@
 
 /* 並んだプロバイダーの札を少しずつずらす */
 .provider-card:nth-child(2) .provider-mark {
-  --rainbow-delay: -1.7s;
+  --rainbow-delay: -0.85s;
 }
 
 .provider-card:nth-child(3) .provider-mark {
-  --rainbow-delay: -3.4s;
+  --rainbow-delay: -1.7s;
 }
 
 .provider-head {
@@ -546,7 +546,7 @@
 }
 
 .account:nth-of-type(2) {
-  --rainbow-delay: -2.5s;
+  --rainbow-delay: -1.25s;
 }
 
 .account.active::before {
@@ -658,7 +658,7 @@
 
 /* 5時間枠と週間枠のバーを少しずらす */
 .usage-meter:nth-child(2) {
-  --rainbow-delay: -2.5s;
+  --rainbow-delay: -1.25s;
 }
 
 .usage-meter {
@@ -786,7 +786,7 @@
 }
 
 .step:nth-child(2) .step-num {
-  --rainbow-delay: -2.5s;
+  --rainbow-delay: -1.25s;
 }
 
 .step-body {

@@ -130,7 +130,7 @@
   background-size: var(--rainbow-size);
   color: var(--text);
   text-decoration: none;
-  --rainbow-delay: -2.5s;
+  --rainbow-delay: -1.25s;
   animation: var(--rainbow-anim);
   animation-delay: var(--rainbow-delay, 0s);
 }
@@ -1225,11 +1225,11 @@ pre.json {
 
 /* 返信待ちの点も一覧で波になるようにずらす */
 .session-row:nth-child(2) {
-  --rainbow-delay: -1.7s;
+  --rainbow-delay: -0.85s;
 }
 
 .session-row:nth-child(3) {
-  --rainbow-delay: -3.4s;
+  --rainbow-delay: -1.7s;
 }
 
 .session-row .list-row-main {

@@ -18,15 +18,15 @@
 
 /* 並んだカードの左端の帯を少しずつずらして、画面を虹の波が下りていくようにする */
 .task-card:nth-of-type(4n + 2) {
-  --rainbow-delay: -1.25s;
+  --rainbow-delay: -0.625s;
 }
 
 .task-card:nth-of-type(4n + 3) {
-  --rainbow-delay: -2.5s;
+  --rainbow-delay: -1.25s;
 }
 
 .task-card:nth-of-type(4n + 4) {
-  --rainbow-delay: -3.75s;
+  --rainbow-delay: -1.875s;
 }
 
 /* 要対応のカードは左端に色の帯 */
