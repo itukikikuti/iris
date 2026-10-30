@@ -15,7 +15,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { checkUsage as checkUsageProbe } from './usage.ts';
 import { Codex, type ThreadEvent, type ThreadItem, type ThreadOptions } from '@openai/codex-sdk';
-import type { IrisHost, IrisPlugin } from '../../shared/plugin.ts';
+import type { HeadEvent, IrisHost, IrisPlugin } from '../../shared/plugin.ts';
 import { activeHome, describeLogin, homeOf, migrateLegacyHome, prepareHome, repairLegacyLink, store } from './accounts.ts';
 import { CodexLogin } from './login.ts';
 
@@ -54,7 +54,7 @@ const hookCommand = (event: 'Stop' | 'PreToolUse', url: string) =>
   `'${process.execPath}' '${path.join(path.dirname(fileURLToPath(import.meta.url)), 'hook.mjs')}' ${event} '${url}'`;
 
 /** Codex の項目を、Claude Code の stream-json の形（assistant の tool_use と user の tool_result）に直す */
-function* toEvents(item: ThreadItem, phase: 'started' | 'completed'): Generator<any> {
+function* toEvents(item: ThreadItem, phase: 'started' | 'completed'): Generator<HeadEvent> {
   const use = (name: string, input: unknown) => ({
     type: 'assistant',
     uuid: `${item.id}-use`,
@@ -83,7 +83,7 @@ function* toEvents(item: ThreadItem, phase: 'started' | 'completed'): Generator<
     case 'mcp_tool_call':
       if (phase === 'started') yield use(`mcp__${item.server}__${item.tool}`, item.arguments ?? {});
       else {
-        const text = item.error?.message ?? (item.result?.content ?? []).map((c: any) => (c?.type === 'text' ? c.text : '')).join('\n');
+        const text = item.error?.message ?? (item.result?.content ?? []).map((c) => (c?.type === 'text' ? c.text : '')).join('\n');
         yield result(text, item.status === 'failed');
       }
       return;
@@ -151,7 +151,8 @@ const plugin: IrisPlugin = {
         (e, stdout, stderr) => (e ? reject(new Error(`モデルの一覧を取れなかった: ${(stderr || e.message).trim().slice(0, 300)}`)) : resolve(stdout)),
       );
     });
-    const models: any[] = JSON.parse(out.slice(out.indexOf('{'))).models ?? [];
+    // codex debug models の出力（形は確かめていない。使う欄だけ）
+    const models: { slug?: unknown; display_name?: unknown; description?: unknown; visibility?: string; priority?: number }[] = JSON.parse(out.slice(out.indexOf('{'))).models ?? [];
     return models
       .filter((m) => m.visibility === 'list')
       .sort((a, b) => (a.priority ?? 0) - (b.priority ?? 0))
@@ -240,7 +241,7 @@ const plugin: IrisPlugin = {
     const hooksOn = !!launch;
     const started = Date.now();
     let lastText = '';
-    let usage: any;
+    let usage: Extract<ThreadEvent, { type: 'turn.completed' }>['usage'] | undefined;
     try {
       const hooks = hooksOn ? { Stop: [{ hooks: [{ type: 'command', command: hookCommand('Stop', t.hooks.url('stop')), timeout: 30 }] }] } : undefined;
       const codex = new Codex({
@@ -265,7 +266,7 @@ const plugin: IrisPlugin = {
       };
       const thread = t.resumeId ? codex.resumeThread(t.resumeId, opts) : codex.startThread(opts);
 
-      const runOnce = async function* (prompt: string): AsyncGenerator<any> {
+      const runOnce = async function* (prompt: string): AsyncGenerator<HeadEvent> {
         const { events } = await thread.runStreamed(prompt, { signal: t.abort.signal });
         for await (const ev of events as AsyncGenerator<ThreadEvent>) {
           if (ev.type === 'thread.started') {

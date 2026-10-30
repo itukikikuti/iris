@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Brain, ChevronRight, CircleAlert, Hand, Inbox } from 'lucide-react';
 import type { TurnData, TurnInput } from '../../../shared/types.ts';
-import { buildItems, type Item } from './build.ts';
+import { buildItems, type Item, type StreamEvent } from './build.ts';
 import { ToolCallView } from './ToolCall.tsx';
 import { Markdown } from '../components/Markdown.tsx';
 import { cx, dateTime, duration } from '../util.ts';
@@ -119,7 +119,7 @@ function Thinking({ text }: { text: string }) {
   );
 }
 
-function TurnFooter({ ev, model }: { ev: any; model?: string }) {
+function TurnFooter({ ev, model }: { ev: StreamEvent; model?: string }) {
   if (ev.is_error) {
     return (
       <div className="turn-footer is-error">

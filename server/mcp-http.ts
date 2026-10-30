@@ -3,7 +3,7 @@
 // Codex の hook は「外のコマンド」なので、そのコマンド（codex-hook.mjs）がここへ問い合わせて答えをもらう。
 //
 //   POST /mcp/<鍵>        … そのターンの iris の道具（MCP、状態を持たない形）
-//   POST /hook/<鍵>/<名>  … そのターンの hook（Stop・PreToolUse）。中身は Codex の hook の入力そのまま
+//   POST /hook/<鍵>/<名>  … そのターンの hook（stop・toolUse）。中身は頭によらない形（HookBody）
 // 鍵はターンごとに作り、ターンが終わったら捨てる。鍵を知らないものは何もできない。
 
 import crypto from 'node:crypto';
@@ -14,8 +14,16 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 export interface TurnEndpoints {
   /** そのターンの道具（呼ばれるたびに作る） */
   tools: () => McpServer;
-  /** hook の名前 → 答え（Codex の hook の出力の形） */
-  hooks?: Record<string, (input: any) => any | Promise<any>>;
+  /** hook の名前 → 答え（reason があれば止める・断る。頭の形に直すのはコマンドの側） */
+  hooks?: Record<string, (body: HookBody) => HookAnswer | Promise<HookAnswer>>;
+}
+
+/** hook に届く中身（stop は { stopHookActive }、toolUse は { tool, input }）。届いたままなので、どの欄も確かめてから使う */
+export type HookBody = Record<string, unknown> | null;
+
+/** hook の答え */
+export interface HookAnswer {
+  reason?: string;
 }
 
 /** 本文の上限（道具の引数は大きめになることがあるので、ゆとりをもたせる） */
@@ -109,7 +117,7 @@ export class McpHttp {
       res.writeHead(413, { connection: 'close' }).end();
       return;
     }
-    let body: any;
+    let body: unknown;
     try {
       body = JSON.parse(raw.toString('utf8') || '{}');
     } catch {
@@ -120,7 +128,7 @@ export class McpHttp {
     if (m[1] === 'hook') {
       const fn = e.hooks?.[m[3] ?? ''];
       const out = fn
-        ? await Promise.resolve(fn(body)).catch((err: Error) => {
+        ? await Promise.resolve(fn(body as HookBody)).catch((err: Error) => {
             console.error(`[iris] hook「${m[3]}」で失敗した: ${err.message}`);
             return {};
           })

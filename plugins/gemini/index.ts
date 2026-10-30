@@ -14,7 +14,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
-import type { IrisHost, IrisPlugin, ModelChoice, PluginTurn } from '../../shared/plugin.ts';
+import type { HeadEvent, IrisHost, IrisPlugin, ModelChoice, PluginTurn } from '../../shared/plugin.ts';
 
 /** API キーが無いとき（Google のアカウントでのログイン）に出す、Gemini CLI が知っているモデル */
 const KNOWN_MODELS: ModelChoice[] = [
@@ -128,7 +128,7 @@ function toolName(name: string): string {
 }
 
 /** 1回分の出来事を、Claude Code の形に直す */
-async function* toEvents(t: PluginTurn, run: AsyncGenerator<any>, state: { lastText: string; sessionId?: string; usage: any; error?: string }): AsyncGenerator<any> {
+async function* toEvents(t: PluginTurn, run: AsyncGenerator<any>, state: { lastText: string; sessionId?: string; usage: unknown; error?: string }): AsyncGenerator<HeadEvent> {
   let text = '';
   const flush = function* () {
     if (text.trim()) {
@@ -210,7 +210,7 @@ const plugin: IrisPlugin = {
   async *run(t, host) {
     const started = Date.now();
     const cwd = t.session.cwd || os.homedir();
-    const state: { lastText: string; sessionId?: string; usage: any; error?: string } = { lastText: '', usage: undefined };
+    const state: { lastText: string; sessionId?: string; usage: unknown; error?: string } = { lastText: '', usage: undefined };
     try {
       const key = readKey(host);
       if (!key) throw new Error('Gemini の API キーをまだ貼っていない（プラグインの画面で貼る）');

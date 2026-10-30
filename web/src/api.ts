@@ -3,6 +3,7 @@ import type {
   CheckResult,
   Device,
   EffortLevel,
+  LoginState,
   ModelChoice,
   ModelSetting,
   PluginInfo,
@@ -17,15 +18,6 @@ import type {
 import { loadPref, savePref } from './util.ts';
 
 export class UnauthorizedError extends Error {}
-
-/** 画面からの Claude のログインの様子 */
-export interface LoginState {
-  status: 'idle' | 'starting' | 'waiting' | 'checking' | 'done' | 'error';
-  url?: string;
-  /** URL の先で入れるコード（Codex のように、iris が出したコードを URL の先で入れる頭） */
-  code?: string;
-  message?: string;
-}
 
 export const getToken = () => loadPref('token');
 export const setToken = (t: string) => savePref('token', t);
@@ -95,7 +87,8 @@ export const api = {
   prepareDevices: (plugin: string) => req<Record<string, string>>('POST', `/api/plugins/${plugin}/prepare-devices`),
   savePluginSettings: (plugin: string, values: Record<string, string>) => req<PluginInfo[]>('PUT', `/api/plugins/${plugin}/settings`, values),
   settings: () => req<Settings>('GET', '/api/settings'),
-  saveSettings: (s: Settings) => req<Settings>('PUT', '/api/settings', s),
+  // workDefault はここでは変えない（saveWorkDefault で変える）
+  saveSettings: (s: Pick<Settings, 'models' | 'defaultModelId'>) => req<Settings>('PUT', '/api/settings', s),
   saveWorkDefault: (w: NonNullable<Settings['workDefault']> & { kind?: string; name?: string; label?: string }) => req<Settings>('PUT', '/api/settings/work-default', w),
   checkModel: (model: ModelSetting) => req<CheckResult>('POST', '/api/settings/check-model', { model }),
   listModels: (kind: string) => req<{ ok: boolean; models: ModelChoice[]; message?: string }>('GET', `/api/settings/models/${encodeURIComponent(kind)}`),

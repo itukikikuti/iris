@@ -2,7 +2,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import type { SessionMeta, TurnData, TurnInput } from '../shared/types.ts';
+import type { HeadEvent, SessionMeta, TurnData, TurnInput } from '../shared/types.ts';
 import { readJson, truncate } from './util.ts';
 
 export type TurnFileKind = 'in.json' | 'out.jsonl' | 'err.txt';
@@ -15,8 +15,8 @@ export function turnFile(dataDir: string, id: string, turn: number, kind: TurnFi
   return path.join(sessionDir(dataDir, id), `turn-${String(turn).padStart(4, '0')}.${kind}`);
 }
 
-export function parseJsonLines(text: string): any[] {
-  const out: any[] = [];
+export function parseJsonLines<T = unknown>(text: string): T[] {
+  const out: T[] = [];
   for (const line of text.split('\n')) {
     if (!line.trim()) continue;
     try {
@@ -34,9 +34,9 @@ export function readTurn(dataDir: string, id: string, turn: number): TurnData {
     source: 'user',
     at: '',
   });
-  let events: any[] = [];
+  let events: HeadEvent[] = [];
   try {
-    events = parseJsonLines(fs.readFileSync(turnFile(dataDir, id, turn, 'out.jsonl'), 'utf8')).filter(
+    events = parseJsonLines<HeadEvent>(fs.readFileSync(turnFile(dataDir, id, turn, 'out.jsonl'), 'utf8')).filter(
       (ev) => !(ev.type === 'system' && ev.subtype === 'thinking_tokens'),
     );
   } catch {
@@ -59,12 +59,25 @@ export interface Piece {
   depth: number;
 }
 
-export function toolResultText(block: any): string {
+/** stream-json の中身のかたまり（assistant・user の message.content の1つ）。使う欄だけで、どの欄も無いことがある */
+export interface ContentBlock {
+  type?: string;
+  text?: string;
+  name?: string;
+  input?: unknown;
+  content?: unknown;
+  is_error?: boolean;
+}
+
+/** assistant・user の出来事の中身（文か、かたまりの並び）。記録をそのまま読むので、形は確かめていない */
+export const contentOf = (ev: HeadEvent) => (ev.message as { content?: string | ContentBlock[] } | null | undefined)?.content;
+
+export function toolResultText(block: ContentBlock | undefined): string {
   const c = block?.content;
   if (typeof c === 'string') return c;
   if (Array.isArray(c)) {
     return c
-      .map((x: any) => (x?.type === 'text' ? x.text : x?.type === 'image' ? '[画像]' : ''))
+      .map((x: ContentBlock | null) => (x?.type === 'text' ? x.text : x?.type === 'image' ? '[画像]' : ''))
       .filter(Boolean)
       .join('\n');
   }
@@ -72,7 +85,7 @@ export function toolResultText(block: any): string {
 }
 
 /** ツールの呼び出しを、あとで正確に思い出せるだけの中身つきでテキストにする */
-export function toolText(name: string, input: any, max: number): string {
+export function toolText(name: string | undefined, input: any, max: number): string {
   if (!input || typeof input !== 'object') return '';
   const edit = (o: string, n: string) => `--- 変更前\n${o}\n+++ 変更後\n${n}`;
   switch (name) {
@@ -112,12 +125,12 @@ export function turnPieces(turn: TurnData, opts: { resultChars?: number } = {}):
   for (const ev of turn.events) {
     const depth = ev.parent_tool_use_id ? 1 : 0;
     if (ev.type === 'assistant') {
-      for (const b of ev.message?.content ?? []) {
+      for (const b of (contentOf(ev) ?? []) as ContentBlock[]) {
         if (b.type === 'text' && b.text?.trim()) pieces.push({ role: 'あなた', text: b.text, depth });
         else if (b.type === 'tool_use') pieces.push({ role: `ツール ${b.name}`, text: toolText(b.name, b.input, resultChars), depth });
       }
     } else if (ev.type === 'user') {
-      const content = ev.message?.content;
+      const content = contentOf(ev);
       if (typeof content === 'string') {
         pieces.push({ role: 'システム', text: content, depth });
       } else if (Array.isArray(content)) {

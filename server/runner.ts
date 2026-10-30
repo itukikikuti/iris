@@ -6,7 +6,7 @@
 import dns from 'node:dns/promises';
 import fs from 'node:fs';
 import path from 'node:path';
-import { IRIS_DEVICE_ID, type EffortLevel, type InputSource, type ResultKind, type SessionMeta, type SessionResult, type SessionStatus, type TurnInput } from '../shared/types.ts';
+import { IRIS_DEVICE_ID, type EffortLevel, type HeadEvent, type InputSource, type ResultKind, type SessionMeta, type SessionResult, type SessionStatus, type TurnInput } from '../shared/types.ts';
 import type { App } from './app.ts';
 import { mainDir, resolveInside } from './folder.ts';
 import { mainToolReason, stopReason } from './hooks.ts';
@@ -40,7 +40,7 @@ function mergeInputs(inputs: TurnInput[]): TurnInput {
 }
 
 /** 結果が出なかったターンで、仕組みが代わりに作る結果の中身 */
-function fallbackBody(result: any, error: string | undefined): string {
+function fallbackBody(result: HeadEvent | undefined, error: string | undefined): string {
   const said = typeof result?.result === 'string' ? result.result.trim() : '';
   if (error) return `エラーで止まった: ${error}${said ? `\n\n最後の返答:\n${said}` : ''}`;
   if (result?.is_error) return `エラーで止まった: ${String(result.result ?? result.subtype ?? '')}`;
@@ -302,7 +302,7 @@ export class Runner {
     return {
       reason: this.restartReason,
       active: this.active.size,
-      queued: this.app.store.sessions.reduce((n, s) => n + (s.queue?.length ?? 0), 0),
+      queued: this.app.store.sessions.reduce((n, s) => n + s.queue.length, 0),
     };
   }
 
@@ -344,8 +344,8 @@ export class Runner {
   private async runTurn(meta: SessionMeta, input: TurnInput, turn: number, abort: AbortController): Promise<void> {
     const { config, store } = this.app;
     const f = (kind: Parameters<typeof turnFile>[3]) => turnFile(config.dataDir, meta.id, turn, kind);
-    let result: any;
-    let lastRetry: any;
+    let result: HeadEvent | undefined;
+    let lastRetry: HeadEvent | undefined;
     let error: string | undefined;
     let out: number | undefined;
     // そのターンの iris の道具と hook の入り口（URL で受け取る頭のため。ターンが終わったら捨てる）
@@ -401,8 +401,7 @@ export class Runner {
         },
         host,
       );
-      for await (const msg of events) {
-        const ev = msg as any;
+      for await (const ev of events) {
         // 「考え中のトークン数」は大量に出るので、画面に流すだけで残さない
         if (!(ev.type === 'system' && ev.subtype === 'thinking_tokens')) fs.writeSync(out!, `${JSON.stringify(ev)}\n`);
         if (ev.type === 'result') result = ev;
@@ -456,7 +455,7 @@ export class Runner {
   }
 
   /** このターンの結果を1件だけ残し、メインに届ける。出ていなければ、仕組みが「途中」として作る */
-  private deliverResult(s: SessionMeta, turn: number, result: any, error: string | undefined): void {
+  private deliverResult(s: SessionMeta, turn: number, result: HeadEvent | undefined, error: string | undefined): void {
     const { store } = this.app;
     const sub = this.submitted.get(s.id);
     this.submitted.delete(s.id);

@@ -38,7 +38,7 @@ export function activeHome(host: IrisHost): string {
 export function describeLogin(home: string): { label: string; detail?: string } {
   try {
     const auth = JSON.parse(fs.readFileSync(path.join(home, 'auth.json'), 'utf8'));
-    const claims = jwtClaims(auth?.tokens?.id_token);
+    const claims = jwtClaims<{ email: string; 'https://api.openai.com/auth': { chatgpt_plan_type?: unknown } }>(auth?.tokens?.id_token);
     const plan = claims['https://api.openai.com/auth']?.chatgpt_plan_type;
     return { label: claims.email ?? 'ChatGPT', detail: plan ? String(plan) : undefined };
   } catch {

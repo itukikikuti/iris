@@ -20,7 +20,7 @@ export type HeadId = string;
 export type SessionRole = 'main' | 'work';
 
 export interface SessionMeta {
-  /** Claude CodeのセッションIDと同じ */
+  /** iris の中でのセッションの ID（頭の側の会話の ID は headSessionId。最初は同じ ID で始めることもあるが、別のものとして扱う） */
   id: string;
   role: SessionRole;
   title: string;
@@ -93,11 +93,30 @@ export interface TurnInput {
   fromSessionId?: string;
 }
 
+/**
+ * 頭が出す出来事の1件（Claude Code の stream-json の形。ほかの頭のプラグインも、この形に寄せて出す）。
+ * 中身は出来事の種類や頭ごとにさまざまなので、仕組みが読む欄だけを書く。ほかの欄は、読む側が確かめてから使う
+ */
+export interface HeadEvent {
+  /** 出来事の種類（system・assistant・user・result など） */
+  type: string;
+  subtype?: string;
+  /** サブエージェントの中の出来事なら、その呼び出しの ID */
+  parent_tool_use_id?: string | null;
+  /** result: 最後の返答（エラーならその中身） */
+  result?: unknown;
+  /** result: エラーで終わったか */
+  is_error?: boolean;
+  /** result: このターンの費用（ドル） */
+  total_cost_usd?: number;
+  [key: string]: unknown;
+}
+
 export interface TurnData {
   turn: number;
   input: TurnInput;
-  /** Claude Code の stream-json 出力（1行1イベント） */
-  events: any[];
+  /** 頭が出した出来事（Claude Code の stream-json の形。1行1イベント） */
+  events: HeadEvent[];
 }
 
 /** 画面から預かったファイル。置いた場所をそのままセッションから読める */
@@ -136,7 +155,7 @@ export interface PluginInfo {
    * secret があれば、トークンやキーを手で貼れる。optional なら、ログインしなくても動く
    */
   login?: { start: boolean; needsCode: boolean; optional: boolean; secret?: { label: string; placeholder: string; help?: string } };
-  kinds: { key: string; label: string; placeholder: string; nameOptional: boolean; effort: boolean }[];
+  kinds: ModelKind[];
   /** 機器の上で動かせるか */
   device: boolean;
   /** プラグインの設定の項目と、今の値 */
@@ -172,6 +191,31 @@ export interface PluginSettingField {
   help?: string;
 }
 
+/** プラグインが出すモデルの種類（設定画面の「種類」に並ぶ） */
+export interface ModelKind {
+  /** 設定に書く名前（例: claude・ollama・codex） */
+  key: string;
+  label: string;
+  /** モデル名の欄の例 */
+  placeholder: string;
+  /** モデル名を空にしてよいか（空なら頭の既定） */
+  nameOptional: boolean;
+  /** 考える量（エフォート）を選べるか */
+  effort: boolean;
+}
+
+/** ログインの様子（画面に出す） */
+export interface LoginState {
+  status: 'idle' | 'starting' | 'waiting' | 'checking' | 'done' | 'error';
+  /** 開いて許可してもらう URL */
+  url?: string;
+  /** URL の先で入れてもらうコード（Codex のように、iris が出したコードを URL の先で入れる頭） */
+  code?: string;
+  /** 画面からコードを貼ってもらう必要があるか */
+  needsCode?: boolean;
+  message?: string;
+}
+
 /** 選べるモデルの1件（設定画面の候補に並ぶ） */
 export interface ModelChoice {
   /** モデルの欄に入れる値 */
@@ -180,17 +224,17 @@ export interface ModelChoice {
   description?: string;
 }
 
-/** 使用制限の1つの窓（5時間・週など）。claude CLI の `/usage` が画面に出した、そのままの文字 */
+/** 使用制限の1つの窓（5時間・週・月など） */
 export interface UsageWindow {
   /** 使った割合（0〜100） */
   percent: number;
-  /** リセットされる時刻。`/usage` が出した文字のまま（例: "12am (Asia/Tokyo)"） */
+  /** リセットされる時刻。画面にそのまま出す文字（例: claude CLI の `/usage` が出した "12am (Asia/Tokyo)"） */
   resetsAt: string;
   /** 窓の呼び名（例: "5時間"）。無ければ画面側の既定（session=5時間、week=週） */
   label?: string;
 }
 
-/** 使い捨てで claude CLI を起こし `/usage` を覗いて取れた、利用枠の様子 */
+/** 頭（プラグイン）が覗いて取れた、利用枠の様子（Claude・Codex・Ollama など。覗き方は頭ごとに違う） */
 export interface UsageSnapshot {
   at: string;
   /** どの頭の利用枠か（画面に出す名前）。仕組みが埋める */
@@ -256,7 +300,7 @@ export interface AppState {
 export type ServerEvent =
   | { type: 'state'; state: AppState }
   | { type: 'turn-start'; sessionId: string; turn: number; input: TurnInput }
-  | { type: 'session-event'; sessionId: string; turn: number; event: any };
+  | { type: 'session-event'; sessionId: string; turn: number; event: HeadEvent };
 
 /** 設定画面で扱うモデル（config.json の models の1件） */
 export interface ModelSetting {
@@ -268,11 +312,17 @@ export interface ModelSetting {
   name: string;
 }
 
+/** 作業セッションの既定（start_session でモデルを指さなかったとき）。決めていない項目は無し */
+export interface WorkDefault {
+  modelId?: string;
+  effort?: EffortLevel;
+}
+
+/** 設定画面で扱う分（GET /api/settings の答え）。workDefault は決めていなければ空 */
 export interface Settings {
   models: ModelSetting[];
   defaultModelId: string;
-  /** 作業セッションの既定（start_session でモデルを指さなかったとき） */
-  workDefault?: { modelId?: string; effort?: EffortLevel };
+  workDefault: WorkDefault;
 }
 
 export interface CheckResult {

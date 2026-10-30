@@ -14,15 +14,15 @@ import { checkFiles, withAttachments } from './uploads.ts';
 import { firstLine, nowIso, shortId } from './util.ts';
 
 type ToolResult = { content: { type: 'text'; text: string }[]; isError?: boolean };
-/** 道具1つ（名前・説明・入力の形・処理） */
-interface ToolDef {
+/** 道具1つ（名前・説明・入力の形・処理）。並べるときは入力の形を問わないので、処理はメソッドの形で書く（引数の型を広げて受けられるように） */
+interface ToolDef<S extends z.ZodRawShape = z.ZodRawShape> {
   name: string;
   description: string;
-  shape: z.ZodRawShape;
-  handler: (args: any) => Promise<ToolResult>;
+  shape: S;
+  handler(args: z.infer<z.ZodObject<S>>): Promise<ToolResult>;
 }
 
-const tool = <S extends z.ZodRawShape>(name: string, description: string, shape: S, handler: (args: z.infer<z.ZodObject<S>>) => Promise<ToolResult>): ToolDef => ({
+const tool = <S extends z.ZodRawShape>(name: string, description: string, shape: S, handler: (args: z.infer<z.ZodObject<S>>) => Promise<ToolResult>): ToolDef<S> => ({
   name,
   description,
   shape,
@@ -32,7 +32,7 @@ const tool = <S extends z.ZodRawShape>(name: string, description: string, shape:
 /** iris の道具の MCP サーバー。どの頭にも同じものを渡す（SDK の中に入れるか、HTTP で出すかは頭の側が決める） */
 function irisServer(tools: ToolDef[]): McpServer {
   const server = new McpServer({ name: 'iris', version: '0.5.0' });
-  for (const t of tools) server.registerTool(t.name, { description: t.description, inputSchema: t.shape }, t.handler as any);
+  for (const t of tools) server.registerTool(t.name, { description: t.description, inputSchema: t.shape }, t.handler);
   return server;
 }
 

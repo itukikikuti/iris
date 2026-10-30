@@ -155,8 +155,8 @@ export function linkInto(target: string, link: string): void {
   symlinkDir(target, link);
 }
 
-/** JWT の中身（署名は確かめない。画面に出す名前を取るだけ） */
-export function jwtClaims(token: string | undefined): Record<string, any> {
+/** JWT の中身（署名は確かめない。画面に出す名前を取るだけ）。T は読みたい欄の形（確かめてはいないので、どの欄も無いことがある） */
+export function jwtClaims<T extends object = Record<string, unknown>>(token: string | undefined): Partial<T> {
   try {
     return JSON.parse(Buffer.from(String(token).split('.')[1], 'base64url').toString('utf8'));
   } catch {

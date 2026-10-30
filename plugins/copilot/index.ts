@@ -144,7 +144,7 @@ const plugin: IrisPlugin = {
       for (let idle = false; !idle; ) {
         await events.wait();
         for (const ev of events.take()) {
-          const parent = (ev.data as any)?.parentToolCallId as string | undefined;
+          const parent = (ev.data as { parentToolCallId?: string } | undefined)?.parentToolCallId;
           const sub = parent ? { parent_tool_use_id: parent } : {};
           switch (ev.type) {
             case 'assistant.message':

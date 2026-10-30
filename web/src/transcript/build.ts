@@ -40,6 +40,11 @@ export interface StreamEvent {
   isReplay?: boolean;
   message?: { content?: string | Block[] };
   tool_use_result?: unknown;
+  /** result の欄 */
+  result?: unknown;
+  is_error?: boolean;
+  duration_ms?: number;
+  num_turns?: number;
   [key: string]: unknown;
 }
 

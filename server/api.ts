@@ -13,7 +13,7 @@ import type { App } from './app.ts';
 import { APP_DIR, getSettings, saveSettings, saveWorkDefault } from './config.ts';
 import fs from 'node:fs';
 import { DEVICE_ID, checkConnection, ensureKey } from './devices.ts';
-import { readTurns } from './transcript.ts';
+import { contentOf, readTurns, type ContentBlock } from './transcript.ts';
 import { loadAsr, speakable, synthesize, transcribe } from './call.ts';
 import { answerResult, finishTodo } from './tools.ts';
 import { checkBody } from './self.ts';
@@ -30,7 +30,7 @@ function sameSecret(given: string | undefined, secret: string): boolean {
 const WEB_DIST = path.relative(process.cwd(), path.join(APP_DIR, 'web', 'dist')) || '.';
 
 /** 画面から来た機器の登録を確かめて、保存する形にする */
-function toDevice(b: any): Omit<Device, 'createdAt'> {
+function toDevice(b: Record<string, unknown>): Omit<Device, 'createdAt'> {
   const str = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
   const id = str(b.id).toLowerCase();
   if (!DEVICE_ID.test(id)) throw new Error('名前は英小文字・数字・- で（先頭は英数字、32文字まで）');
@@ -225,9 +225,9 @@ export function startHttp(app: App): void {
     const text = turns
       .flatMap((t) => t.events)
       .filter((ev) => ev.type === 'assistant' && !ev.parent_tool_use_id)
-      .flatMap((ev) => (ev.message?.content ?? []).filter((x: any) => x.type === 'text' && x.text?.trim()).map((x: any) => x.text.trim()))
+      .flatMap((ev) => ((contentOf(ev) ?? []) as ContentBlock[]).filter((x) => x.type === 'text' && x.text?.trim()).map((x) => x.text!.trim()))
       .join('\n');
-    return c.json({ done: s.status !== 'running' && s.turns >= from && !s.queue?.length, text });
+    return c.json({ done: s.status !== 'running' && s.turns >= from && !s.queue.length, text });
   });
 
   api.post('/main/model', async (c) => {
@@ -236,7 +236,7 @@ export function startHttp(app: App): void {
   });
 
   // モデルを種類とモデル名で指す。設定に無ければ足して、そのモデルの id を返す
-  const ensureModelId = (body: any): string => {
+  const ensureModelId = (body: { kind?: unknown; name?: unknown; label?: unknown }): string => {
     const kind = String(body.kind ?? '').trim() || 'claude';
     const name = String(body.name ?? '').trim();
     let m = app.config.models.find((x) => x.kind === kind && x.name === name);

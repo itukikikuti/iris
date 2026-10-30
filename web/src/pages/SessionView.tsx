@@ -123,7 +123,7 @@ export function SessionView({
         ev.event?.type === "system" &&
         ev.event.subtype === "thinking_tokens"
       ) {
-        setThinking(ev.event.estimated_tokens ?? null);
+        setThinking((ev.event.estimated_tokens as number | undefined) ?? null);
         return;
       }
       if (ev.type === "session-event" && ev.event?.type === "assistant")
