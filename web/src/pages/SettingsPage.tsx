@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Cpu, Power, Server, SlidersHorizontal } from 'lucide-react';
+import { Cpu, Phone, Power, Server, SlidersHorizontal } from 'lucide-react';
 import type { AppState } from '../../../shared/types.ts';
 import { api } from '../api.ts';
 import { cx, loadPref, savePref } from '../util.ts';
@@ -8,12 +8,14 @@ import { PluginsSection } from './PluginsPage.tsx';
 import { WorkDefaultSection } from './WorkDefaultSection.tsx';
 import { DevicesSection } from './DevicesPage.tsx';
 import { RestartSection } from './RestartSection.tsx';
+import { CallSection } from './settings/CallSection.tsx';
 
-type SectionId = 'providers' | 'defaults' | 'devices' | 'system';
+type SectionId = 'providers' | 'defaults' | 'call' | 'devices' | 'system';
 
 const SECTIONS: { id: SectionId; label: string; icon: ReactNode }[] = [
   { id: 'providers', label: 'プロバイダー', icon: <Cpu size={18} /> },
   { id: 'defaults', label: '新規セッション', icon: <SlidersHorizontal size={18} /> },
+  { id: 'call', label: '音声通話', icon: <Phone size={18} /> },
   { id: 'devices', label: 'デバイス', icon: <Server size={18} /> },
   { id: 'system', label: 'システム', icon: <Power size={18} /> },
 ];
@@ -48,6 +50,7 @@ export function SettingsPage({ state, online }: { state: AppState; online: boole
   const marks: Record<SectionId, { cls: string; label: string } | null> = {
     providers: providerIssue ? { cls: 'warn', label: '未ログインのプロバイダーがあります' } : null,
     defaults: null,
+    call: null,
     devices: deviceIssue ? { cls: 'err', label: '接続エラーのデバイスがあります' } : null,
     system: state.restart ? { cls: 'info', label: '再起動待ち' } : null,
   };
@@ -78,6 +81,7 @@ export function SettingsPage({ state, online }: { state: AppState; online: boole
         <div className="settings-body">
           {section === 'providers' && <PluginsSection />}
           {section === 'defaults' && <WorkDefaultSection state={state} />}
+          {section === 'call' && <CallSection />}
           {section === 'devices' && <DevicesSection state={state} />}
           {section === 'system' && <RestartSection state={state} online={online} />}
         </div>

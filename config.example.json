@@ -10,5 +10,6 @@
     { "id": "deepseek", "label": "Ollama: deepseek-v4.1-flash", "kind": "ollama", "name": "deepseek-v4.1-flash:cloud" }
   ],
   "defaultModelId": "claude",
+  "call": { "model": "gpt-realtime-2.1-mini", "voice": "marin" },
   "authToken": ""
 }

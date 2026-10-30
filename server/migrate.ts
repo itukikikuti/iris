@@ -5,6 +5,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { writeJsonFile } from '../shared/jsonfile.ts';
 
 export const HOME_DIR = path.join(os.homedir(), '.iris');
 export const LEGACY_HOME_DIR = path.join(os.homedir(), '.allama');
@@ -44,14 +45,17 @@ export function moveLegacyLogins(dataDir: string): void {
   const claudeToken = path.join(dataDir, 'plugins', 'claude', 'token');
   try {
     if (fs.existsSync(secrets) && !fs.existsSync(claudeToken)) {
-      const token = JSON.parse(fs.readFileSync(secrets, 'utf8')).claudeToken;
+      const all: Record<string, unknown> = JSON.parse(fs.readFileSync(secrets, 'utf8'));
+      const token = all.claudeToken;
       if (typeof token === 'string' && token.trim()) {
         fs.mkdirSync(path.dirname(claudeToken), { recursive: true });
         fs.writeFileSync(claudeToken, token.trim(), { mode: 0o600 });
         console.log('[iris] Claude のトークンを、Claude プラグインの置き場所へ移した');
+        // トークン以外のもの（音声通話の API キーなど）は残す。Claude のトークンだけなら、これまで通り名前を変えて残す
+        delete all.claudeToken;
+        if (Object.keys(all).length) writeJsonFile(secrets, all, { mode: 0o600 });
+        else fs.renameSync(secrets, `${secrets}.migrated`);
       }
-      // 消さずに名前を変えて残す（トークン以外のものが入っていても失わないように）
-      fs.renameSync(secrets, `${secrets}.migrated`);
     }
   } catch (e) {
     console.error(`[iris] Claude のトークンを移せなかった: ${(e as Error).message}`);

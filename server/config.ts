@@ -6,6 +6,7 @@ import { z } from 'zod';
 import { writeJsonFile } from '../shared/jsonfile.ts';
 import { EFFORT_LEVELS, type Settings } from '../shared/types.ts';
 import { HOME_DIR, LEGACY_HOME_DIR, moveLegacyHome } from './migrate.ts';
+import { normalizeCallConfig, type CallConfig } from './call.ts';
 
 /** この仕組みのソースコードの場所 */
 export const APP_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -52,6 +53,8 @@ export interface Config extends ConfigSettings {
   defaultCwd: string;
   timezone: string;
   authToken: string;
+  /** 音声通話（OpenAI Realtime）のモデルと声。API キーは secrets.json に置く */
+  call: CallConfig;
 }
 
 function expandHome(p: string): string {
@@ -105,6 +108,8 @@ interface RawConfig {
   defaultCwd?: string;
   timezone?: string;
   authToken?: string;
+  /** 音声通話（OpenAI Realtime）のモデルと声 */
+  call?: { model?: unknown; voice?: unknown };
   [key: string]: unknown;
 }
 
@@ -180,6 +185,7 @@ export function loadConfig(): Config {
     defaultCwd: path.resolve(APP_DIR, expandHome(raw.defaultCwd ?? '~')),
     timezone: raw.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone,
     authToken: raw.authToken ?? '',
+    call: normalizeCallConfig(raw.call),
   };
 }
 
@@ -233,4 +239,15 @@ export function saveWorkDefault(cfg: Config, input: unknown): WorkDefault {
   cfg.workDefault = Object.keys(wd).length ? wd : undefined;
   writeRaw({ workDefault: cfg.workDefault });
   return wd;
+}
+
+/** 音声通話のモデルと声を変えて config.json に書く */
+export function saveCallConfig(cfg: Config, input: unknown): CallConfig {
+  const b = (input ?? {}) as { model?: unknown; voice?: unknown };
+  const call = normalizeCallConfig(b);
+  if (typeof b.model === 'string' && b.model !== call.model) throw new Error('その Realtime モデルは選べません');
+  if (typeof b.voice === 'string' && b.voice !== call.voice) throw new Error('その声は選べません');
+  cfg.call = call;
+  writeRaw({ call });
+  return call;
 }

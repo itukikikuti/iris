@@ -10,11 +10,11 @@ import { serve } from '@hono/node-server';
 import { serveStatic } from '@hono/node-server/serve-static';
 import { EFFORT_LEVELS, IRIS_DEVICE_ID, type Device, type DeviceCheck, type EffortLevel } from '../shared/types.ts';
 import type { App } from './app.ts';
-import { APP_DIR, getSettings, saveSettings, saveWorkDefault } from './config.ts';
+import { APP_DIR, getSettings, saveCallConfig, saveSettings, saveWorkDefault } from './config.ts';
 import fs from 'node:fs';
 import { DEVICE_ID, checkConnection, ensureKey } from './devices.ts';
 import { contentOf, readTurns, type ContentBlock } from './transcript.ts';
-import { loadAsr, speakable, synthesize, transcribe } from './call.ts';
+import { callSettings, createRealtimeSession, loadAsr, setOpenAiKey, speakable, synthesize, transcribe } from './call.ts';
 import { answerResult, finishTodo } from './tools.ts';
 import { checkBody } from './self.ts';
 import { MAX_UPLOAD_BYTES, checkFiles, saveUpload, withAttachments } from './uploads.ts';
@@ -172,6 +172,30 @@ export function startHttp(app: App): void {
     fs.appendFileSync(path.join(app.config.dataDir, 'call-debug.log'), `${line}\n`);
     return c.json({ ok: true });
   });
+
+  // 音声通話の設定（API キーの中身は返さない）
+  api.get('/call/settings', (c) => c.json(callSettings(app.config.dataDir, app.config.call)));
+
+  // 音声通話のモデルと声を変える
+  api.put('/call/settings', async (c) => {
+    saveCallConfig(app.config, await c.req.json());
+    return c.json(callSettings(app.config.dataDir, app.config.call));
+  });
+
+  // OpenAI の API キーを預かる（保存するだけで、画面には返さない）
+  api.put('/call/key', async (c) => {
+    const b = await c.req.json();
+    setOpenAiKey(app.config.dataDir, String(b.value ?? ''));
+    return c.json(callSettings(app.config.dataDir, app.config.call));
+  });
+
+  api.delete('/call/key', (c) => {
+    setOpenAiKey(app.config.dataDir, '');
+    return c.json(callSettings(app.config.dataDir, app.config.call));
+  });
+
+  // Realtime の短時間トークンを作る。長く使える API キーはブラウザに渡さない
+  api.post('/call/realtime/session', async (c) => c.json(await createRealtimeSession(app.config.dataDir, app.config.call)));
 
   // 発信したら、認識モデルを先に読み込んでおく
   api.post('/call/warm', (c) => {

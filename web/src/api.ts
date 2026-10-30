@@ -1,5 +1,6 @@
 import type {
   AppState,
+  CallSettings,
   CheckResult,
   Device,
   EffortLevel,
@@ -201,4 +202,9 @@ export const callApi = {
   },
   say: (text: string, sessionId?: string) => req<{ id: string; from: number }>('POST', '/api/call/say', { text, sessionId }),
   reply: (id: string, from: number) => req<{ done: boolean; text: string }>('GET', `/api/call/reply?id=${id}&from=${from}`),
+  settings: () => req<CallSettings>('GET', '/api/call/settings'),
+  saveSettings: (s: { model: string; voice: string }) => req<CallSettings>('PUT', '/api/call/settings', s),
+  setKey: (value: string) => req<CallSettings>('PUT', '/api/call/key', { value }),
+  removeKey: () => req<CallSettings>('DELETE', '/api/call/key'),
+  realtimeSession: () => req<{ value: string; expiresAt: number; model: string }>('POST', '/api/call/realtime/session', {}),
 };

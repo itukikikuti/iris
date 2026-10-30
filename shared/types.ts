@@ -329,3 +329,17 @@ export interface CheckResult {
   ok: boolean;
   message: string;
 }
+
+/** 音声通話の設定（画面に出す分。API キーの中身は出さない） */
+export interface CallSettings {
+  /** OpenAI の API キーを設定してあるか */
+  configured: boolean;
+  /** Realtime のモデル名 */
+  model: string;
+  /** 読み上げの声 */
+  voice: string;
+  /** 選べるモデル */
+  models: { id: string; label: string }[];
+  /** 選べる声 */
+  voices: string[];
+}
