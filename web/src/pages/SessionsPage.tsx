@@ -1,69 +1,126 @@
-import { CircleAlert, Loader2, MessageCircleQuestion } from 'lucide-react';
+import { ChevronRight, CircleAlert, Layers, MessageCircleQuestion } from 'lucide-react';
 import { RESULT_LABEL, type AppState, type SessionMeta, type SessionResult } from '../../../shared/types.ts';
-import { ago, cx } from '../util.ts';
+import { ago, cx, dateTime } from '../util.ts';
 
 /** メインが作ったセッションの一覧 */
 export function SessionsPage({ state }: { state: AppState }) {
   const resultOf = (id: string) => state.results.find((r) => r.sessionId === id);
   const modelLabel = (id: string) => state.models.find((m) => m.id === id)?.label ?? id;
-  // 機器の上で動くものは、機器の名前も添える
-  const where = (s: SessionMeta) =>
-    s.deviceId ? `${state.devices.find((d) => d.id === s.deviceId)?.label ?? s.deviceId} · ${modelLabel(s.modelId)}` : modelLabel(s.modelId);
+  const deviceLabel = (s: SessionMeta) => (s.deviceId ? state.devices.find((d) => d.id === s.deviceId)?.label ?? s.deviceId : undefined);
   const running = state.sessions.filter((s) => s.status === 'running');
-  const rest = state.sessions.filter((s) => s.status !== 'running');
+  const needsAction = (s: SessionMeta) => {
+    const r = resultOf(s.id);
+    return s.status === 'error' || (r?.kind === 'question' && !r.seen);
+  };
+  const attention = state.sessions.filter((s) => s.status !== 'running' && needsAction(s));
+  const rest = state.sessions.filter((s) => s.status !== 'running' && !needsAction(s));
+  const row = (s: SessionMeta) => <SessionRow key={s.id} s={s} result={resultOf(s.id)} model={modelLabel(s.modelId)} device={deviceLabel(s)} />;
 
   return (
-    <div className="page">
-      {running.length > 0 && (
-        <section>
-          <h2>
-            いま動いている <span className="count">{running.length}</span>
-          </h2>
-          <div className="session-list">
-            {running.map((s) => (
-              <SessionRow key={s.id} s={s} result={resultOf(s.id)} model={where(s)} />
-            ))}
+    <div className="page sessions-page">
+      <div className="page-head">
+        <h1 className="page-title">セッション</h1>
+        {state.sessions.length > 0 && (
+          <span className="page-head-meta">
+            {running.length > 0 && `実行中 ${running.length} 件 · `}全 {state.sessions.length} 件
+          </span>
+        )}
+      </div>
+
+      {state.sessions.length === 0 && (
+        <div className="empty-state">
+          <div className="empty-state-icon">
+            <Layers size={22} aria-hidden="true" />
           </div>
+          <p className="empty-state-title">セッションはまだありません</p>
+          <p className="empty-state-desc">メインに依頼すると、ここに表示されます。</p>
+        </div>
+      )}
+
+      {running.length > 0 && (
+        <section aria-labelledby="sessions-running">
+          <h2 id="sessions-running" className="group-title">
+            実行中 <span className="count">{running.length}</span>
+          </h2>
+          <div className="card card-flush session-list">{running.map(row)}</div>
         </section>
       )}
 
-      <section>
-        <h2>これまでのセッション</h2>
-        {rest.length === 0 && <div className="empty">まだ無い。セッションはメインが作る。</div>}
-        <div className="session-list">
-          {rest.map((s) => (
-            <SessionRow key={s.id} s={s} result={resultOf(s.id)} model={where(s)} />
-          ))}
-        </div>
-      </section>
+      {attention.length > 0 && (
+        <section aria-labelledby="sessions-attention">
+          <h2 id="sessions-attention" className="group-title">
+            要対応 <span className="count">{attention.length}</span>
+          </h2>
+          <div className="card card-flush session-list">{attention.map(row)}</div>
+        </section>
+      )}
+
+      {rest.length > 0 && (
+        <section aria-labelledby="sessions-rest">
+          <h2 id="sessions-rest" className="group-title">
+            {running.length + attention.length > 0 ? 'その他' : 'すべて'} <span className="count">{rest.length}</span>
+          </h2>
+          <div className="card card-flush session-list">{rest.map(row)}</div>
+        </section>
+      )}
     </div>
   );
 }
 
-function SessionRow({ s, result, model }: { s: SessionMeta; result?: SessionResult; model: string }) {
+function SessionRow({ s, result, model, device }: { s: SessionMeta; result?: SessionResult; model: string; device?: string }) {
   const waiting = s.status !== 'running' && result?.kind === 'question' && !result.seen;
-  const sub = s.status === 'error' ? s.lastError : result ? `${RESULT_LABEL[result.kind]}：${result.body.split('\n')[0]}` : s.summary;
+  const firstLine = (t: string) =>
+    (t.split('\n').find((l) => l.trim()) ?? '')
+      .replace(/^\s*(#+|[-*>]|\d+\.)\s+/, '')
+      .replace(/[`*_]/g, '');
+  const sub =
+    s.status === 'error'
+      ? s.lastError
+      : waiting
+        ? firstLine(result!.body)
+        : s.summary ?? (result ? `${RESULT_LABEL[result.kind]}: ${firstLine(result.body)}` : undefined);
+  const state = s.status === 'running' ? 'running' : s.status === 'error' ? 'error' : waiting ? 'waiting' : 'idle';
   return (
-    <a className={cx('session-row', s.status)} href={`#/sessions/${s.id}`}>
-      <span className="row-status">
-        {s.status === 'running' ? (
-          <Loader2 className="spin" size={15} />
-        ) : s.status === 'error' ? (
-          <CircleAlert size={15} />
-        ) : waiting ? (
-          <MessageCircleQuestion size={15} />
-        ) : (
-          <span className="status-dot idle" />
-        )}
+    <a className={cx('list-row session-row', `is-${state}`)} href={`#/sessions/${s.id}`}>
+      <span className="session-dot" aria-hidden="true" />
+      <span className="list-row-main">
+        <span className="session-row-head">
+          <span className="session-row-title">{s.title}</span>
+          {state === 'running' && (
+            <span className="badge badge-ok">
+              <span className="pulse-dot" aria-hidden="true" />
+              実行中
+            </span>
+          )}
+          {state === 'error' && (
+            <span className="badge badge-err">
+              <CircleAlert size={12} aria-hidden="true" />
+              エラー
+            </span>
+          )}
+          {state === 'waiting' && (
+            <span className="badge badge-accent">
+              <MessageCircleQuestion size={12} aria-hidden="true" />
+              返信待ち
+            </span>
+          )}
+        </span>
+        {sub && <span className={cx('session-row-sub', state === 'error' && 'is-error')}>{sub}</span>}
+        <span className="session-row-meta">
+          <span className="truncate">{model}</span>
+          {device && (
+            <>
+              <span className="dot">·</span>
+              <span className="truncate">{device}</span>
+            </>
+          )}
+          <span className="dot">·</span>
+          <time dateTime={s.updatedAt} title={`更新: ${dateTime(s.updatedAt)}`}>
+            {ago(s.updatedAt)}
+          </time>
+        </span>
       </span>
-      <span className="row-main">
-        <span className="row-title">{s.title}</span>
-        {sub && <span className={cx('row-sub', s.status === 'error' && 'is-error')}>{sub}</span>}
-      </span>
-      <span className="row-side">
-        <time>{ago(s.updatedAt)}</time>
-        <span>{model}</span>
-      </span>
+      <ChevronRight className="session-row-chev" size={16} aria-hidden="true" />
     </a>
   );
 }

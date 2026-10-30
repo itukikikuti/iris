@@ -8,10 +8,10 @@ button{display:block;width:100%;padding:14px;margin:10px 0;font-size:16px;border
 pre{white-space:pre-wrap;background:#222;padding:8px;border-radius:6px;min-height:3em}
 </style></head><body>
 <h3>通話テスト</h3>
-<p>各ボタンを順に押して、結果を教えてください。</p>
-<button id="b1">1. マイク取得</button>
-<button id="b2">2. 音（ピピピ）：ループバック経由</button>
-<button id="b3">3. 音（ピピピ）：ふつうの再生</button>
+<p>各ボタンを順に押して、結果を確認してください。</p>
+<button id="b1">1. マイクを取得</button>
+<button id="b2">2. 音（ピピピ）: ループバック経由</button>
+<button id="b3">3. 音（ピピピ）: 通常の再生</button>
 <button id="b4">4. 音声認識（日本語・5秒）</button>
 <pre id="log"></pre>
 <audio id="aud" playsinline></audio>
@@ -44,26 +44,26 @@ document.getElementById('b2').onclick=async()=>{
     // 通話らしくするため、マイクがあれば送信側にも載せる
     if(mic)mic.getAudioTracks().forEach(t=>a.addTrack(t,mic));
     src.getAudioTracks().forEach(t=>a.addTrack(t,src));
-    b.ontrack=e=>{const au=document.getElementById('aud');au.srcObject=e.streams[0];au.play().then(()=>log('ループバック再生中。音は耳元（受話口）ですか？ スピーカーですか？')).catch(er=>log('再生NG '+er.message))};
+    b.ontrack=e=>{const au=document.getElementById('aud');au.srcObject=e.streams[0];au.play().then(()=>log('ループバック再生中。音は受話口から聞こえますか？ スピーカーからですか？')).catch(er=>log('再生NG '+er.message))};
     const o=await a.createOffer();await a.setLocalDescription(o);await b.setRemoteDescription(o);
     const an=await b.createAnswer();await b.setLocalDescription(an);await a.setRemoteDescription(an);
-    log('接続中…（先にボタン1でマイク取得すると通話扱いになりやすい）');
+    log('接続中…（先にボタン 1 でマイクを取得してください）');
   }catch(e){log('NG '+e.message)}
 };
 document.getElementById('b3').onclick=()=>{
   const ctx=new AudioContext();const s=beepStream(ctx);
-  const au=new Audio();au.srcObject=s;au.play().then(()=>log('ふつう再生中')).catch(e=>log('NG '+e.message));
+  const au=new Audio();au.srcObject=s;au.play().then(()=>log('通常の再生中')).catch(e=>log('NG '+e.message));
   // 一部ブラウザでは MediaStream の直接再生が無音なので、念のため ctx 出力も
   const t=ctx.currentTime,o=ctx.createOscillator();o.frequency.value=440;o.connect(ctx.destination);o.start(t);o.stop(t+0.3);
 };
 document.getElementById('b4').onclick=()=>{
   const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
-  if(!SR)return log('SpeechRecognition なし');
+  if(!SR)return log('SpeechRecognition を利用できません');
   const r=new SR();r.lang='ja-JP';r.interimResults=true;r.continuous=true;
-  r.onstart=()=>log('聞いています…話してください');
+  r.onstart=()=>log('聞き取り中…話しかけてください');
   r.onresult=e=>{let s='';for(const x of e.results)s+=x[0].transcript+(x.isFinal?'【確定】':'');log('→ '+s)};
-  r.onerror=e=>log('認識エラー: '+e.error);
-  r.onend=()=>log('認識 終了');
+  r.onerror=e=>log('音声認識エラー: '+e.error);
+  r.onend=()=>log('音声認識を終了');
   r.start();setTimeout(()=>r.stop(),8000);
 };
 </script></body></html>

@@ -7,11 +7,11 @@ import { cx } from '../util.ts';
 type Phase = 'idle' | 'ready' | 'listening' | 'recognizing' | 'thinking' | 'speaking';
 const LABEL: Record<Phase, string> = {
   idle: '',
-  ready: '話しかけてください（マイクの輪が動けば拾えています）',
-  listening: '聞いています…（話し終わると自動で送ります）',
-  recognizing: '聞き取り中…',
-  thinking: '考えています…',
-  speaking: '話しています…（タップで止める）',
+  ready: '話しかけてください',
+  listening: '聞き取り中…',
+  recognizing: '文字起こし中…',
+  thinking: '考え中…',
+  speaking: '読み上げ中…（タップで停止）',
 };
 
 interface Line {
@@ -76,7 +76,7 @@ class Boundary extends Component<{ children: ReactNode }, { err?: Error }> {
     clog(`render error: ${err.stack ?? err.message}`);
   }
   render() {
-    return this.state.err ? <pre className="call-error">画面のエラー：{this.state.err.stack ?? this.state.err.message}</pre> : this.props.children;
+    return this.state.err ? <pre className="call-error">画面でエラーが発生しました: {this.state.err.stack ?? this.state.err.message}</pre> : this.props.children;
   }
 }
 
@@ -99,7 +99,7 @@ function CallInner({ sessionId }: { sessionId?: string }) {
   engineRef.current = engine;
   /** Chrome の認識が使えなかった。マイクを開いていないので、Whisper で発信し直してもらう */
   const switchToWhisper = () => {
-    setError('Chrome の音声認識が使えなかった。認識を「Whisper」にして、発信し直して');
+    setError('ブラウザの音声認識を利用できませんでした。音声認識を Whisper に切り替えて、もう一度通話を開始してください。');
     end();
   };
   const [interim, setInterim] = useState('');
@@ -376,46 +376,61 @@ function CallInner({ sessionId }: { sessionId?: string }) {
   };
 
   const live = phase !== 'idle';
+  const micDisabled = phase === 'recognizing' || phase === 'thinking';
   return (
     <div className="call">
       <audio ref={audioEl} playsInline />
-      <div className="call-who">iris</div>
-      <div className="call-state">{live ? `通話中 ${mmss(secs)}` : '発信できます'}</div>
+      <header className="call-head">
+        <div className="call-who">iris</div>
+        <div className={cx('call-state', live && 'live')}>{live ? mmss(secs) : '準備完了'}</div>
+      </header>
+      <div className="call-stage">
+        <button
+          className={cx('call-orb', live ? phase : 'idle')}
+          onClick={tap}
+          disabled={!live || micDisabled}
+          aria-label={live ? LABEL[phase] : 'マイク'}
+        >
+          <span className="call-level" style={{ transform: `scale(${1 + Math.min(level * 12, 0.6)})` }} />
+          <Mic size={40} />
+        </button>
+        <div className="call-phase" aria-live="polite">
+          {live ? LABEL[phase] : '通話を開始してください'}
+        </div>
+        {live && <div className="call-engine-tag">音声認識: {engine === 'chrome' ? 'ブラウザ' : 'Whisper'}</div>}
+        {error && <div className="call-error" role="alert">{error}</div>}
+      </div>
       <div className="call-log">
+        {live && lines.length === 0 && !interim && <div className="call-empty">会話はまだありません</div>}
         {lines.map((l, i) => (
           <div key={i} className={cx('call-line', l.who)}>
             {l.text}
           </div>
         ))}
-        {live && interim && <div className="call-line me">{interim}</div>}
-        {live && <div className="call-hint">{LABEL[phase]}（認識：{engine === 'chrome' ? 'Chrome' : 'Whisper'}）</div>}
-        {error && <div className="call-error">{error}</div>}
+        {live && interim && <div className="call-line me interim">{interim}</div>}
         <pre className="call-debug">{logs.join('\n')}</pre>
         <div ref={logEnd} />
       </div>
       <div className="call-btns">
         {live ? (
-          <>
-            <button className={cx('call-mic', phase === 'listening' && 'on')} onClick={tap} disabled={phase === 'recognizing' || phase === 'thinking'}>
-              <Mic size={32} />
-              <span className="call-level" style={{ transform: `scale(${1 + Math.min(level * 12, 0.6)})` }} />
+          <div className="call-action">
+            <button className="call-end" onClick={end} title="通話を終了" aria-label="通話を終了">
+              <PhoneOff size={26} />
             </button>
-            <button className="call-end" onClick={end} title="終了">
-              <PhoneOff size={28} />
-            </button>
-          </>
+            <span>終了</span>
+          </div>
         ) : (
           <>
-            <select className="call-engine" value={engine} onChange={(e) => {
-              engineRef.current = e.target.value as 'chrome' | 'whisper';
-              setEngine(engineRef.current);
-            }}>
-              <option value="chrome">認識：Chrome（速い）</option>
-              <option value="whisper">認識：Whisper（遅いがマイクを通話に載せる）</option>
-            </select>
-            <button className="call-start" onClick={dial} title="発信">
-              <Phone size={30} />
-            </button>
+            <div className="segmented call-engine" role="group" aria-label="音声認識">
+              <button aria-pressed={engine === 'chrome'} onClick={() => { engineRef.current = 'chrome'; setEngine('chrome'); }}>ブラウザ（高速）</button>
+              <button aria-pressed={engine === 'whisper'} onClick={() => { engineRef.current = 'whisper'; setEngine('whisper'); }}>Whisper</button>
+            </div>
+            <div className="call-action">
+              <button className="call-start" onClick={dial} title="通話を開始" aria-label="通話を開始">
+                <Phone size={26} />
+              </button>
+              <span>通話を開始</span>
+            </div>
           </>
         )}
       </div>

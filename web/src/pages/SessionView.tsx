@@ -5,15 +5,20 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { useQuery } from "@tanstack/react-query";
 import { ModelSelect } from "../components/ModelSelect.tsx";
 import {
+  ArrowLeft,
   ArrowUp,
-  ChevronLeft,
+  ChevronRight,
   CircleAlert,
-  Hand,
+  Clock,
+  Folder,
   Loader2,
   MessageCircleQuestion,
+  MessageSquare,
+  Monitor,
+  SearchX,
+  Sparkles,
   Square,
 } from "lucide-react";
 import {
@@ -29,9 +34,10 @@ import {
   AttachChips,
   useAttachments,
 } from "../components/Attachments.tsx";
+import { confirmDialog } from "../components/Dialog.tsx";
 import { EffortPicker } from "../components/EffortPicker.tsx";
-import { Transcript } from "../transcript/Transcript.tsx";
-import { dateTime, shortPath } from "../util.ts";
+import { Transcript, type SessionLookup } from "../transcript/Transcript.tsx";
+import { cx, dateTime, shortPath } from "../util.ts";
 
 type LiveEvent = Extract<ServerEvent, { type: "turn-start" | "session-event" }>;
 
@@ -58,6 +64,11 @@ function applyEvent(list: TurnData[], ev: LiveEvent): TurnData[] {
   return copy;
 }
 
+const IS_MAC =
+  typeof navigator !== "undefined" &&
+  /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
+const SEND_KEYS = IS_MAC ? "⌘ + Enter" : "Ctrl + Enter";
+
 /** メイン画面。メインがまだ無ければ、最初のメッセージで作る */
 export function MainPage({ state }: { state: AppState }) {
   if (state.main)
@@ -66,18 +77,64 @@ export function MainPage({ state }: { state: AppState }) {
     );
   return (
     <div className="page session-page">
-      <div className="session-header">
+      <header className="session-header">
         <div className="sh-main">
-          <h1>メイン</h1>
-          <div className="sh-sub">まだ話していない</div>
+          <div className="sh-title-row">
+            <h1 className="sh-title">メイン</h1>
+          </div>
         </div>
-      </div>
-      <div className="empty">
-        ここがメインセッションとのやり取り。最初のメッセージを送ると始まる。
-      </div>
+      </header>
+      <ConversationEmpty main />
       <ReplyBar sessionId={null} running={false} />
     </div>
   );
+}
+
+function ConversationEmpty({ main }: { main: boolean }) {
+  return (
+    <div className="empty-state session-empty">
+      <div className="empty-state-icon">
+        <MessageSquare size={22} aria-hidden="true" />
+      </div>
+      <p className="empty-state-title">メッセージはまだありません</p>
+      <p className="empty-state-desc">
+        {main
+          ? "メインに依頼したいことを入力してください。"
+          : "メッセージを送信すると、ここにやり取りが表示されます。"}
+      </p>
+    </div>
+  );
+}
+
+function StatusBadge({
+  meta,
+  waiting,
+}: {
+  meta: SessionMeta;
+  waiting: boolean;
+}) {
+  if (meta.status === "running")
+    return (
+      <span className="badge badge-ok">
+        <span className="pulse-dot" aria-hidden="true" />
+        実行中
+      </span>
+    );
+  if (meta.status === "error")
+    return (
+      <span className="badge badge-err">
+        <CircleAlert size={12} aria-hidden="true" />
+        エラー
+      </span>
+    );
+  if (waiting)
+    return (
+      <span className="badge badge-accent">
+        <MessageCircleQuestion size={12} aria-hidden="true" />
+        返信待ち
+      </span>
+    );
+  return <span className="badge badge-neutral">待機中</span>;
 }
 
 export function SessionView({
@@ -159,11 +216,20 @@ export function SessionView({
 
   if (!meta) {
     return (
-      <div className="page">
-        <a className="back-link" href="#/sessions">
-          <ChevronLeft size={16} /> 一覧へ
+      <div className="page session-page">
+        <a className="btn btn-ghost btn-sm session-back-link" href="#/sessions">
+          <ArrowLeft size={16} aria-hidden="true" />
+          セッション一覧
         </a>
-        <div className="empty">{err || "このセッションは見つからない。"}</div>
+        <div className="empty-state">
+          <div className="empty-state-icon">
+            <SearchX size={22} aria-hidden="true" />
+          </div>
+          <p className="empty-state-title">セッションが見つかりません</p>
+          <p className="empty-state-desc">
+            {err || "削除されたか、URL が間違っている可能性があります。"}
+          </p>
+        </div>
       </div>
     );
   }
@@ -171,7 +237,7 @@ export function SessionView({
   const running = meta.status === "running";
   const modelInfo = state.models.find((m) => m.id === meta.modelId);
   const model = modelInfo?.label ?? meta.modelId;
-  // 考える量を選べるのは、そう決めているプラグインのモデル（Claude・Codex）
+  // エフォートを選べるのは、そう決めているプロバイダーのモデル（Claude・Codex）
   const isClaude = modelInfo?.effort ?? false;
   const fromMain =
     !main && meta.parentId !== undefined && meta.parentId === state.main?.id;
@@ -180,91 +246,166 @@ export function SessionView({
     latest && latest.kind === "question" && !latest.seen && !running
       ? latest
       : undefined;
+  const deviceId = meta.deviceId ?? IRIS_DEVICE_ID;
+  const device =
+    state.devices.find((d) => d.id === deviceId)?.label ?? meta.deviceId;
+  const lookup: SessionLookup = (sid) =>
+    sid === state.main?.id
+      ? { title: "メイン", main: true }
+      : state.sessions.find((s) => s.id === sid);
+  const lastTurn = turns?.[turns.length - 1];
+  const runningSince = lastTurn?.input.at || meta.updatedAt;
 
   const stop = async () => {
-    if (!confirm("このセッションを止める？")) return;
+    const ok = await confirmDialog({
+      title: "このセッションを停止しますか？",
+      body: meta.queue.length
+        ? `実行中の処理を中断します。待機中のメッセージ ${meta.queue.length} 件も破棄されます。`
+        : "実行中の処理を中断します。",
+      confirmLabel: "停止",
+      danger: true,
+    });
+    if (!ok) return;
     await api.stop(meta.id).catch(() => {});
   };
 
   return (
     <div className="page session-page">
-      <div className="session-header">
-        <a className="back" href="#/sessions" aria-label="一覧へ">
-          <ChevronLeft size={20} />
-        </a>
+      <header className="session-header">
+        {!main && (
+          <a
+            className="btn btn-ghost btn-icon session-back"
+            href="#/sessions"
+            aria-label="セッション一覧"
+            title="セッション一覧"
+          >
+            <ArrowLeft size={18} />
+          </a>
+        )}
         <div className="sh-main">
-          <h1>{meta.title}</h1>
-          <div className="sh-sub">
-            <span className={`status-dot ${meta.status}`} />
-            {running
-              ? "動いている"
-              : meta.status === "error"
-                ? "エラー"
-                : "待機中"}
-            <span className="dot">·</span>
-            {model}
-            <span className="dot">·</span>
-            <span title="動いている機器">
-              {state.devices.find(
-                (d) => d.id === (meta.deviceId ?? IRIS_DEVICE_ID),
-              )?.label ?? meta.deviceId}
+          <div className="sh-title-row">
+            <h1 className="sh-title">{main ? "メイン" : meta.title}</h1>
+            <StatusBadge meta={meta} waiting={!!waiting} />
+          </div>
+          <div className="sh-meta">
+            <span className="sh-meta-item" title="モデル">
+              <Sparkles size={13} aria-hidden="true" />
+              <span className="truncate">{model}</span>
             </span>
-            <span className="dot">·</span>
-            <span title={meta.cwd}>
-              {meta.cwd ? shortPath(meta.cwd, 2) : "ホーム"}
+            {device && (
+              <span className="sh-meta-item" title="デバイス">
+                <Monitor size={13} aria-hidden="true" />
+                <span className="truncate">{device}</span>
+              </span>
+            )}
+            <span
+              className="sh-meta-item"
+              title={`作業ディレクトリ: ${meta.cwd || "ホーム"}`}
+            >
+              <Folder size={13} aria-hidden="true" />
+              <span className="truncate mono">
+                {meta.cwd ? shortPath(meta.cwd, 2) : "ホーム"}
+              </span>
             </span>
-            <span className="dot">·</span>
-            {dateTime(meta.createdAt)}
+            {!main && (
+              <span className="sh-meta-item" title="作成日時">
+                <Clock size={13} aria-hidden="true" />
+                <span className="truncate">{dateTime(meta.createdAt)}</span>
+              </span>
+            )}
+            {fromMain && (
+              <a className="sh-meta-item sh-meta-link" href="#/">
+                <MessageSquare size={13} aria-hidden="true" />
+                メインが作成
+              </a>
+            )}
           </div>
         </div>
-        <div className="sh-actions">
-          {running && (
-            <button type="button" className="stop-btn" onClick={stop}>
-              <Square size={12} /> 止める
-            </button>
-          )}
-        </div>
-      </div>
-
-      {fromMain && (
-        <a className="parent-link" href="#/">
-          <Hand size={13} /> メインが作ったセッション
-        </a>
-      )}
+      </header>
 
       {waiting && (
         <a className="waiting-banner" href="#/tasks">
-          <MessageCircleQuestion size={15} /> 返事を待っている：
-          {waiting.body.split("\n")[0]}
+          <MessageCircleQuestion size={16} aria-hidden="true" />
+          <span className="waiting-main">
+            <span className="waiting-title">返信待ちの質問があります</span>
+            <span className="waiting-body">
+              {(waiting.body.split("\n").find((l) => l.trim()) ?? "")
+                .replace(/^\s*(#+|[-*>]|\d+\.)\s+/, "")
+                .replace(/[`*_]/g, "")}
+            </span>
+          </span>
+          <span className="waiting-action">
+            タスクで返信
+            <ChevronRight size={14} aria-hidden="true" />
+          </span>
         </a>
       )}
 
-      {err && <div className="error-box">{err}</div>}
-      {!turns && !err && <div className="loading-inline">読み込み中…</div>}
-      {turns && <Transcript turns={turns} running={running} />}
+      {err && (
+        <div className="callout callout-err" role="alert">
+          <CircleAlert size={16} aria-hidden="true" />
+          <div className="callout-body">
+            やり取りを読み込めませんでした: {err}
+          </div>
+        </div>
+      )}
+      {!turns && !err && (
+        <div className="loading">
+          <Loader2 className="spin" size={16} />
+          読み込み中…
+        </div>
+      )}
+      {turns && turns.length === 0 && meta.queue.length === 0 && !running && (
+        <ConversationEmpty main={main} />
+      )}
+      {turns && (
+        <Transcript turns={turns} running={running} lookup={lookup} />
+      )}
 
-      {running && (
-        <div className="working">
-          <Loader2 className="spin" size={15} />
-          <span>
-            {thinking ? `考えている…（${thinking}トークン）` : "作業中…"}
-          </span>
-        </div>
-      )}
-      {meta.status === "error" && meta.lastError && (
-        <div className="error-box">
-          <CircleAlert size={15} /> <span>{meta.lastError}</span>
-        </div>
-      )}
       {meta.queue.length > 0 && (
-        <div className="note">
-          このあと届くメッセージが{meta.queue.length}件ある
+        <div className="queued" aria-label="待機中のメッセージ">
+          <div className="queued-head">
+            <Clock size={13} aria-hidden="true" />
+            待機中のメッセージ {meta.queue.length} 件
+            <span className="queued-hint">
+              {running ? "現在の処理が終わったら送信されます" : ""}
+            </span>
+          </div>
+          {meta.queue.map((q, k) => (
+            <div key={k} className="bubble-wrap queued-item">
+              <div className="bubble">
+                <div className="input-text">{q.text}</div>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {meta.status === "error" && meta.lastError && (
+        <div className="callout callout-err session-error" role="alert">
+          <CircleAlert size={16} aria-hidden="true" />
+          <div className="callout-body">
+            <div className="session-error-title">エラーで停止しました</div>
+            <div className="session-error-detail">{meta.lastError}</div>
+            <div className="session-error-hint">
+              メッセージを送信すると再開します。
+            </div>
+          </div>
         </div>
       )}
 
       <ReplyBar
         sessionId={main ? null : meta.id}
         running={running}
+        status={
+          running ? (
+            <RunStatus
+              since={runningSince}
+              thinking={thinking}
+              onStop={stop}
+            />
+          ) : undefined
+        }
         tools={
           <ReplyTools
             state={state}
@@ -278,7 +419,57 @@ export function SessionView({
   );
 }
 
-/** 入力欄の近くに置く、モデル（メインだけ切り替え可）と考える量の選択 */
+/** 経過時間（1 秒ごとに更新） */
+function useElapsed(since?: string): string {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const t = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(t);
+  }, []);
+  const start = since ? Date.parse(since) : NaN;
+  if (Number.isNaN(start)) return "";
+  const s = Math.max(0, Math.floor((now - start) / 1000));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const sec = s % 60;
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return h ? `${h}:${pad(m)}:${pad(sec)}` : `${m}:${pad(sec)}`;
+}
+
+/** 実行中の表示（入力欄の上） */
+function RunStatus({
+  since,
+  thinking,
+  onStop,
+}: {
+  since?: string;
+  thinking: number | null;
+  onStop: () => void;
+}) {
+  const elapsed = useElapsed(since);
+  return (
+    <div className="run-status" role="status">
+      <Loader2 className="spin" size={15} aria-hidden="true" />
+      <span className="run-label">
+        {thinking
+          ? `考え中…（${thinking.toLocaleString()} トークン）`
+          : "実行中…"}
+      </span>
+      {elapsed && <span className="run-elapsed num">{elapsed}</span>}
+      <span className="spacer" />
+      <button
+        type="button"
+        className="btn btn-secondary btn-sm run-stop"
+        onClick={onStop}
+      >
+        <Square size={11} fill="currentColor" aria-hidden="true" />
+        停止
+      </button>
+    </div>
+  );
+}
+
+/** 入力欄のツールバーに置く、モデル（メインだけ切り替え可）とエフォートの選択 */
 function ReplyTools({
   state,
   meta,
@@ -295,7 +486,7 @@ function ReplyTools({
   const claudeModels = state.models.filter((m) => m.head === "claude");
   if (!canPick && !showEffort) return null;
   return (
-    <div className="reply-tools">
+    <>
       {canPick && (
         <ModelSelect
           className="tool-select"
@@ -307,8 +498,8 @@ function ReplyTools({
               ? api.setMainClaudeModel(m)
               : api.setSessionClaudeModel(meta.id, m))
           }
-          aria-label="Claude のモデル（次のターンから）"
-          title="Claude のモデル（次のターンから。Claude の中だけ切り替えられる）"
+          aria-label="モデル"
+          title="モデル（次のメッセージから適用）"
         />
       )}
       {showEffort && (
@@ -317,25 +508,28 @@ function ReplyTools({
           onChange={(v) => void api.setEffort(meta.id, v)}
         />
       )}
-    </div>
+    </>
   );
 }
 
-/** セッションへの返信（sessionId が null ならメインへ）。作業中なら、区切りがついたときに届く */
+/** セッションへの返信（sessionId が null ならメインへ）。実行中なら、現在の処理が終わったら届く */
 function ReplyBar({
   sessionId,
   running,
   tools,
+  status,
 }: {
   sessionId: string | null;
   running: boolean;
   tools?: ReactNode;
+  status?: ReactNode;
 }) {
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const up = useAttachments();
   const ref = useRef<HTMLTextAreaElement>(null);
+  const ready = Boolean(text.trim() || up.files.length);
 
   useLayoutEffect(() => {
     const el = ref.current;
@@ -345,7 +539,7 @@ function ReplyBar({
   }, [text]);
 
   const send = async () => {
-    if ((!text.trim() && !up.files.length) || busy || up.busy) return;
+    if (!ready || busy || up.busy) return;
     setBusy(true);
     setErr("");
     try {
@@ -363,19 +557,31 @@ function ReplyBar({
   };
 
   return (
-    <div className="reply-bar">
-      <AttachChips up={up} />
-      <div className="reply-box">
+    <div className="composer-dock">
+      {status}
+      <div
+        className={cx("composer", busy && "is-busy")}
+        onPointerDown={(e) => {
+          // 枠の余白を押しても入力できるようにする
+          if (e.target === e.currentTarget) {
+            e.preventDefault();
+            ref.current?.focus();
+          }
+        }}
+      >
+        <AttachChips up={up} />
         <textarea
           ref={ref}
+          className="composer-input"
           value={text}
           rows={1}
+          aria-label="メッセージ"
           placeholder={
             running
-              ? "返信（作業の区切りで届く）"
+              ? "メッセージを入力（処理の完了後に送信）"
               : sessionId
-                ? "このセッションに返信"
-                : "メインに話す"
+                ? "メッセージを入力"
+                : "メインへのメッセージ"
           }
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {
@@ -385,23 +591,35 @@ function ReplyBar({
             }
           }}
         />
-        <AttachButton up={up} />
-        <button
-          type="button"
-          className="send-btn"
-          disabled={(!text.trim() && !up.files.length) || busy}
-          onClick={send}
-          title="送る（Ctrl+Enter）"
-        >
-          {busy ? (
-            <Loader2 className="spin" size={16} />
-          ) : (
-            <ArrowUp size={16} />
-          )}
-        </button>
+        <div className="composer-bar">
+          <AttachButton up={up} />
+          {tools}
+          <span className="spacer" />
+          <span className="composer-hint" aria-hidden="true">
+            {SEND_KEYS} で送信
+          </span>
+          <button
+            type="button"
+            className="send-btn"
+            disabled={!ready || busy || up.busy}
+            onClick={send}
+            aria-label="送信"
+            title={`送信（${SEND_KEYS}）`}
+          >
+            {busy ? (
+              <Loader2 className="spin" size={16} />
+            ) : (
+              <ArrowUp size={17} strokeWidth={2.25} />
+            )}
+          </button>
+        </div>
       </div>
-      {tools}
-      {err && <div className="form-error">{err}</div>}
+      {err && (
+        <div className="form-error" role="alert">
+          <CircleAlert size={14} aria-hidden="true" />
+          送信できませんでした: {err}
+        </div>
+      )}
     </div>
   );
 }

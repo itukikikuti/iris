@@ -1,22 +1,119 @@
-/* 通話。styles.css から移したもの。通話担当が作り直す。 */
+/* 通話画面。トークンのみ使用 */
 
-.call { display: flex; flex-direction: column; align-items: center; gap: 8px; min-height: calc(100dvh - 90px); padding: 24px 16px; background: #1c1c1e; color: #f2f0e8; border-radius: 12px; }
-.call-who { font-size: 28px; font-weight: 600; margin-top: 12px; }
-.call-state { color: #a8a59d; font-variant-numeric: tabular-nums; }
-.call-log { flex: 1; width: 100%; max-width: 560px; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; margin: 12px 0; }
-.call-line { padding: 8px 12px; border-radius: 12px; max-width: 85%; white-space: pre-wrap; }
-.call-line.me { align-self: flex-end; background: #3a5f8a; }
-.call-line.iris { align-self: flex-start; background: #3a3a3c; }
-.call-hint { text-align: center; color: #a8a59d; font-size: 14px; }
-.call-error { text-align: center; color: #ff8a80; font-size: 14px; }
-.call-btns { display: flex; gap: 32px; padding-bottom: 16px; }
-.call-btns button { width: 72px; height: 72px; border-radius: 50%; border: 0; color: #fff; display: grid; place-items: center; }
-.call-mic { background: #48484a; }
-.call-mic.on { background: #2e9e57; box-shadow: 0 0 0 8px rgba(46, 158, 87, 0.3); }
-.call-start { background: #2e9e57; }
-.call-end { background: #d93a30; }
-.call-btns button:disabled { opacity: 0.5; }
-.call-btns button { position: relative; }
-.call-level { position: absolute; inset: 0; border-radius: 50%; border: 2px solid rgba(255, 255, 255, 0.5); pointer-events: none; transition: transform 0.1s; }
-.call-debug { font-size: 10px; color: #7b7973; white-space: pre-wrap; word-break: break-all; margin: 0; }
-.call-engine { align-self: center; background: #3a3a3c; color: #f2f0e8; border: 0; border-radius: 8px; padding: 8px; }
+.call {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-3);
+  width: 100%;
+  max-width: 560px;
+  margin: 0 auto;
+  min-height: calc(100dvh - 100px);
+  padding: var(--space-6) var(--space-4) var(--space-4);
+}
+
+.call-head { text-align: center; padding-top: var(--space-3); }
+.call-who { font-size: var(--fs-xl); font-weight: 600; color: var(--text); }
+.call-state { margin-top: 2px; font-size: var(--fs-sm); color: var(--muted); font-variant-numeric: tabular-nums; }
+.call-state.live { color: var(--ok); }
+
+.call-stage { display: flex; flex-direction: column; align-items: center; gap: var(--space-2); padding: var(--space-4) 0 var(--space-2); }
+
+.call-orb {
+  position: relative;
+  width: 112px;
+  height: 112px;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--border-strong);
+  background: var(--surface-2);
+  color: var(--muted);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  transition: background-color var(--ease), color var(--ease), border-color var(--ease), box-shadow var(--ease);
+}
+.call-orb:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+.call-orb:disabled { cursor: default; }
+.call-orb.idle { opacity: 0.6; }
+.call-orb.ready { color: var(--text); }
+.call-orb.listening { background: var(--accent-soft); border-color: var(--accent); color: var(--accent-text); }
+.call-orb.speaking { background: var(--ok-soft); border-color: var(--ok); color: var(--ok); }
+.call-orb.recognizing,
+.call-orb.thinking { color: var(--accent-text); animation: call-breathe 1.6s ease-in-out infinite; }
+
+.call-level {
+  position: absolute;
+  inset: -8px;
+  border-radius: var(--radius-full);
+  border: 2px solid var(--accent);
+  opacity: 0.35;
+  pointer-events: none;
+  transition: transform 0.1s;
+}
+.call-orb.idle .call-level { display: none; }
+
+@keyframes call-breathe { 50% { opacity: 0.55; } }
+@media (prefers-reduced-motion: reduce) { .call-orb { animation: none !important; } }
+
+.call-phase { font-size: var(--fs-lg); font-weight: 500; color: var(--text); text-align: center; min-height: 24px; }
+.call-engine-tag { font-size: var(--fs-xs); color: var(--faint); }
+.call-error {
+  max-width: 100%;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm);
+  background: var(--err-soft);
+  color: var(--err);
+  font-size: var(--fs-sm);
+  text-align: left;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.call-log {
+  flex: 1;
+  width: 100%;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-2) 0;
+}
+.call-empty { text-align: center; color: var(--faint); font-size: var(--fs-sm); }
+.call-line {
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-md);
+  max-width: 85%;
+  font-size: var(--fs-md);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.call-line.me { align-self: flex-end; background: var(--accent-soft); color: var(--text); }
+.call-line.iris { align-self: flex-start; background: var(--surface); border: 1px solid var(--border); color: var(--text); }
+.call-line.interim { opacity: 0.6; }
+
+.call-btns { display: flex; flex-direction: column; align-items: center; gap: var(--space-4); padding-top: var(--space-2); }
+.call-action { display: flex; flex-direction: column; align-items: center; gap: var(--space-1); font-size: var(--fs-xs); color: var(--muted); }
+.call-start,
+.call-end {
+  width: 64px;
+  height: 64px;
+  border: 0;
+  border-radius: var(--radius-full);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  transition: background-color var(--ease), transform var(--ease);
+}
+.call-start { background: var(--accent); color: var(--accent-fg); }
+.call-start:hover { background: var(--accent-hover); }
+.call-end { background: var(--err); color: var(--bg); }
+.call-end:hover { opacity: 0.9; }
+.call-start:active,
+.call-end:active { transform: scale(0.95); }
+.call-start:focus-visible,
+.call-end:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+
+.call-debug { font-family: var(--mono); font-size: 10px; color: var(--faint); white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; }
+.call-debug:empty { display: none; }

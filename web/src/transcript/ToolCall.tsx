@@ -1,25 +1,20 @@
 import { useState, type ReactNode } from 'react';
 import {
-  AlarmClock,
-  AlarmClockOff,
   Bot,
-  Brain,
+  Check,
   ChevronRight,
-  CircleAlert,
-  ClipboardCheck,
-  Clock,
   Eye,
   FilePen,
   FilePlus,
   FileText,
+  FolderOpen,
   FolderSearch,
   Globe,
-  Hand,
   Inbox,
-  Lightbulb,
+  ListChecks,
   ListTodo,
   Loader2,
-  MessageCircleQuestion,
+  MessageSquarePlus,
   Plug,
   Search,
   Send,
@@ -47,17 +42,24 @@ interface Desc {
 
 type HeadDesc = [LucideIcon, string, (i: any) => string | undefined];
 
-/** 頭の道具（ユーザーとのやり取りや記憶）は目立たせる */
+const firstLine = (s: unknown) => String(s ?? '').split('\n')[0];
+
+/** iris のツール（ユーザーとのやり取りや記憶）は目立たせる */
 const HEAD_TOOLS: Record<string, HeadDesc> = {
-  submit_result: [Inbox, '結果を出した', (i) => `${RESULT_LABEL[i.kind as ResultKind] ?? i.kind}：${String(i.body ?? '').split('\n')[0]}`],
-  add_user_todo: [ListTodo, 'ToDoに追加', (i) => i.title],
-  start_session: [Hand, '新しいセッション', (i) => i.title ?? i.prompt],
-  send_to_session: [Send, 'セッションに送った', (i) => i.message],
-  list_files: [FolderSearch, '専用フォルダを見た', (i) => i.path],
-  read_file: [FileText, '専用フォルダのファイルを読んだ', (i) => i.path],
-  write_file: [FilePlus, '専用フォルダに書いた', (i) => i.path],
-  edit_file: [FilePen, '専用フォルダのファイルを直した', (i) => i.path],
-  delete_file: [Trash2, '専用フォルダから消した', (i) => i.path],
+  submit_result: [Inbox, '結果を送信', (i) => `${RESULT_LABEL[i.kind as ResultKind] ?? i.kind}: ${firstLine(i.body)}`],
+  add_user_todo: [ListTodo, 'ToDo を追加', (i) => i.title],
+  list_todos: [ListTodo, 'ToDo 一覧', (i) => i.status],
+  finish_todo: [ListChecks, 'ToDo を完了', (i) => i.answer ?? i.id],
+  update_todo: [ListTodo, 'ToDo を更新', (i) => i.title ?? i.id],
+  delete_todo: [Trash2, 'ToDo を削除', (i) => i.id],
+  list_results: [Inbox, '結果一覧', () => undefined],
+  start_session: [MessageSquarePlus, 'セッションを作成', (i) => i.title ?? i.prompt],
+  send_to_session: [Send, 'セッションへ送信', (i) => i.message],
+  list_files: [FolderOpen, 'ワークスペース: 一覧', (i) => i.path],
+  read_file: [FileText, 'ワークスペース: 読み取り', (i) => i.path],
+  write_file: [FilePlus, 'ワークスペース: 書き込み', (i) => i.path],
+  edit_file: [FilePen, 'ワークスペース: 編集', (i) => i.path],
+  delete_file: [Trash2, 'ワークスペース: 削除', (i) => i.path],
 };
 
 const firstString = (i: any): string | undefined => {
@@ -77,48 +79,53 @@ export function describe(call: ToolCall): Desc {
     if (h) return { icon: h[0], label: h[1], summary: h[2](i), head: true };
     return { icon: Plug, label: `${mcp[1]}: ${mcp[2]}`, summary: firstString(i) };
   }
-  const inPath = i.path ? ` （${shortPath(i.path, 2)}）` : '';
+  const inPath = i.path ? `  ${shortPath(i.path, 2)}` : '';
   switch (call.name) {
     case 'Bash':
     case 'PowerShell':
-      return { icon: Terminal, label: call.name === 'Bash' ? 'コマンド' : 'PowerShell', summary: i.description || i.command, mono: !i.description };
+      return {
+        icon: Terminal,
+        label: call.name === 'Bash' ? 'コマンド実行' : 'PowerShell',
+        summary: i.description || i.command,
+        mono: !i.description,
+      };
     case 'Read':
-      return { icon: FileText, label: '読んだ', summary: shortPath(i.file_path) + (i.offset ? `（${i.offset}行目〜）` : ''), mono: true };
+      return { icon: FileText, label: '読み取り', summary: shortPath(i.file_path) + (i.offset ? `（${i.offset} 行目から）` : ''), mono: true };
     case 'Write':
-      return { icon: FilePlus, label: '書いた', summary: shortPath(i.file_path), mono: true };
+      return { icon: FilePlus, label: '書き込み', summary: shortPath(i.file_path), mono: true };
     case 'Edit':
     case 'MultiEdit':
-      return { icon: FilePen, label: '編集した', summary: shortPath(i.file_path), mono: true };
+      return { icon: FilePen, label: '編集', summary: shortPath(i.file_path), mono: true };
     case 'NotebookEdit':
       return { icon: FilePen, label: 'ノートブック編集', summary: shortPath(i.notebook_path), mono: true };
     case 'Glob':
-      return { icon: FolderSearch, label: 'ファイルを探した', summary: `${i.pattern ?? ''}${inPath}`, mono: true };
+      return { icon: FolderSearch, label: 'ファイル検索', summary: `${i.pattern ?? ''}${inPath}`, mono: true };
     case 'Grep':
-      return { icon: Search, label: '検索した', summary: `${i.pattern ?? ''}${inPath}`, mono: true };
+      return { icon: Search, label: '検索', summary: `${i.pattern ?? ''}${inPath}`, mono: true };
     case 'WebFetch':
-      return { icon: Globe, label: 'ページを読んだ', summary: i.url, mono: true };
+      return { icon: Globe, label: 'Web ページ取得', summary: i.url, mono: true };
     case 'WebSearch':
-      return { icon: Globe, label: 'Web検索', summary: i.query };
+      return { icon: Globe, label: 'Web 検索', summary: i.query };
     case 'Agent':
     case 'Task':
       return { icon: Bot, label: 'サブエージェント', summary: i.description };
     case 'TaskOutput':
-      return { icon: Bot, label: 'サブエージェントを待った' };
+      return { icon: Bot, label: 'サブエージェント待機' };
     case 'TaskCreate':
-      return { icon: ListTodo, label: 'タスクを作った', summary: i.subject };
+      return { icon: ListTodo, label: 'タスク作成', summary: i.subject };
     case 'TaskUpdate':
-      return { icon: ListTodo, label: 'タスクを更新', summary: i.subject ?? i.status };
+      return { icon: ListTodo, label: 'タスク更新', summary: i.subject ?? i.status };
     case 'TaskList':
     case 'TaskGet':
-      return { icon: ListTodo, label: 'タスクを確認' };
+      return { icon: ListTodo, label: 'タスク確認' };
     case 'Skill':
       return { icon: Sparkles, label: 'スキル', summary: i.skill };
     case 'ToolSearch':
-      return { icon: Wrench, label: 'ツールを探した', summary: i.query };
+      return { icon: Wrench, label: 'ツール検索', summary: i.query };
     case 'SendMessage':
-      return { icon: Send, label: 'メッセージ', summary: i.summary ?? i.to };
+      return { icon: Send, label: 'メッセージ送信', summary: i.summary ?? i.to };
     case 'Monitor':
-      return { icon: Eye, label: '見張り', summary: i.description };
+      return { icon: Eye, label: '監視', summary: i.description };
     default:
       return { icon: Wrench, label: call.name, summary: firstString(i) };
   }
@@ -146,20 +153,16 @@ export function ToolCallView({ call, live, renderItems }: { call: ToolCall; live
 
   return (
     <div className={cx('tool', d.head && 'tool-head', state === 'error' && 'is-error', open && 'open')}>
-      <button type="button" className="tool-row" onClick={() => setOpen(!open)}>
-        <Icon className="tool-icon" size={15} />
+      <button type="button" className="tool-row" aria-expanded={open} onClick={() => setOpen(!open)}>
+        <Icon className="tool-icon" size={15} aria-hidden="true" />
         <span className="tool-label">{d.label}</span>
         {d.summary && <span className={cx('tool-summary', d.mono && 'mono')}>{d.summary}</span>}
-        {agentSteps > 0 && <span className="tool-count">{agentSteps}手</span>}
-        <span className="tool-state">
-          {spinning && <Loader2 className="spin" size={13} />}
-          {state === 'error' && <CircleAlert size={13} />}
-        </span>
-        <ChevronRight className="chev" size={14} />
+        {agentSteps > 0 && <span className="tool-count">{agentSteps} ステップ</span>}
+        {spinning && <Loader2 className="spin tool-state" size={14} aria-label="実行中" />}
+        {state === 'error' && <span className="tool-error-tag">エラー</span>}
+        <ChevronRight className="chev" size={14} aria-hidden="true" />
       </button>
-      {spinning && isAgent(call) && call.agent?.progress && !open && (
-        <div className="tool-progress">{call.agent.progress}</div>
-      )}
+      {spinning && isAgent(call) && call.agent?.progress && !open && <div className="tool-progress">{call.agent.progress}</div>}
       {open && (
         <div className="tool-detail">
           <Detail call={call} live={live} renderItems={renderItems} />
@@ -173,7 +176,11 @@ function Detail({ call, live, renderItems }: { call: ToolCall; live: boolean; re
   const i = call.input ?? {};
   const r = call.result;
   const text = r ? contentText(r.content) : '';
-  const error = r?.isError ? <Output text={text || 'エラー'} /> : null;
+  const error = r?.isError ? (
+    <div className="tool-error">
+      <Output text={text || 'エラーが発生しました'} />
+    </div>
+  ) : null;
   const mcp = call.name.match(/^mcp__(?:iris|allama)__(.+)$/);
 
   if (mcp) return <HeadDetail name={mcp[1]} input={i} resultText={text} isError={!!r?.isError} />;
@@ -186,11 +193,11 @@ function Detail({ call, live, renderItems }: { call: ToolCall; live: boolean; re
           <pre className="cmd">
             <span className="prompt">{call.name === 'Bash' ? '$' : 'PS>'}</span> {i.command}
           </pre>
-          {r && <Output text={text || '（出力なし）'} />}
+          {r && (r.isError ? error : text ? <Output text={text} /> : <p className="tool-empty">出力はありません</p>)}
         </>
       );
     case 'Read': {
-      if (!r) return <div className="muted">{i.file_path}</div>;
+      if (!r) return <div className="path">{i.file_path}</div>;
       if (r.isError) return error;
       const file = r.meta?.file;
       return (
@@ -226,11 +233,13 @@ function Detail({ call, live, renderItems }: { call: ToolCall; live: boolean; re
       return (
         <>
           <div className="path">{i.file_path}</div>
-          {r?.isError
-            ? error
-            : r?.meta?.structuredPatch?.length
-              ? <Diff hunks={r.meta.structuredPatch} />
-              : (i.edits ?? []).map((e: any, k: number) => <Diff key={k} oldText={e.old_string} newText={e.new_string} />)}
+          {r?.isError ? (
+            error
+          ) : r?.meta?.structuredPatch?.length ? (
+            <Diff hunks={r.meta.structuredPatch} />
+          ) : (
+            (i.edits ?? []).map((e: any, k: number) => <Diff key={k} oldText={e.old_string} newText={e.new_string} />)
+          )}
         </>
       );
     case 'Agent':
@@ -239,7 +248,10 @@ function Detail({ call, live, renderItems }: { call: ToolCall; live: boolean; re
       return (
         <>
           <details className="agent-prompt">
-            <summary>頼んだ内容{i.subagent_type ? `（${i.subagent_type}）` : ''}</summary>
+            <summary>
+              <ChevronRight className="chev" size={13} aria-hidden="true" />
+              依頼内容{i.subagent_type ? <span className="agent-type">{i.subagent_type}</span> : null}
+            </summary>
             <Markdown text={String(i.prompt ?? '')} />
           </details>
           {call.children.length > 0 && <div className="nested">{renderItems(call.children, live)}</div>}
@@ -249,6 +261,7 @@ function Detail({ call, live, renderItems }: { call: ToolCall; live: boolean; re
               <Markdown text={final} />
             </div>
           )}
+          {r?.isError && !final && error}
         </>
       );
     }
@@ -258,15 +271,17 @@ function Detail({ call, live, renderItems }: { call: ToolCall; live: boolean; re
           <a className="path" href={i.url} target="_blank" rel="noopener noreferrer">
             {i.url}
           </a>
-          {i.prompt && <div className="muted small">{i.prompt}</div>}
-          {r && <Output text={text} />}
+          {i.prompt && <p className="tool-note">{i.prompt}</p>}
+          {r && (r.isError ? error : <Output text={text} />)}
         </>
       );
     default:
       return (
         <>
+          <div className="tool-section-label">入力</div>
           <pre className="plain json">{JSON.stringify(i, null, 2)}</pre>
-          {r && <Output text={text || '（結果なし）'} />}
+          {r && <div className="tool-section-label">{r.isError ? 'エラー' : '結果'}</div>}
+          {r && (r.isError ? error : text ? <Output text={text} /> : <p className="tool-empty">結果はありません</p>)}
           {r && <ContentImages content={r.content} />}
         </>
       );
@@ -278,6 +293,7 @@ function HeadDetail({ name, input, resultText, isError }: { name: string; input:
   const body = input.detail ?? input.body;
   return (
     <div className="head-detail">
+      {name === 'submit_result' && input.kind && <span className={cx('badge', resultBadge(input.kind))}>{RESULT_LABEL[input.kind as ResultKind] ?? input.kind}</span>}
       {title && <div className="head-title">{String(title)}</div>}
       {body && <Markdown text={String(body)} />}
       {name === 'start_session' && input.prompt && input.title && <Markdown text={String(input.prompt)} />}
@@ -290,10 +306,14 @@ function HeadDetail({ name, input, resultText, isError }: { name: string; input:
           ))}
         </div>
       )}
-      {input.due && <div className="muted small">期限 {dateTime(input.due)}</div>}
+      {input.due && <div className="head-meta">期限: {dateTime(input.due)}</div>}
       {resultText && <div className={cx('head-result', isError && 'is-error')}>{resultText}</div>}
     </div>
   );
+}
+
+export function resultBadge(kind: string): string {
+  return kind === 'question' ? 'badge-accent' : kind === 'done' ? 'badge-ok' : 'badge-info';
 }
 
 function TodoCard({ todos }: { todos: { content: string; status: string; activeForm?: string }[] }) {
@@ -301,14 +321,22 @@ function TodoCard({ todos }: { todos: { content: string; status: string; activeF
   return (
     <div className="todo-card">
       <div className="todo-head">
-        <ListTodo size={15} /> やることリスト <span className="muted">
+        <ListChecks size={15} aria-hidden="true" />
+        <span>ToDo</span>
+        <span className="todo-progress num">
           {done}/{todos.length}
+        </span>
+        <span className="todo-bar" aria-hidden="true">
+          <span style={{ width: `${todos.length ? (done / todos.length) * 100 : 0}%` }} />
         </span>
       </div>
       <ul>
         {todos.map((t, k) => (
           <li key={k} className={`todo-${t.status}`}>
-            <span className="box">{t.status === 'completed' ? '✓' : t.status === 'in_progress' ? '●' : ''}</span>
+            <span className="box" aria-hidden="true">
+              {t.status === 'completed' ? <Check size={11} strokeWidth={3} /> : t.status === 'in_progress' ? <span className="box-dot" /> : null}
+            </span>
+            <span className="sr-only">{t.status === 'completed' ? '完了: ' : t.status === 'in_progress' ? '実行中: ' : '未着手: '}</span>
             <span>{t.status === 'in_progress' && t.activeForm ? t.activeForm : t.content}</span>
           </li>
         ))}
@@ -316,3 +344,4 @@ function TodoCard({ todos }: { todos: { content: string; status: string; activeF
     </div>
   );
 }
+

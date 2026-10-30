@@ -20,7 +20,7 @@ export type Item =
   | { kind: 'thinking'; text: string }
   | { kind: 'tool'; call: ToolCall }
   | { kind: 'error'; text: string }
-  | { kind: 'note'; text: string }
+  | { kind: 'note'; text: string; tone?: 'divider' | 'warn' }
   | { kind: 'result'; turn: number; ev: any; model?: string };
 
 const AGENT_TOOLS = new Set(['Agent', 'Task']);
@@ -47,7 +47,7 @@ export function buildItems(turns: TurnData[]): Item[] {
 
       if (ev.type === 'system') {
         if (ev.subtype === 'init') model = ev.model;
-        else if (ev.subtype === 'compact_boundary') target.push({ kind: 'note', text: '会話が長くなったので、要約して続けた' });
+        else if (ev.subtype === 'compact_boundary') target.push({ kind: 'note', text: '会話を要約しました', tone: 'divider' });
         else if (ev.subtype === 'task_notification' && ev.tool_use_id) {
           const a = agents.get(ev.tool_use_id);
           if (a) a.agent = { ...a.agent, status: ev.status, summary: ev.summary };
@@ -56,10 +56,11 @@ export function buildItems(turns: TurnData[]): Item[] {
           if (a) a.agent = { ...a.agent, progress: ev.description };
         } else if (ev.subtype === 'api_retry') {
           // 再試行は何度も届くので、直前の再試行の知らせを書き換える
-          const text = `APIエラーのため再試行中（${ev.error_status ?? ''} ${ev.error ?? ''}、${ev.attempt}/${ev.max_retries}回目）`;
+          const reason = [ev.error_status, ev.error].filter(Boolean).join(' ');
+          const text = `API エラーのため再試行中（${reason ? `${reason}、` : ''}${ev.attempt}/${ev.max_retries} 回目）`;
           const last = target[target.length - 1];
-          if (last?.kind === 'note' && last.text.startsWith('APIエラーのため再試行中')) last.text = text;
-          else target.push({ kind: 'note', text });
+          if (last?.kind === 'note' && last.text.startsWith('API エラーのため再試行中')) last.text = text;
+          else target.push({ kind: 'note', text, tone: 'warn' });
         }
         continue;
       }

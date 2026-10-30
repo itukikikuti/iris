@@ -1,215 +1,340 @@
-/* タスク（質問 / 結果 / ToDo）。styles.css から移したもの。セッション担当が作り直す。 */
+/* タスク（質問 / 結果 / ToDo） */
 
-/* 返事の欄では、ボタンの見た目がそろわないので上書きする */
-.answer-actions .icon-btn {
-  width: 34px;
-  height: 34px;
-  padding: 0;
-  border-color: transparent;
-  background: none;
+.tasks-page .group-title:first-of-type {
+  margin-top: var(--space-4);
 }
 
-.answer-actions .icon-btn:hover {
-  background: var(--surface-2);
-}
-
-/* ---- タスク ---- */
+/* ---- カード ---- */
 
 .task-card {
-  background: var(--surface);
+  position: relative;
+  margin-bottom: var(--space-3);
+  padding: 14px var(--space-4);
   border: 1px solid var(--border);
-  border-radius: 14px;
-  padding: 12px 14px;
-  margin-bottom: 10px;
+  border-radius: var(--radius-md);
+  background: var(--surface);
   box-shadow: var(--shadow);
-  border-left: 3px solid var(--border);
 }
 
-.task-card.kind-question {
-  border-left-color: var(--accent);
+/* 要対応のカードは左端に色の帯 */
+.task-card.needs-action::before {
+  content: '';
+  position: absolute;
+  top: 14px;
+  bottom: 14px;
+  left: -1px;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background: var(--accent);
 }
 
-.task-card.kind-progress {
-  border-left-color: var(--warn);
+.task-card.kind-todo.needs-action::before {
+  background: var(--warn);
 }
 
-.task-card.kind-done {
-  border-left-color: var(--ok);
+.task-card.kind-todo.overdue::before {
+  background: var(--err);
 }
 
 .task-card.seen {
-  opacity: 0.75;
+  background: transparent;
   box-shadow: none;
 }
 
-.task-card.kind-todo {
-  border-left-color: var(--hl-title);
-}
-
-.task-meta {
+.task-head {
   display: flex;
   align-items: center;
-  gap: 5px;
   flex-wrap: wrap;
+  gap: 6px var(--space-2);
+  min-width: 0;
+  margin-bottom: 10px;
   font-size: 12.5px;
   color: var(--muted);
 }
 
-.due {
-  margin-left: auto;
+.task-session {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: min(100%, 28em);
+  height: 22px;
+  padding: 0 9px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-full);
   color: var(--muted);
+  font-size: var(--fs-xs);
+  text-decoration: none;
+  transition:
+    background-color var(--ease),
+    color var(--ease),
+    border-color var(--ease);
 }
 
-.due.overdue {
+.task-session:hover {
+  border-color: var(--border-strong);
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+.task-session .status-dot {
+  width: 6px;
+  height: 6px;
+}
+
+.task-time,
+.task-due {
+  margin-left: auto;
+}
+
+.task-time {
+  flex-shrink: 0;
+  font-size: var(--fs-xs);
+  color: var(--faint);
+  white-space: nowrap;
+}
+
+.task-due {
+  flex-shrink: 0;
+  font-size: var(--fs-xs);
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.task-due.is-overdue {
   color: var(--err);
   font-weight: 600;
 }
 
-.task-card h3 {
-  font-size: 15.5px;
+.task-body {
+  font-size: var(--fs-md);
+  line-height: 1.65;
+}
+
+.task-card.seen .task-body {
+  color: var(--muted);
+}
+
+/* ---- ToDo ---- */
+
+.todo-title-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin-bottom: 4px;
+}
+
+.todo-check {
+  position: relative;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 22px;
+  height: 22px;
+  margin-top: 1px;
+  padding: 0;
+  border: 1.5px solid var(--border-strong);
+  border-radius: 50%;
+  background: var(--surface);
+  color: transparent;
+  transition:
+    background-color var(--ease),
+    border-color var(--ease),
+    color var(--ease);
+}
+
+/* タップしやすいよう、見た目より広く反応させる */
+.todo-check::after {
+  content: '';
+  position: absolute;
+  inset: -7px;
+}
+
+.todo-check:hover:not(:disabled) {
+  border-color: var(--ok);
+  background: var(--ok-soft);
+  color: var(--ok);
+}
+
+.todo-check:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.todo-check:disabled {
+  opacity: 1;
+  color: var(--muted);
+}
+
+.todo-title {
+  margin: 0;
+  font-size: 15px;
   font-weight: 600;
-  margin: 4px 0 2px;
   line-height: 1.5;
   overflow-wrap: anywhere;
 }
 
-.task-body {
-  font-size: 14px;
-  color: var(--text);
+.kind-todo .task-body {
+  margin-left: 32px;
 }
 
-.session-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  max-width: 100%;
-  margin-top: 6px;
-  padding: 2px 10px;
-  border-radius: 999px;
-  background: var(--surface-2);
-  color: var(--muted);
-  font-size: 12.5px;
-  text-decoration: none;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
+/* ---- 返信欄 ---- */
+
+.reply-form {
+  margin-top: var(--space-3);
 }
 
-.options {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-top: 10px;
-}
-
-.option {
-  border: 1px solid var(--border);
-  background: var(--surface-2);
-  border-radius: 999px;
-  padding: 4px 14px;
-  font-size: 14px;
-}
-
-.option:hover {
-  border-color: var(--accent);
-  color: var(--accent);
-}
-
-.answer {
-  display: flex;
-  gap: 8px;
-  align-items: flex-end;
-  margin-top: 10px;
-}
-
-.answer textarea {
-  flex: 1;
-  min-width: 0;
-  resize: none;
-  border: 1px solid var(--border);
+.reply-field {
+  padding: 8px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
   background: var(--bg);
-  border-radius: 10px;
-  padding: 6px 10px;
-  font-size: 14px;
-  line-height: 1.5;
+  cursor: text;
+  transition:
+    border-color var(--ease),
+    box-shadow var(--ease);
+}
+
+.reply-field:hover:not(:focus-within) {
+  border-color: var(--muted);
+}
+
+.reply-field:focus-within {
+  border-color: var(--accent);
+  box-shadow: var(--focus-ring);
+}
+
+.reply-field .chips {
+  margin: 0 0 6px;
+}
+
+.reply-input {
+  display: block;
+  width: 100%;
+  min-height: 24px;
+  padding: 0;
+  border: 0;
+  outline: none;
+  resize: none;
+  background: transparent;
+  font-size: var(--fs-md);
+  line-height: 1.55;
+}
+
+.reply-input:focus-visible {
   outline: none;
 }
 
-.answer textarea:focus {
-  border-color: var(--accent);
+.reply-input::placeholder {
+  color: var(--faint);
 }
 
-.answer-actions {
-  display: flex;
-  gap: 6px;
-  flex-shrink: 0;
-}
-
-.answer-actions button {
-  border: 1px solid var(--border);
-  background: var(--surface);
-  border-radius: 10px;
-  padding: 6px 14px;
-  font-size: 14px;
-  white-space: nowrap;
-}
-
-/* 上の .answer-actions button より後に置き、主要ボタンの色を保つ */
-button.primary {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: var(--accent-fg);
-}
-
-.closed-tasks {
-  margin-top: 28px;
-}
-
-.closed-tasks summary {
-  list-style: none;
-  cursor: pointer;
+.reply-actions,
+.task-actions {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 6px;
-  color: var(--muted);
-  font-size: 13px;
-  font-weight: 600;
 }
 
-.closed-tasks summary::-webkit-details-marker {
+.reply-actions {
+  margin-top: var(--space-2);
+}
+
+.task-actions {
+  margin-top: var(--space-3);
+}
+
+.reply-hint {
+  font-size: var(--fs-xs);
+  color: var(--faint);
+}
+
+.reply-form .form-error,
+.task-card > .form-error {
+  margin-top: 6px;
+}
+
+/* ---- 確認済み・完了した ToDo（折りたたみ） ---- */
+
+.closed-tasks {
+  margin-top: var(--space-5);
+}
+
+.closed-tasks > summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: -8px;
+  padding: 4px 8px;
+  border-radius: var(--radius-sm);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--muted);
+  cursor: pointer;
+  list-style: none;
+  transition:
+    background-color var(--ease),
+    color var(--ease);
+}
+
+.closed-tasks > summary::-webkit-details-marker {
   display: none;
 }
 
-details[open] > summary .chev {
-  transform: rotate(90deg);
-}
-
-.closed-task {
-  display: flex;
-  gap: 10px;
-  padding: 8px 4px;
-  border-bottom: 1px solid var(--border);
-  color: var(--muted);
-}
-
-.closed-task svg {
-  flex-shrink: 0;
-  margin-top: 5px;
-}
-
-.closed-title {
+.closed-tasks > summary:hover {
+  background: var(--surface-2);
   color: var(--text);
-  font-size: 14px;
-  overflow-wrap: anywhere;
+}
+
+.closed-tasks > summary:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.closed-tasks > summary .chev {
+  margin-left: 0;
+}
+
+.closed-body {
+  margin-top: var(--space-2);
+}
+
+.closed-todo {
+  min-height: 0;
+}
+
+.closed-todo-icon {
+  align-self: flex-start;
+  margin-top: 3px;
+  color: var(--ok);
+}
+
+.closed-todo .list-row-desc {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px var(--space-2);
+}
+
+.closed-todo-answer {
+  color: var(--text);
+}
+
+.closed-todo time {
+  color: var(--faint);
 }
 
 @media (max-width: 520px) {
-  .answer {
-    flex-direction: column;
-    align-items: stretch;
+  .task-card {
+    padding: var(--space-3) 14px;
   }
 
-  .answer-actions {
-    justify-content: flex-end;
+  .kind-todo .task-body {
+    margin-left: 0;
+  }
+
+  .reply-hint {
+    flex-basis: 100%;
+    order: 10;
   }
 }

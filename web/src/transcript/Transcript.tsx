@@ -1,28 +1,31 @@
 import { useMemo, useState } from 'react';
-import { Brain, ChevronRight, CircleAlert, Hand, Inbox } from 'lucide-react';
+import { Brain, ChevronRight, CircleAlert, Inbox, Layers, MessageSquareReply, RotateCw, Send } from 'lucide-react';
 import type { TurnData, TurnInput } from '../../../shared/types.ts';
 import { buildItems, type Item } from './build.ts';
 import { ToolCallView } from './ToolCall.tsx';
 import { Markdown } from '../components/Markdown.tsx';
 import { cx, dateTime, duration } from '../util.ts';
 
-export function Transcript({ turns, running }: { turns: TurnData[]; running: boolean }) {
+/** セッション ID からタイトルを引く（入力の出どころを見せるため） */
+export type SessionLookup = (id: string) => { title: string; main?: boolean } | undefined;
+
+export function Transcript({ turns, running, lookup }: { turns: TurnData[]; running: boolean; lookup?: SessionLookup }) {
   const items = useMemo(() => buildItems(turns), [turns]);
   // 動いているのは最後のターンだけ。それより前の「結果待ち」は中断されたもの
   const lastInput = items.map((it) => it.kind).lastIndexOf('input');
   return (
     <div className="transcript">
-      <ItemList items={items.slice(0, lastInput)} live={false} />
-      <ItemList items={items.slice(lastInput)} live={running} />
+      <ItemList items={items.slice(0, lastInput)} live={false} lookup={lookup} />
+      <ItemList items={items.slice(lastInput)} live={running} lookup={lookup} />
     </div>
   );
 }
 
-function ItemList({ items, live }: { items: Item[]; live: boolean }) {
+function ItemList({ items, live, lookup }: { items: Item[]; live: boolean; lookup?: SessionLookup }) {
   return (
     <>
       {items.map((it, k) => (
-        <ItemView key={k} item={it} live={live} />
+        <ItemView key={k} item={it} prev={items[k - 1]} live={live} lookup={lookup} />
       ))}
     </>
   );
@@ -30,10 +33,10 @@ function ItemList({ items, live }: { items: Item[]; live: boolean }) {
 
 const renderItems = (items: Item[], live: boolean) => <ItemList items={items} live={live} />;
 
-function ItemView({ item, live }: { item: Item; live: boolean }) {
+function ItemView({ item, prev, live, lookup }: { item: Item; prev?: Item; live: boolean; lookup?: SessionLookup }) {
   switch (item.kind) {
     case 'input':
-      return <InputView input={item.input} />;
+      return <InputView input={item.input} lookup={lookup} />;
     case 'text':
       return <Markdown className="assistant-text" text={item.text} />;
     case 'thinking':
@@ -42,14 +45,23 @@ function ItemView({ item, live }: { item: Item; live: boolean }) {
       return <ToolCallView call={item.call} live={live} renderItems={renderItems} />;
     case 'error':
       return (
-        <div className="error-box">
-          <CircleAlert size={15} /> <span>{item.text}</span>
+        <div className="callout callout-err transcript-error" role="alert">
+          <CircleAlert size={16} aria-hidden="true" />
+          <div className="callout-body">{item.text}</div>
         </div>
       );
     case 'note':
+      if (item.tone === 'divider') return <div className="note-divider">{item.text}</div>;
+      if (item.tone === 'warn')
+        return (
+          <div className="note-warn">
+            <RotateCw size={13} aria-hidden="true" />
+            <span>{item.text}</span>
+          </div>
+        );
       return <div className="note">{item.text}</div>;
     case 'result':
-      return <TurnFooter ev={item.ev} model={item.model} />;
+      return <TurnFooter ev={item.ev} model={item.model} shownError={prev?.kind === 'error' ? prev.text : undefined} />;
   }
 }
 
@@ -61,31 +73,35 @@ function Collapsible({ text, lines = 14 }: { text: string; lines?: number }) {
     <>
       <div className={cx('input-text', long && !all && 'clamped')}>{text}</div>
       {long && (
-        <button type="button" className="link-btn" onClick={() => setAll(!all)}>
-          {all ? '折りたたむ' : '全文を表示'}
+        <button type="button" className="btn-link input-more" aria-expanded={all} onClick={() => setAll(!all)}>
+          {all ? '折りたたむ' : 'すべて表示'}
         </button>
       )}
     </>
   );
 }
 
-function InputView({ input }: { input: TurnInput }) {
-  const time = <time>{dateTime(input.at)}</time>;
-  if (input.source === 'result') {
+function InputView({ input, lookup }: { input: TurnInput; lookup?: SessionLookup }) {
+  const time = input.at ? <time dateTime={input.at}>{dateTime(input.at)}</time> : null;
+  const from = input.fromSessionId ? lookup?.(input.fromSessionId) : undefined;
+  if (input.source === 'result' || input.source === 'session' || input.source === 'system') {
+    const [Icon, label] =
+      input.source === 'result'
+        ? [Inbox, 'セッションの結果']
+        : input.source === 'session'
+          ? [Send, from && !from.main ? 'セッションからのメッセージ' : 'メインからの依頼']
+          : [Layers, '待機中だったメッセージ'];
     return (
-      <div className="input-event">
+      <div className={cx('input-event', `from-${input.source}`)}>
         <div className="event-label">
-          <Inbox size={14} /> セッションの結果 {time}
-        </div>
-        <Collapsible text={input.text} lines={8} />
-      </div>
-    );
-  }
-  if (input.source === 'session' || input.source === 'system') {
-    return (
-      <div className="input-event">
-        <div className="event-label">
-          <Hand size={14} /> {input.source === 'session' ? 'メインから' : 'まとめて届いたメッセージ'} {time}
+          <Icon size={14} aria-hidden="true" />
+          <span className="event-label-text">{label}</span>
+          {from && !from.main && input.fromSessionId && (
+            <a className="event-source" href={`#/sessions/${input.fromSessionId}`}>
+              {from.title}
+            </a>
+          )}
+          {time}
         </div>
         <Collapsible text={input.text} lines={8} />
       </div>
@@ -93,6 +109,12 @@ function InputView({ input }: { input: TurnInput }) {
   }
   return (
     <div className="bubble-wrap">
+      {input.source === 'answer' && (
+        <div className="bubble-label">
+          <MessageSquareReply size={13} aria-hidden="true" />
+          タスクからの返信
+        </div>
+      )}
       <div className={cx('bubble', input.source === 'answer' && 'answer')}>
         <Collapsible text={input.text} />
       </div>
@@ -106,27 +128,27 @@ function Thinking({ text }: { text: string }) {
   const preview = text.trim().split('\n')[0];
   return (
     <div className={cx('thinking', open && 'open')}>
-      <button type="button" onClick={() => setOpen(!open)}>
-        <Brain size={14} />
-        <span className="thinking-preview">{open ? '考えたこと' : preview}</span>
-        <ChevronRight className="chev" size={14} />
+      <button type="button" className="tool-row" aria-expanded={open} onClick={() => setOpen(!open)}>
+        <Brain className="tool-icon" size={15} aria-hidden="true" />
+        <span className="tool-label">思考</span>
+        {!open && <span className="tool-summary thinking-preview">{preview}</span>}
+        <ChevronRight className="chev" size={14} aria-hidden="true" />
       </button>
       {open && <div className="thinking-body">{text}</div>}
     </div>
   );
 }
 
-function TurnFooter({ ev, model }: { ev: any; model?: string }) {
+function TurnFooter({ ev, model, shownError }: { ev: any; model?: string; shownError?: string }) {
   if (ev.is_error) {
+    const detail = String(ev.result ?? ev.subtype ?? '');
     return (
       <div className="turn-footer is-error">
-        <CircleAlert size={13} /> エラーで止まった: {String(ev.result ?? ev.subtype ?? '')}
+        <CircleAlert size={13} aria-hidden="true" />
+        <span>{detail && detail !== shownError?.trim() ? `エラーで停止しました: ${detail}` : 'エラーで停止しました'}</span>
       </div>
     );
   }
-  return (
-    <div className="turn-footer">
-      {[duration(ev.duration_ms), ev.num_turns ? `${ev.num_turns}ステップ` : '', model].filter(Boolean).join(' · ')}
-    </div>
-  );
+  const parts = [duration(ev.duration_ms), ev.num_turns ? `${ev.num_turns} ステップ` : '', model].filter(Boolean);
+  return <div className="turn-footer">{parts.join(' · ')}</div>;
 }
