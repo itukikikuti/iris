@@ -297,7 +297,7 @@ function ResultCard({ result, session }: { result: SessionResult; session: Sessi
           {ago(result.at)}
         </time>
       </div>
-      <Markdown className="task-body" text={result.body} />
+      <Markdown className="task-body" text={result.body} scope={result.sessionId} />
 
       {needsReply || replying ? (
         <ReplyForm
@@ -376,7 +376,7 @@ function TodoCard({ todo, session }: { todo: Todo; session?: SessionMeta }) {
         </button>
         <h3 className="todo-title">{todo.title}</h3>
       </div>
-      {todo.body && <Markdown className="task-body" text={todo.body} />}
+      {todo.body && <Markdown className="task-body" text={todo.body} scope={todo.sessionId} />}
       <ReplyForm
         placeholder="メモを入力（任意）"
         submitLabel="完了"

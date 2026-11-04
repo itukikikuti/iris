@@ -9,14 +9,19 @@ import type { App } from './app.ts';
 import { APP_DIR } from './config.ts';
 import { mainDir } from './folder.ts';
 
+/** 画像を画面に見せる書き方。base は相対パスを数える場所 */
+const imageRule = (base: string): string =>
+  `- 画像を見せるときは、その場所をそのまま \`![説明](パス)\` と書く（絶対パスか、${base}からの相対パス。submit_result やほかのセッションに渡す文では絶対パス。空白を含むパスは <> で囲む）。秘密の置き場所（~/.ssh、~/.config、~/.iris/plugins など）や /tmp の画像は表示されないので、先にホームの中（作業ディレクトリなど）に置く。\n`;
+
 /** メインセッション */
 export function mainAppend(app: App): string {
+  const dir = mainDir(app.config);
   return `# iris
 
 - 使える道具は、Web の検索と取得、ファイルの道具（読む・書く・直す・探す）、iris の道具だけ。
-- 専用フォルダ ${mainDir(app.config)} がある。自由に使ってよい。ファイルの道具で扱えるのはこのフォルダの中だけ。
+- 専用フォルダ ${dir} がある。自由に使ってよい。ファイルの道具で扱えるのはこのフォルダの中だけ。
 - 実際の作業は、start_session で新しいセッションを作って頼む。セッションがターンを終えるたびに、その結果がこの会話に届く。続きを頼むときは send_to_session。
-`;
+${imageRule(`ワークスペース（${dir}）`)}`;
 }
 
 /** メインの会話を圧縮（要約）するときの指示を置く場所。人ごとの中身（呼び名・人格・機器など）なので、ソースではなくデータの側に置く */
@@ -37,6 +42,9 @@ export function workAppend(app: App, device?: Device): string {
     ? `- このセッションは、登録された機器「${device.label}」（${device.os === 'windows' ? 'Windows' : 'Linux'}、${device.user}@${device.host}）の上で動いている。iris 本体とは別の機械なので、iris の記録や画面から預かったファイルはここからは見えない。`
     : `- 全セッションの記録は ${path.join(app.config.dataDir, 'sessions')}/<セッションID>/transcript.md にある。
 - iris 自身のソースコードは ${APP_DIR}（git のリポジトリ）。直したら、人が設定画面の「再起動」ボタンで反映する（押したあとも、確認が通って、動いているセッションが区切りになるまでは入り口が起き直らない）。GitHub へは git push や gh で送れる。`;
+  const images = device
+    ? '- このセッションのファイルは iris とは別の機械にあるので、画像を iris の画面に表示することはできない。\n'
+    : imageRule('作業ディレクトリ');
   return `# iris
 
 - このセッションは、iris のメインセッションに頼まれて動いている。
@@ -44,5 +52,5 @@ export function workAppend(app: App, device?: Device): string {
 - ターンを終える前に、submit_result が成功したことを確かめる。失敗したら短くして出し直す。バックグラウンドの作業を待ったときも同じで、その作業が終わってから、最後の報告を submit_result で出す（前に出した途中の報告は、そのあとの作業の結果にならない）。
 - 返事や続きの頼みは、このセッションへのメッセージとして届く。
 ${where}
-`;
+${images}`;
 }

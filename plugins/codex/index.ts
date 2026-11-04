@@ -102,6 +102,79 @@ function* toEvents(item: ThreadItem, phase: 'started' | 'completed'): Generator<
   }
 }
 
+// ---- image_gen で作った画像 ----
+// Codex は作った画像を CODEX_HOME/generated_images/<スレッドID>/ に置くが、SDK の出来事には載らない。
+// そこでターンの途中と終わりにそのフォルダを見て、新しい画像を iris の media に写し、
+// 「画像生成」の道具の呼び出しとして出す（画面はその画像をそのまま見せる）
+
+const IMAGE_FILE = /\.(png|jpe?g|webp|gif)$/i;
+
+const generatedDir = (home: string, thread: string) => path.join(home, 'generated_images', thread);
+
+function listImages(dir: string): string[] {
+  try {
+    return fs.readdirSync(dir).filter((n) => IMAGE_FILE.test(n)).sort();
+  } catch {
+    return [];
+  }
+}
+
+/** 画像を media に写し、道具の呼び出しの形で出す */
+function* imageEvents(src: string, mediaDir: string, prompt?: string): Generator<HeadEvent> {
+  const name = path.basename(src);
+  const dest = path.join(mediaDir, name);
+  try {
+    fs.mkdirSync(mediaDir, { recursive: true });
+    fs.copyFileSync(src, dest);
+  } catch {
+    return;
+  }
+  const id = `image-${name.replace(/\.[^.]+$/, '')}`;
+  yield { type: 'assistant', uuid: `${id}-use`, message: { content: [{ type: 'tool_use', id, name: 'image_gen', input: { path: dest, ...(prompt ? { prompt } : {}) } }] } };
+  yield { type: 'user', uuid: `${id}-result`, message: { content: [{ type: 'tool_result', tool_use_id: id, content: dest, is_error: false }] } };
+}
+
+/** そのターンで新しくできた画像を見張る */
+class GeneratedImages {
+  private seen = new Set<string>();
+  private home: string;
+  private mediaDir: string;
+  constructor(home: string, mediaDir: string) {
+    this.home = home;
+    this.mediaDir = mediaDir;
+  }
+  /** 始める前からあるものは出さない */
+  skipExisting(thread: string | undefined): void {
+    if (thread) for (const n of listImages(generatedDir(this.home, thread))) this.seen.add(n);
+  }
+  /** 出来事に保存先が載っていたとき */
+  *saved(item: unknown): Generator<HeadEvent> {
+    const it = item as { savedPath?: unknown; revisedPrompt?: unknown } | null;
+    if (typeof it?.savedPath !== 'string' || !IMAGE_FILE.test(it.savedPath)) return;
+    const name = path.basename(it.savedPath);
+    if (this.seen.has(name) || !fs.existsSync(it.savedPath)) return;
+    this.seen.add(name);
+    yield* imageEvents(it.savedPath, this.mediaDir, typeof it.revisedPrompt === 'string' ? it.revisedPrompt : undefined);
+  }
+  /** フォルダを見る。途中では、書いている最中かもしれない新しすぎるものは次に回す */
+  *scan(thread: string | undefined, final: boolean): Generator<HeadEvent> {
+    if (!thread) return;
+    const dir = generatedDir(this.home, thread);
+    for (const n of listImages(dir)) {
+      if (this.seen.has(n)) continue;
+      const file = path.join(dir, n);
+      if (!final) {
+        try {
+          if (Date.now() - fs.statSync(file).mtimeMs < 2000) continue;
+        } catch {
+          continue;
+        }
+      }
+      this.seen.add(n);
+      yield* imageEvents(file, this.mediaDir);
+    }
+  }
+}
 
 let login: CodexLogin | undefined;
 /** ログインの途中のアカウント（新しく足すものなら、止めたときにフォルダを片づける） */
@@ -242,13 +315,17 @@ const plugin: IrisPlugin = {
     const started = Date.now();
     let lastText = '';
     let usage: Extract<ThreadEvent, { type: 'turn.completed' }>['usage'] | undefined;
+    const home = codexHome(host);
+    const images = new GeneratedImages(home, t.mediaDir);
+    images.skipExisting(t.resumeId);
+    let thread = t.resumeId;
     try {
       const hooks = hooksOn ? { Stop: [{ hooks: [{ type: 'command', command: hookCommand('Stop', t.hooks.url('stop')), timeout: 30 }] }] } : undefined;
       const codex = new Codex({
         codexPathOverride: launch,
-        env: { ...cleanEnv(process.env), CODEX_HOME: codexHome(host) },
+        env: { ...cleanEnv(process.env), CODEX_HOME: home },
         config: {
-          developer_instructions: t.instructions,
+          developer_instructions: `${t.instructions}- image_gen で作った画像は、iris が ${t.mediaDir}/ に写して会話に自動で表示する（base64 を書き出したり、自分で写したりしなくてよい）。あとで見せ直すときは、写した先のパス（${t.mediaDir}/<ファイル名>）を書く。\n`,
           // iris の道具は確認なしで使わせる（確認なし（approval never）のままだと、MCP の道具は呼ぶたびに断られる）
           mcp_servers: { iris: { url: t.tools.url, default_tools_approval_mode: process.env.IRIS_CODEX_MCP_APPROVAL ?? 'approve' } },
           ...(hooks ? { hooks } : {}),
@@ -264,18 +341,21 @@ const plugin: IrisPlugin = {
         webSearchMode: 'live',
         ...(t.session.effort ? { modelReasoningEffort: t.session.effort } : {}),
       };
-      const thread = t.resumeId ? codex.resumeThread(t.resumeId, opts) : codex.startThread(opts);
+      const conv = t.resumeId ? codex.resumeThread(t.resumeId, opts) : codex.startThread(opts);
 
       const runOnce = async function* (prompt: string): AsyncGenerator<HeadEvent> {
-        const { events } = await thread.runStreamed(prompt, { signal: t.abort.signal });
+        const { events } = await conv.runStreamed(prompt, { signal: t.abort.signal });
         for await (const ev of events as AsyncGenerator<ThreadEvent>) {
+          yield* images.scan(thread, false);
           if (ev.type === 'thread.started') {
+            thread = ev.thread_id;
             t.onSessionId(ev.thread_id);
             yield { type: 'system', subtype: 'init', session_id: ev.thread_id, model: t.model.name || 'codex', tools: [] };
           } else if (ev.type === 'item.started') {
             yield* toEvents(ev.item, 'started');
           } else if (ev.type === 'item.completed') {
             if (ev.item.type === 'agent_message') lastText = ev.item.text;
+            yield* images.saved(ev.item);
             yield* toEvents(ev.item, 'completed');
           } else if (ev.type === 'turn.completed') {
             usage = ev.usage;
@@ -293,11 +373,13 @@ const plugin: IrisPlugin = {
       yield* runOnce(t.prompt);
       // hook が使えないとき（Windows など）は、結果が出ていなければ一度だけ頼み直す
       if (!hooksOn && t.hooks.stop(false)) yield* runOnce(RESULT_NUDGE);
+      yield* images.scan(thread, true);
       yield { type: 'result', subtype: 'success', is_error: false, result: lastText, num_turns: 1, duration_ms: Date.now() - started, usage };
     } catch (e) {
       if (t.abort.signal.aborted) throw e;
       const msg = (e as Error).message || String(e) || '（理由不明）';
       t.log(`${(e as Error).stack ?? msg}\n`);
+      yield* images.scan(thread, true);
       yield { type: 'result', subtype: 'error', is_error: true, result: msg, duration_ms: Date.now() - started };
     }
   },

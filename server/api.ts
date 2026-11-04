@@ -18,6 +18,7 @@ import { callSettings, createRealtimeSession, loadAsr, setOpenAiKey, speakable, 
 import { answerResult, finishTodo } from './tools.ts';
 import { checkBody } from './self.ts';
 import { MAX_UPLOAD_BYTES, checkFiles, saveUpload, withAttachments } from './uploads.ts';
+import { IMAGE_TYPES, ImageError, imageHeaders, resolveImage } from './images.ts';
 
 /** 合言葉を、かかる時間で中身が漏れない形で比べる */
 function sameSecret(given: string | undefined, secret: string): boolean {
@@ -283,6 +284,20 @@ export function startHttp(app: App): void {
     return c.json(meta);
   });
 
+  // セッションの画像。path はファイルの絶対パスか、作業ディレクトリ（メインはワークスペース）からの相対パス。
+  // 画面の Markdown の `![説明](パス)` は、ここを指す URL に直して読む。出せる場所は images.ts が決める
+  api.get('/sessions/:id/image', async (c) => {
+    const s = app.store.session(c.req.param('id'));
+    if (!s) return c.json({ error: 'セッションが見つかりません' }, 404);
+    try {
+      const { file, type } = resolveImage(app, s, c.req.query('path') ?? '');
+      return c.body(new Uint8Array(await readFile(file)), 200, imageHeaders(type, path.basename(file)));
+    } catch (e) {
+      if (e instanceof ImageError) return c.json({ error: e.message }, e.status);
+      return c.json({ error: '画像を読み込めませんでした' }, 404);
+    }
+  });
+
   api.get('/sessions/:id/transcript', (c) => {
     const s = app.store.session(c.req.param('id'));
     if (!s) return c.json({ error: 'セッションが見つかりません' }, 404);
@@ -501,18 +516,11 @@ export function startHttp(app: App): void {
   api.get('/files/:name', async (c) => {
     const name = c.req.param('name');
     const ext = name.split('.').pop()?.toLowerCase() ?? '';
-    const types: Record<string, string> = {
-      svg: 'image/svg+xml',
-      png: 'image/png',
-      jpg: 'image/jpeg',
-      jpeg: 'image/jpeg',
-      gif: 'image/gif',
-      webp: 'image/webp',
-    };
-    if (!/^[A-Za-z0-9._-]+$/.test(name) || !types[ext]) return c.json({ error: 'このファイル名は表示できません' }, 400);
+    const type = IMAGE_TYPES[ext];
+    if (!/^[A-Za-z0-9._-]+$/.test(name) || !type) return c.json({ error: 'このファイル名は表示できません' }, 400);
     try {
       const data = await readFile(path.join(app.config.dataDir, 'files', name));
-      return c.body(new Uint8Array(data), 200, { 'Content-Type': types[ext], 'Cache-Control': 'no-cache' });
+      return c.body(new Uint8Array(data), 200, imageHeaders(type, name));
     } catch {
       return c.json({ error: '見つかりません' }, 404);
     }

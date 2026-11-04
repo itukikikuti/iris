@@ -80,6 +80,11 @@
   --shadow: 0 1px 2px rgba(20, 20, 18, 0.04);
   --shadow-pop: 0 8px 24px rgba(20, 20, 18, 0.12), 0 1px 3px rgba(20, 20, 18, 0.08);
   --overlay: rgba(20, 20, 18, 0.36);
+  /* 画像の拡大表示の背景（写真を見やすいよう、ライト・ダークとも暗くする） */
+  --lightbox-bg: rgba(12, 12, 11, 0.92);
+  --lightbox-fg: #f4f3ef;
+  --lightbox-btn: rgba(255, 255, 255, 0.12);
+  --lightbox-btn-hover: rgba(255, 255, 255, 0.22);
   --focus-ring: 0 0 0 3px color-mix(in srgb, var(--accent) 26%, transparent);
   --focus-ring-err: 0 0 0 3px color-mix(in srgb, var(--err) 24%, transparent);
 

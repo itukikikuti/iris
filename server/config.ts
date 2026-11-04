@@ -71,7 +71,7 @@ export const defaultConfigFile = (): string => path.join(homeDir(), 'config.json
 /** 人が場所を決めているとき（以前の名前の ALLAMA_CONFIG も受ける） */
 const configOverride = (): string | undefined => process.env.IRIS_CONFIG ?? process.env.ALLAMA_CONFIG;
 
-const configFile = (): string => configOverride() ?? defaultConfigFile();
+export const configFile = (): string => configOverride() ?? defaultConfigFile();
 
 /** 以前の場所（本体のフォルダ）の config.json を、新しい場所へ移す。場所を人に決められているときは触らない */
 function migrateConfigFile(): void {

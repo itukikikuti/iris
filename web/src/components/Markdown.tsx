@@ -1,7 +1,8 @@
-import { useMemo, type MouseEvent } from 'react';
+import { useEffect, useMemo, useRef, type MouseEvent } from 'react';
 import { Marked } from 'marked';
 import DOMPurify from 'dompurify';
 import hljs from 'highlight.js/lib/common';
+import { openLightbox, scopedImageSrc, useImageScope } from './Images.tsx';
 
 const escapeHtml = (s: string) =>
   s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -66,9 +67,43 @@ export async function copyText(text: string): Promise<boolean> {
   return ok;
 }
 
-/** コードブロックの「コピー」ボタン（HTML の中にあるので、まとめて受ける） */
-function onCodeCopy(e: MouseEvent<HTMLDivElement>) {
-  const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('.code-copy');
+/** Markdown を安全な HTML にする。画像は、そのセッションの画像の URL に直す */
+function render(text: string, scope: string | undefined): string {
+  const html = DOMPurify.sanitize(md.parse(text ?? '', { async: false }) as string);
+  if (!html.includes('<img')) return html;
+  // 読み込みの始まらない別の文書の上で直す
+  const doc = new DOMParser().parseFromString(`<body>${html}</body>`, 'text/html');
+  doc.querySelectorAll('img').forEach((img) => {
+    const src = img.getAttribute('src') ?? '';
+    img.setAttribute('src', scopedImageSrc(src, scope));
+    img.setAttribute('loading', 'lazy');
+    img.setAttribute('decoding', 'async');
+    // 読めなかったときに出すため、元の書き方を残す
+    img.dataset.src = src;
+  });
+  return doc.body.innerHTML;
+}
+
+/** 読めなかった画像は、壊れた絵の代わりに一言とパスを出す */
+function onImageError(e: Event) {
+  const img = e.target as HTMLElement;
+  if (img.tagName !== 'IMG' || img.dataset.failed) return;
+  img.dataset.failed = '1';
+  const note = document.createElement('span');
+  note.className = 'md-img-error';
+  note.textContent = `画像を表示できません: ${img.dataset.src || img.getAttribute('alt') || ''}`;
+  img.replaceWith(note);
+}
+
+/** コードブロックの「コピー」ボタンと、画像の拡大（HTML の中にあるので、まとめて受ける） */
+function onMdClick(e: MouseEvent<HTMLDivElement>) {
+  const target = e.target as HTMLElement;
+  if (target.tagName === 'IMG' && !target.closest('a')) {
+    const img = target as HTMLImageElement;
+    openLightbox(img.currentSrc || img.src, img.alt);
+    return;
+  }
+  const btn = target.closest<HTMLButtonElement>('.code-copy');
   if (!btn) return;
   const code = btn.closest('.code-block')?.querySelector('code')?.textContent ?? '';
   void copyText(code).then((ok) => {
@@ -81,9 +116,20 @@ function onCodeCopy(e: MouseEvent<HTMLDivElement>) {
   });
 }
 
-export function Markdown({ text, className }: { text: string; className?: string }) {
-  const html = useMemo(() => DOMPurify.sanitize(md.parse(text ?? '', { async: false }) as string), [text]);
-  return <div className={`md ${className ?? ''}`} onClick={onCodeCopy} dangerouslySetInnerHTML={{ __html: html }} />;
+/** scope はそのメッセージのセッション。省略すると、まわりの ImageScope のセッション */
+export function Markdown({ text, className, scope }: { text: string; className?: string; scope?: string }) {
+  const ctx = useImageScope();
+  const sid = scope ?? ctx;
+  const html = useMemo(() => render(text, sid), [text, sid]);
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    // error は泡立たないので、捕まえる側で受ける
+    el.addEventListener('error', onImageError, true);
+    return () => el.removeEventListener('error', onImageError, true);
+  }, []);
+  return <div ref={ref} className={`md ${className ?? ''}`} onClick={onMdClick} dangerouslySetInnerHTML={{ __html: html }} />;
 }
 
 export function Code({ code, lang }: { code: string; lang?: string }) {

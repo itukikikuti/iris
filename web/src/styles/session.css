@@ -1525,8 +1525,31 @@ pre.json {
 }
 
 .md img {
-  max-width: 100%;
+  display: block;
+  max-width: min(100%, 560px);
+  max-height: min(60vh, 420px);
+  height: auto;
+  margin: 8px 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
+  cursor: zoom-in;
+}
+
+.md a img {
+  cursor: pointer;
+}
+
+/* 読めなかった画像の代わり */
+.md-img-error {
+  display: inline-block;
+  margin: 4px 0;
+  padding: 6px 10px;
+  border: 1px dashed var(--border-strong);
   border-radius: var(--radius-sm);
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  overflow-wrap: anywhere;
 }
 
 /* コードブロック（言語名 + コピー） */
@@ -1637,4 +1660,261 @@ pre.json {
 
 .hljs-deletion {
   color: var(--del-fg);
+}
+
+/* ================================================================
+ * 画像（送った画像・作った画像・読んだ画像・添付のサムネイル・拡大表示）
+ * ================================================================ */
+
+/* 押すと拡大する画像 */
+.zoom-img {
+  display: block;
+  padding: 0;
+  border: 0;
+  background: none;
+  border-radius: var(--radius-md);
+  cursor: zoom-in;
+}
+
+.zoom-img:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.zoom-img img {
+  display: block;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
+  transition: opacity var(--ease);
+}
+
+.zoom-img:hover img {
+  opacity: 0.92;
+}
+
+/* ユーザーが送った画像（吹き出しの上に並べる） */
+.sent-images {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  max-width: min(85%, 620px);
+}
+
+.sent-thumb img {
+  max-width: min(240px, 60vw);
+  max-height: 240px;
+  object-fit: cover;
+}
+
+.sent-images:has(> :nth-child(2)) .sent-thumb img {
+  width: 120px;
+  height: 120px;
+}
+
+/* 吹き出しの中の、画像でない添付ファイル */
+.bubble-files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  font-size: var(--fs-xs);
+  color: var(--muted);
+}
+
+.bubble .input-text + .bubble-files {
+  margin-top: 6px;
+}
+
+.bubble-file {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  overflow-wrap: anywhere;
+}
+
+.bubble-file svg {
+  flex-shrink: 0;
+}
+
+/* 道具が作った・読んだ画像（行の下にいつも出す） */
+.tool-images {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin: 2px 0 var(--space-2) 23px;
+}
+
+.tool-image img {
+  max-width: min(100%, 360px);
+  max-height: 320px;
+  object-fit: contain;
+}
+
+.tool-images .tool-image,
+.event-images .tool-image {
+  max-width: 100%;
+}
+
+/* セッションの結果などに書かれた画像（文の下に並べる） */
+.event-images {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+}
+
+/* 入力欄の添付のサムネイル */
+.attach-thumbs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin: 4px 0 var(--space-2);
+}
+
+.composer .attach-thumbs {
+  margin-top: 2px;
+}
+
+.attach-thumb {
+  position: relative;
+  flex-shrink: 0;
+}
+
+.attach-thumb-img {
+  display: block;
+  width: 64px;
+  height: 64px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
+  overflow: hidden;
+  cursor: zoom-in;
+}
+
+.attach-thumb-img:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.attach-thumb-img img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.attach-thumb-remove {
+  position: absolute;
+  top: -6px;
+  right: -6px;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: 50%;
+  background: var(--surface);
+  color: var(--muted);
+  box-shadow: var(--shadow);
+  transition:
+    background-color var(--ease),
+    color var(--ease);
+}
+
+/* 小さい × でも押しやすいよう、押せる範囲を広げる */
+.attach-thumb-remove::before {
+  content: '';
+  position: absolute;
+  inset: -7px;
+}
+
+.attach-thumb-remove:hover {
+  background: var(--surface-3);
+  color: var(--text);
+}
+
+.attach-thumb-remove:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+/* 拡大表示 */
+.lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: 70;
+  display: grid;
+  place-items: center;
+  padding: calc(56px + env(safe-area-inset-top)) 12px calc(16px + env(safe-area-inset-bottom));
+  background: var(--lightbox-bg);
+  color: var(--lightbox-fg);
+  cursor: zoom-out;
+  animation: fade-in 140ms ease;
+}
+
+.lightbox-figure {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-2);
+  max-width: 100%;
+  max-height: 100%;
+  margin: 0;
+  min-height: 0;
+}
+
+.lightbox-figure img {
+  display: block;
+  max-width: 100%;
+  max-height: calc(100dvh - 56px - 16px - 40px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+  object-fit: contain;
+  border-radius: var(--radius-sm);
+  animation: pop-in 160ms ease;
+}
+
+.lightbox-figure figcaption {
+  max-width: 720px;
+  font-size: var(--fs-sm);
+  line-height: 1.5;
+  text-align: center;
+  opacity: 0.85;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.lightbox-actions {
+  position: absolute;
+  top: calc(8px + env(safe-area-inset-top));
+  right: 8px;
+  display: flex;
+  gap: var(--space-2);
+  cursor: default;
+}
+
+.lightbox-btn {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--lightbox-btn);
+  color: var(--lightbox-fg);
+  transition: background-color var(--ease);
+}
+
+.lightbox-btn:hover {
+  background: var(--lightbox-btn-hover);
+}
+
+.lightbox-btn:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
 }

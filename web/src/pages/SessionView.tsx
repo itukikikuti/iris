@@ -371,7 +371,7 @@ export function SessionView({
         <ConversationEmpty main={main} />
       )}
       {turns && (
-        <Transcript turns={turns} running={running} lookup={lookup} />
+        <Transcript turns={turns} running={running} lookup={lookup} sessionId={meta.id} />
       )}
 
       {meta.queue.length > 0 && (

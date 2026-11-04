@@ -11,6 +11,7 @@ import type { App } from './app.ts';
 import { mainDir, resolveInside } from './folder.ts';
 import { mainToolReason, stopReason } from './hooks.ts';
 import { mainAppend, mainCompactInstructions, workAppend } from './prompts.ts';
+import { mediaDir } from './images.ts';
 import { createMainTools, createWorkTools } from './tools.ts';
 import { resultMessage } from './tools.ts';
 import { readTurns, sessionDir, turnFile, turnsToText } from './transcript.ts';
@@ -402,6 +403,7 @@ export class Runner {
           model: { id: model.id, kind: model.kind, name: model.name },
           prompt: input.text,
           instructions: isMain ? mainAppend(this.app) : workAppend(this.app, device),
+          mediaDir: mediaDir(config.dataDir, cur.id),
           ...(isMain ? { compactInstructions: mainCompactInstructions(this.app) } : {}),
           tools: { server: tools, url: ends.mcpUrl },
           hooks: { ...hooks, url: (name) => ends.hookUrl(name) },

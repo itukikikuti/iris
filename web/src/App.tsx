@@ -12,6 +12,7 @@ import { CallPage } from './pages/CallPage.tsx';
 import { SettingsPage } from './pages/SettingsPage.tsx';
 import { TasksPage } from './pages/TasksPage.tsx';
 import { DialogHost } from './components/Dialog.tsx';
+import { LightboxHost } from './components/Images.tsx';
 import { ago, cx, usageLevel, usageWindowLabel } from './util.ts';
 
 /** 状態はサーバーからの知らせ（SSE）で更新し続ける */
@@ -53,6 +54,7 @@ export function App() {
     <Router hook={useHashLocation}>
       <Shell />
       <DialogHost />
+      <LightboxHost />
     </Router>
   );
 }

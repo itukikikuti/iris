@@ -10,6 +10,7 @@ import {
   FolderOpen,
   FolderSearch,
   Globe,
+  ImageIcon,
   Inbox,
   ListChecks,
   ListTodo,
@@ -29,6 +30,7 @@ import type { Item, ToolCall, ToolInput } from './build.ts';
 import { Diff } from '../components/Diff.tsx';
 import { ContentImages, Output, contentText } from '../components/Output.tsx';
 import { Markdown } from '../components/Markdown.tsx';
+import { ZoomImage, sessionImageUrl, useImageScope } from '../components/Images.tsx';
 import { cx, dateTime, langFromPath, shortPath } from '../util.ts';
 
 interface Desc {
@@ -126,6 +128,8 @@ export function describe(call: ToolCall): Desc {
       return { icon: Send, label: 'メッセージ送信', summary: i.summary ?? i.to };
     case 'Monitor':
       return { icon: Eye, label: '監視', summary: i.description };
+    case 'image_gen':
+      return { icon: ImageIcon, label: '画像生成', summary: i.prompt };
     default:
       return { icon: Wrench, label: call.name, summary: firstString(i) };
   }
@@ -163,6 +167,7 @@ export function ToolCallView({ call, live, renderItems }: { call: ToolCall; live
         <ChevronRight className="chev" size={14} aria-hidden="true" />
       </button>
       {spinning && isAgent(call) && call.agent?.progress && !open && <div className="tool-progress">{call.agent.progress}</div>}
+      <InlineImages call={call} />
       {open && (
         <div className="tool-detail">
           <Detail call={call} live={live} renderItems={renderItems} />
@@ -170,6 +175,31 @@ export function ToolCallView({ call, live, renderItems }: { call: ToolCall; live
       )}
     </div>
   );
+}
+
+/** 画像を作った・読んだ道具は、開かなくても画像を見せる */
+function InlineImages({ call }: { call: ToolCall }) {
+  const scope = useImageScope();
+  let srcs: string[] = [];
+  if (call.name === 'image_gen' && typeof call.input?.path === 'string' && scope) srcs = [sessionImageUrl(scope, call.input.path)];
+  else if (call.name === 'Read' && call.result && !call.result.isError) srcs = base64Images(call.result.content);
+  if (!srcs.length) return null;
+  const alt = call.name === 'image_gen' ? String(call.input?.prompt ?? '生成した画像') : String(call.input?.file_path ?? '').split('/').pop() ?? '';
+  return (
+    <div className="tool-images">
+      {srcs.map((src, k) => (
+        <ZoomImage key={k} className="tool-image" src={src} alt={alt} />
+      ))}
+    </div>
+  );
+}
+
+/** 道具の結果に入っている画像（base64） */
+function base64Images(content: unknown): string[] {
+  if (!Array.isArray(content)) return [];
+  return content
+    .filter((c) => c?.type === 'image' && c.source?.type === 'base64' && typeof c.source.data === 'string')
+    .map((c) => `data:${c.source.media_type};base64,${c.source.data}`);
 }
 
 function Detail({ call, live, renderItems }: { call: ToolCall; live: boolean; renderItems: (items: Item[], live: boolean) => ReactNode }) {
@@ -206,10 +236,8 @@ function Detail({ call, live, renderItems }: { call: ToolCall; live: boolean; re
           {typeof file?.content === 'string' ? (
             <Output text={file.content} lang={langFromPath(i.file_path)} maxLines={30} />
           ) : (
-            <>
-              <Output text={text} />
-              <ContentImages content={r.content} />
-            </>
+            // 画像は行の下にいつも出している
+            text && <Output text={text} />
           )}
         </>
       );

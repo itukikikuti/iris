@@ -93,6 +93,11 @@ export interface PluginTurn {
   prompt: string;
   /** この仕組みの約束（システムプロンプトに足す文） */
   instructions: string;
+  /**
+   * 画面に出す画像などを置いてよい場所（iris の上のフォルダ。まだ無いこともある）。
+   * ここに置いたファイルは、このセッションの画像として画面から読める（例: 頭が作った画像を写しておき、出来事でそのパスを指す）
+   */
+  mediaDir: string;
   /** 会話を圧縮（要約）するときの指示。何を残し、何を忘れるか（頭が対応していれば使う） */
   compactInstructions?: string;
   /** iris の道具。SDK の中に渡せる頭は server()、URL で渡す頭は url を使う */

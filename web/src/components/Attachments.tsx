@@ -1,12 +1,21 @@
 // 画面からファイルを預ける。預けた先は、そのままセッションから読める場所。
 
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { CircleAlert, FileText, Loader2, Paperclip, X } from 'lucide-react';
 import type { UploadedFile } from '../../../shared/types.ts';
 import { UnauthorizedError, uploadFile } from '../api.ts';
+import { openLightbox } from './Images.tsx';
+
+/** 添付したファイル。画像なら、手元のファイルから作ったサムネイルの URL を持つ */
+export interface Attached extends UploadedFile {
+  preview?: string;
+}
+
+/** ブラウザで表示できる画像か（サムネイルを作る） */
+const previewable = (f: File) => /^image\/(png|jpeg|gif|webp|avif|bmp|svg\+xml)$/.test(f.type);
 
 export interface Attachments {
-  files: UploadedFile[];
+  files: Attached[];
   busy: boolean;
   error: string;
   pick: (list: File[]) => Promise<void>;
@@ -15,7 +24,22 @@ export interface Attachments {
 }
 
 export function useAttachments(): Attachments {
-  const [files, setFiles] = useState<UploadedFile[]>([]);
+  const [files, setFiles] = useState<Attached[]>([]);
+  // サムネイルの URL は、外したとき・画面を離れたときに捨てる
+  const urls = useRef(new Set<string>());
+  useEffect(() => {
+    const set = urls.current;
+    return () => {
+      set.forEach((u) => URL.revokeObjectURL(u));
+      set.clear();
+    };
+  }, []);
+  const drop = (list: Attached[]) =>
+    list.forEach((f) => {
+      if (!f.preview) return;
+      URL.revokeObjectURL(f.preview);
+      urls.current.delete(f.preview);
+    });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
@@ -25,7 +49,11 @@ export function useAttachments(): Attachments {
     setError('');
     try {
       for (const file of list) {
-        const up = await uploadFile(file);
+        const up: Attached = await uploadFile(file);
+        if (previewable(file)) {
+          up.preview = URL.createObjectURL(file);
+          urls.current.add(up.preview);
+        }
         setFiles((cur) => [...cur, up]);
       }
     } catch (e) {
@@ -40,8 +68,14 @@ export function useAttachments(): Attachments {
     busy,
     error,
     pick,
-    remove: (p) => setFiles((cur) => cur.filter((f) => f.path !== p)),
-    clear: () => setFiles([]),
+    remove: (p) => {
+      drop(files.filter((f) => f.path === p));
+      setFiles((cur) => cur.filter((f) => f.path !== p));
+    },
+    clear: () => {
+      drop(files);
+      setFiles([]);
+    },
   };
 }
 
@@ -75,13 +109,29 @@ export function AttachButton({ up }: { up: Attachments }) {
   );
 }
 
-/** 預けたファイルの一覧 */
+/** 預けたファイルの一覧。画像はサムネイルで見せる（押すと拡大） */
 export function AttachChips({ up }: { up: Attachments }) {
+  const images = up.files.filter((f) => f.preview);
+  const others = up.files.filter((f) => !f.preview);
   return (
     <>
-      {up.files.length > 0 && (
+      {images.length > 0 && (
+        <div className="attach-thumbs">
+          {images.map((f) => (
+            <span key={f.path} className="attach-thumb" title={f.name}>
+              <button type="button" className="attach-thumb-img" aria-label={`${f.name} を拡大`} onClick={() => openLightbox(f.preview!, f.name)}>
+                <img src={f.preview} alt={f.name} />
+              </button>
+              <button type="button" className="attach-thumb-remove" aria-label={`${f.name} を添付から削除`} title="添付から削除" onClick={() => up.remove(f.path)}>
+                <X size={12} strokeWidth={2.5} />
+              </button>
+            </span>
+          ))}
+        </div>
+      )}
+      {others.length > 0 && (
         <div className="chips">
-          {up.files.map((f) => (
+          {others.map((f) => (
             <span key={f.path} className="chip" title={f.path}>
               <FileText size={13} />
               {f.name}

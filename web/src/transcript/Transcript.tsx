@@ -1,26 +1,30 @@
 import { useMemo, useState } from 'react';
-import { Brain, ChevronRight, CircleAlert, Inbox, Layers, MessageSquareReply, RotateCw, Send } from 'lucide-react';
+import { Brain, ChevronRight, CircleAlert, FileText, Inbox, Layers, MessageSquareReply, RotateCw, Send } from 'lucide-react';
 import type { TurnData, TurnInput } from '../../../shared/types.ts';
 import { buildItems, type Item, type StreamEvent } from './build.ts';
 import { ToolCallView } from './ToolCall.tsx';
 import { Markdown } from '../components/Markdown.tsx';
+import { ImageScope, ZoomImage, isImagePath, markdownImages, scopedImageSrc, withoutMarkdownImages, sessionImageUrl, useImageScope } from '../components/Images.tsx';
 import { cx, dateTime, duration } from '../util.ts';
 
 /** セッション ID からタイトルを引く（入力の出どころを見せるため） */
 export type SessionLookup = (id: string) => { title: string; main?: boolean } | undefined;
 
-export function Transcript({ turns, running, lookup }: { turns: TurnData[]; running: boolean; lookup?: SessionLookup }) {
+/** sessionId はこのやり取りのセッション（Markdown の画像のパスを、このセッションの画像として読む） */
+export function Transcript({ turns, running, lookup, sessionId }: { turns: TurnData[]; running: boolean; lookup?: SessionLookup; sessionId?: string }) {
   const items = useMemo(() => buildItems(turns), [turns]);
   // 動いているのは最後のターンだけ。それより前の「結果待ち」は中断されたもの
   const lastInput = items.map((it) => it.kind).lastIndexOf('input');
   // key は全体の中の番号（項目は後ろに足されるだけなので変わらない）。ターンの区切りで分けて番号を振り直すと、
   // 新しいターンが始まったときに開いていたツールなどが閉じたり、別の項目に開閉が移ったりする
   return (
-    <div className="transcript">
-      {items.map((it, k) => (
-        <ItemView key={k} item={it} prev={items[k - 1]} live={running && k >= lastInput} lookup={lookup} />
-      ))}
-    </div>
+    <ImageScope.Provider value={sessionId}>
+      <div className="transcript">
+        {items.map((it, k) => (
+          <ItemView key={k} item={it} prev={items[k - 1]} live={running && k >= lastInput} lookup={lookup} />
+        ))}
+      </div>
+    </ImageScope.Provider>
   );
 }
 
@@ -106,7 +110,8 @@ function InputView({ input, lookup }: { input: TurnInput; lookup?: SessionLookup
           )}
           {time}
         </div>
-        <Collapsible text={input.text} lines={8} />
+        <Collapsible text={withoutMarkdownImages(input.text)} lines={8} />
+        <TextImages text={input.text} scope={input.fromSessionId} />
       </div>
     );
   }
@@ -118,10 +123,72 @@ function InputView({ input, lookup }: { input: TurnInput; lookup?: SessionLookup
           タスクからの返信
         </div>
       )}
-      <div className={cx('bubble', input.source === 'answer' && 'answer')}>
-        <Collapsible text={input.text} />
-      </div>
+      <UserMessage text={input.text} answer={input.source === 'answer'} />
       {time}
+    </div>
+  );
+}
+
+/** 本文のうしろに付く添付ファイルの一覧（サーバーの withAttachments が書く形） */
+const ATTACH_HEAD = '【添付ファイル】\n';
+
+/** 本文と添付ファイルに分ける */
+export function splitAttachments(text: string): { body: string; files: string[] } {
+  const at = text.lastIndexOf(ATTACH_HEAD);
+  if (at < 0 || (at > 0 && !text.slice(0, at).endsWith('\n\n'))) return { body: text, files: [] };
+  const lines = text.slice(at + ATTACH_HEAD.length).split('\n');
+  if (!lines.length || !lines.every((l) => l.startsWith('- '))) return { body: text, files: [] };
+  return { body: text.slice(0, at).trimEnd(), files: lines.map((l) => l.slice(2)) };
+}
+
+/** アップロードしたときに付く、名前の前の印（8桁の16進数と -）を外す */
+const fileName = (p: string) => (p.split('/').pop() ?? p).replace(/^[0-9a-f]{8}-/, '');
+
+/** ユーザーの発言。添付した画像はサムネイルで、ほかのファイルは名前で見せる */
+function UserMessage({ text, answer }: { text: string; answer: boolean }) {
+  const scope = useImageScope();
+  const { body, files } = splitAttachments(text);
+  const images = scope ? files.filter(isImagePath) : [];
+  const others = files.filter((f) => !images.includes(f));
+  return (
+    <>
+      {images.length > 0 && (
+        <div className="sent-images">
+          {images.map((f) => (
+            <ZoomImage key={f} className="sent-thumb" src={sessionImageUrl(scope!, f)} alt={fileName(f)} />
+          ))}
+        </div>
+      )}
+      {(body || others.length > 0) && (
+        <div className={cx('bubble', answer && 'answer')}>
+          {body && <Collapsible text={body} />}
+          {others.length > 0 && (
+            <div className="bubble-files">
+              {others.map((f) => (
+                <span key={f} className="bubble-file" title={f}>
+                  <FileText size={13} aria-hidden="true" />
+                  {fileName(f)}
+                </span>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+    </>
+  );
+}
+
+/** Markdown で表示しない文（セッションの結果など）に書かれた画像を、文の下に並べる。相対パスは、書いたセッション（scope）から数える */
+function TextImages({ text, scope }: { text: string; scope?: string }) {
+  const ctx = useImageScope();
+  const sid = scope ?? ctx;
+  const refs = useMemo(() => markdownImages(text), [text]);
+  if (!refs.length) return null;
+  return (
+    <div className="event-images">
+      {refs.map((r, k) => (
+        <ZoomImage key={k} className="tool-image" src={scopedImageSrc(r.src, sid)} alt={r.alt} />
+      ))}
     </div>
   );
 }
