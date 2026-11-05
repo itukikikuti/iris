@@ -42,28 +42,12 @@ export interface SessionMeta {
   turns: number;
   /** 実行中に届いたメッセージ。ターンが終わったら渡す */
   queue: TurnInput[];
-  /** エラーで止まったターンのあと、queue を渡さずに保留している。無ければ保留していない（作ったセッションだけ） */
-  held?: QueueHold;
   lastError?: string;
   lastCostUsd?: number;
   /** 動かしている頭（無ければ claude）。メインはいつも claude */
   head?: HeadId;
   /** 頭の側の会話の ID（Claude はセッション ID、Codex はスレッド ID など）。無ければ次のターンで新しく始める */
   headSessionId?: string;
-}
-
-/**
- * 待たせたメッセージの保留。新しいメッセージが届いたら、保留分と合わせてすぐ始める。
- * resume があれば自動でも始める（network=名前が引けるようになったら / time=at の時刻に）
- */
-export interface QueueHold {
-  /** 止まったわけ（エラーの文） */
-  reason: string;
-  /** 保留した時刻 */
-  since: string;
-  resume?: 'network' | 'time';
-  /** time なら始める時刻、network なら待つのをやめる時刻 */
-  at?: string;
 }
 
 /** 結果の種類。done=完了 / question=質問（返事が要る） / progress=途中 */

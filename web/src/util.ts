@@ -1,5 +1,3 @@
-import type { QueueHold } from '../../shared/types.ts';
-
 export function ago(iso?: string): string {
   if (!iso) return '';
   const ms = Date.now() - Date.parse(iso);
@@ -33,13 +31,6 @@ export function dateTime(iso?: string): string {
     hour: '2-digit',
     minute: '2-digit',
   });
-}
-
-/** 待たせたメッセージを保留しているときの、再開の予定（短い一言） */
-export function holdText(h: QueueHold): string {
-  if (h.resume === 'time' && h.at) return `${dateTime(h.at)} に自動で再開`;
-  if (h.resume === 'network') return '接続が戻ったら自動で再開';
-  return 'メッセージを送信すると再開';
 }
 
 export function duration(ms?: number): string {

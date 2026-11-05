@@ -38,7 +38,7 @@ import { alertDialog, confirmDialog } from "../components/Dialog.tsx";
 import { EffortPicker } from "../components/EffortPicker.tsx";
 import { useSendKey } from "../components/sendKey.ts";
 import { Transcript, type SessionLookup } from "../transcript/Transcript.tsx";
-import { cx, dateTime, holdText, shortPath } from "../util.ts";
+import { cx, dateTime, shortPath } from "../util.ts";
 
 type LiveEvent = Extract<ServerEvent, { type: "turn-start" | "session-event" }>;
 
@@ -380,11 +380,7 @@ export function SessionView({
             <Clock size={13} aria-hidden="true" />
             待機中のメッセージ {meta.queue.length} 件
             <span className="queued-hint">
-              {running
-                ? "現在の処理が終わったら送信されます"
-                : meta.held
-                  ? `エラーで停止したため保留中 · ${holdText(meta.held)}`
-                  : ""}
+              {running ? "現在の処理が終わったら送信されます" : ""}
             </span>
           </div>
           {meta.queue.map((q, k) => (
@@ -404,9 +400,7 @@ export function SessionView({
             <div className="session-error-title">エラーで停止しました</div>
             <div className="session-error-detail">{meta.lastError}</div>
             <div className="session-error-hint">
-              {meta.held
-                ? "メッセージを送信すると、保留中のメッセージと合わせて再開します。"
-                : "メッセージを送信すると再開します。"}
+              メッセージを送信すると再開します。
             </div>
           </div>
         </div>
