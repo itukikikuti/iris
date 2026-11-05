@@ -14,11 +14,13 @@ import { mainAppend, mainCompactInstructions, workAppend } from './prompts.ts';
 import { mediaDir } from './images.ts';
 import { createMainTools, createWorkTools } from './tools.ts';
 import { resultMessage } from './tools.ts';
-import { readTurns, sessionDir, turnFile, turnsToText } from './transcript.ts';
-import { firstLine, newId, nowIso, truncate } from './util.ts';
+import { readTurn, readTurns, sessionDir, turnFile, turnPieces, turnsToText } from './transcript.ts';
+import { firstLine, newId, nowIso, readJson, truncate } from './util.ts';
 
 /** メインを受け持つ頭（プラグイン） */
 const MAIN_HEAD = 'claude';
+
+const INTERRUPTED = 'サーバーの再起動により中断されました';
 
 export interface CreateSessionOptions {
   message: string;
@@ -39,6 +41,9 @@ function mergeInputs(inputs: TurnInput[]): TurnInput {
   const same = inputs.every((i) => i.source === inputs[0].source);
   return { text: inputs.map((i) => i.text).join('\n\n---\n\n'), source: same ? inputs[0].source : 'system', at: nowIso() };
 }
+
+/** 頭が起きた知らせ（区切りの始まり）。これが来ていれば、渡したものは頭に届いている */
+const isInit = (ev: HeadEvent) => ev.type === 'system' && ev.subtype === 'init';
 
 /** 結果が出なかったターンで、仕組みが代わりに作る結果の中身 */
 function fallbackBody(result: HeadEvent | undefined, error: string | undefined): string {
@@ -83,6 +88,41 @@ async function waitForDns(hosts: string[], timeoutMs = 30_000): Promise<void> {
     if (pending.size) await new Promise((r) => setTimeout(r, 1000));
   }
   if (pending.size) console.error(`[iris] 名前が引けないまま、待たせていたメッセージを始める: ${[...pending].join(', ')}`);
+}
+
+/**
+ * 頭の出来事を順に渡す。止めたのに頭が終わらなければ、graceMs 待ってから「停止しました」で終える
+ * （止めたターンも必ず終わらせて、結果をメインに届けるため）
+ */
+async function* untilStopped<T>(events: AsyncIterable<T>, signal: AbortSignal, graceMs = 10_000): AsyncGenerator<T> {
+  const it = events[Symbol.asyncIterator]();
+  let timer: NodeJS.Timeout | undefined;
+  let finished = false;
+  const gaveUp = new Promise<'gave-up'>((resolve) => {
+    const arm = () => (timer = setTimeout(() => resolve('gave-up'), graceMs));
+    if (signal.aborted) arm();
+    else signal.addEventListener('abort', arm, { once: true });
+  });
+  try {
+    while (true) {
+      const next = it.next();
+      const r = await Promise.race([next, gaveUp]);
+      if (r === 'gave-up') {
+        // 置いていく頭の、あとからの失敗は拾って捨てる
+        next.catch(() => {});
+        throw new Error('停止しました');
+      }
+      if (r.done) {
+        finished = true;
+        return;
+      }
+      yield r.value;
+    }
+  } finally {
+    // 途中で抜けたら、頭に片づけを頼む（for await と同じ）。止めたあとは、片づけも待ちすぎない
+    if (!finished) await Promise.race([Promise.resolve(it.return?.()).catch(() => {}), gaveUp]);
+    clearTimeout(timer);
+  }
 }
 
 export class Runner {
@@ -134,7 +174,19 @@ export class Runner {
         }
       }
       // サーバーが止まったときに動いていたターンは、そこで途切れている
-      if (s.status === 'running') store.updateSession(s.id, { status: 'error', lastError: 'サーバーの再起動により中断されました' });
+      const interrupted = s.status === 'running';
+      if (interrupted) {
+        const last = s.role === 'main' ? readTurn(config.dataDir, s.id, s.turns) : undefined;
+        if (last && !last.events.some(isInit)) this.requeueUnread(s, last.input, false);
+        // 印の無い作ったセッション（印を付ける前の版で始めたターン）も、動いている途中なら結果はまだ渡っていない
+        store.updateSession(s.id, { status: 'error', lastError: INTERRUPTED, ...(s.role === 'work' && !s.undelivered ? { undelivered: s.turns } : {}) });
+      }
+      // 結果をメインに渡さないまま止まったターン（動いている途中・終わったあと渡す前）は、ここで渡す。
+      // メインの待ち行列に積むだけで、流すのは名前が引けるのを待ってから（resumeQueued）
+      if (s.undelivered) {
+        const reason = interrupted ? INTERRUPTED : s.lastError ? `エラーで停止しました: ${s.lastError}` : '結果をメインに渡す前にサーバーが止まりました';
+        this.deliverResult(s, this.leftoverResult(s, reason), false);
+      }
     }
   }
 
@@ -154,15 +206,16 @@ export class Runner {
   private flushQueue(sessionId: string): void {
     const { store } = this.app;
     const s = store.session(sessionId);
-    // 動いている最中なら、そのターンが終わったときに渡る
-    if (!s?.queue.length || this.active.has(s.id)) return;
+    // 動いている最中なら、そのターンが終わったときに渡る。再起動が決まっていたら、起き直してから渡る
+    if (!s?.queue.length || this.active.has(s.id) || this.restartReason !== null) return;
     const queued = s.queue;
-    store.updateSession(s.id, { queue: [] });
     try {
-      this.startTurn(s, mergeInputs(queued));
+      // 待ち行列を空にするのは、ターンを始めた印と同じ1回の保存で（間で落ちても、メッセージを失わないように）
+      this.startTurn(s, mergeInputs(queued), { queue: [] });
     } catch (e) {
       console.error(`[iris] ${s.id} の待たせていたメッセージを始められなかった: ${(e as Error).message}`);
-      store.updateSession(s.id, { queue: [...queued, ...(store.session(s.id)?.queue ?? [])], status: 'error', lastError: (e as Error).message });
+      const now = store.session(s.id)?.queue ?? [];
+      store.updateSession(s.id, { queue: now === queued ? queued : [...queued, ...now], status: 'error', lastError: (e as Error).message });
     }
   }
 
@@ -263,22 +316,24 @@ export class Runner {
     return meta;
   }
 
-  /** セッションにメッセージを届ける。作業中なら、ターンが終わってから渡す */
+  /**
+   * セッションにメッセージを届ける。作業中なら、ターンが終わってから渡す。
+   * 待たせているもの（止めたあとや、メインの頭が起きられなかったときに残ったもの）があれば、一緒に1ターンで渡す
+   */
   send(sessionId: string, input: TurnInput): 'started' | 'queued' {
     const { store } = this.app;
     const s = store.session(sessionId);
     if (!s) throw new Error(`セッションが見つかりません: ${sessionId}`);
-    if (s.status === 'running' || this.restartReason !== null) {
-      store.updateSession(s.id, { queue: [...s.queue, input] });
-      return 'queued';
-    }
-    this.startTurn(s, input);
-    return 'started';
+    store.updateSession(s.id, { queue: [...s.queue, input] });
+    this.flushQueue(s.id);
+    return s.queue.length ? 'queued' : 'started';
   }
 
   stop(sessionId: string): void {
+    const { store } = this.app;
+    // 待たせていたメッセージは捨てる。ただし、メインに届いた作ったセッションの結果は捨てない（次にメインが動くときに一緒に渡す）。
     // 止めるだけでは「最後に動いた時刻」を変えない（一覧の並びが変わらないように）
-    this.app.store.updateSession(sessionId, { queue: [] }, false);
+    store.updateSession(sessionId, { queue: (store.session(sessionId)?.queue ?? []).filter((q) => q.source === 'result') }, false);
     this.active.get(sessionId)?.abort();
   }
 
@@ -295,6 +350,13 @@ export class Runner {
   /** 作ったセッションが submit_result を呼んだ。このターンの結果として覚えておく（最後の1件が残る） */
   submitResult(sessionId: string, kind: ResultKind, body: string): void {
     this.submitted.set(sessionId, { kind, body: body.trim(), round: this.rounds.get(sessionId) ?? 0 });
+    // iris が途中で止まっても、起き直してから届けられるように記録にも残す
+    const turn = this.app.store.session(sessionId)?.turns;
+    try {
+      if (turn) fs.writeFileSync(turnFile(this.app.config.dataDir, sessionId, turn, 'submit.json'), JSON.stringify({ kind, body: body.trim() }, null, 2));
+    } catch (e) {
+      console.error(`[iris] ${sessionId} の結果を記録に残せなかった: ${(e as Error).message}`);
+    }
   }
 
   /** いまの区切りで出された結果（前の区切りで出したものは、そのあとも作業が続いたので数えない） */
@@ -325,37 +387,52 @@ export class Runner {
     setTimeout(() => process.exit(0), 500);
   }
 
-  private startTurn(meta: SessionMeta, input: TurnInput): void {
+  /** ターンを始める。patch は、ターンを始めた印と一緒に保存するもの */
+  private startTurn(meta: SessionMeta, input: TurnInput, patch: Partial<SessionMeta> = {}): void {
     const { config, store } = this.app;
     // 再起動が決まったあとは新しいターンを始めない（途中で切れてしまう）。待たせて、起き直してから渡す
     if (this.restartReason !== null) {
       store.updateSession(meta.id, { queue: [...(store.session(meta.id)?.queue ?? []), input] });
       return;
     }
+    // 前のターンの結果をまだ渡していなければ（ふつうは無い）、先に渡す。印を上書きして、前のターンの分を失わないように
+    if (meta.undelivered) this.deliverResult(meta, this.leftoverResult(meta, '結果をメインに渡す前に、次のターンが始まりました'));
     const turn = meta.turns + 1;
-    fs.mkdirSync(sessionDir(config.dataDir, meta.id), { recursive: true });
-    fs.writeFileSync(turnFile(config.dataDir, meta.id, turn, 'in.json'), JSON.stringify(input, null, 2));
+    // 渡されたものは、ターンを始めた印より先に残す（間で落ちても、起き直したときに読み返せるように）。
+    // 残せなくてもターンとして始めて、その失敗をターンの結果にする（作ったセッションなら、それがメインに届く）
+    let early: Error | undefined;
+    try {
+      fs.mkdirSync(sessionDir(config.dataDir, meta.id), { recursive: true });
+      fs.writeFileSync(turnFile(config.dataDir, meta.id, turn, 'in.json'), JSON.stringify(input, null, 2));
+    } catch (e) {
+      early = e as Error;
+    }
+    // 作ったセッションは、結果をメインに渡すまで印を付けておく（落ちても、起き直したときに渡せるように）
+    store.updateSession(meta.id, { ...patch, turns: turn, status: 'running', lastError: undefined, ...(meta.role === 'work' ? { undelivered: turn } : {}) });
     const abort = new AbortController();
     this.active.set(meta.id, abort);
     this.submitted.delete(meta.id);
     this.rounds.delete(meta.id);
-    store.updateSession(meta.id, { turns: turn, status: 'running', lastError: undefined });
     this.app.emit({ type: 'turn-start', sessionId: meta.id, turn, input });
-    this.runTurn(meta, input, turn, abort).catch((e: Error) => {
+    this.runTurn(meta, input, turn, abort, early).catch((e: Error) => {
       // ここに来るのは、ターンの後始末（記録・結果・次のターン）で投げたとき。プロセスごと落とさず、記録して区切りにする
       console.error(`[iris] ${meta.id} のターン ${turn} の後始末で失敗した: ${e.stack ?? e.message}`);
       this.active.delete(meta.id);
       this.live.delete(meta.id);
       try {
-        if (store.session(meta.id)?.status === 'running') store.updateSession(meta.id, { status: 'error', lastError: e.message });
-      } catch {
-        // 保存もできないときは、記録に残すだけ
+        const s = store.session(meta.id);
+        if (s?.status === 'running') store.updateSession(meta.id, { status: 'error', lastError: e.message });
+        // 結果をまだ渡していなければ、ここで渡す
+        if (s?.undelivered === turn) this.deliverResult(s, this.leftoverResult(s, `ターンの後始末で失敗しました: ${e.message}`));
+      } catch (e2) {
+        // 保存もできないときは、記録に残すだけ（印が残っていれば、起き直したときに渡す）
+        console.error(`[iris] ${meta.id} のターン ${turn} の結果を渡せなかった: ${(e2 as Error).message}`);
       }
       this.maybeRestart();
     });
   }
 
-  private async runTurn(meta: SessionMeta, input: TurnInput, turn: number, abort: AbortController): Promise<void> {
+  private async runTurn(meta: SessionMeta, input: TurnInput, turn: number, abort: AbortController, early?: Error): Promise<void> {
     const { config, store } = this.app;
     const f = (kind: Parameters<typeof turnFile>[3]) => turnFile(config.dataDir, meta.id, turn, kind);
     let result: HeadEvent | undefined;
@@ -365,6 +442,7 @@ export class Runner {
     // そのターンの iris の道具と hook の入り口（URL で受け取る頭のため。ターンが終わったら捨てる）
     let close = () => {};
     try {
+      if (early) throw early;
       out = fs.openSync(f('out.jsonl'), 'a');
       const cur = store.session(meta.id)!;
       const model = config.models.find((m) => m.id === cur.modelId) ?? config.models[0];
@@ -416,10 +494,10 @@ export class Runner {
         },
         host,
       );
-      for await (const ev of events) {
+      for await (const ev of untilStopped(events, abort.signal)) {
         // 「考え中のトークン数」は大量に出るので、画面に流すだけで残さない
         if (!(ev.type === 'system' && ev.subtype === 'thinking_tokens')) fs.writeSync(out!, `${JSON.stringify(ev)}\n`);
-        if (ev.type === 'system' && ev.subtype === 'init') this.rounds.set(meta.id, (this.rounds.get(meta.id) ?? 0) + 1);
+        if (isInit(ev)) this.rounds.set(meta.id, (this.rounds.get(meta.id) ?? 0) + 1);
         if (ev.type === 'result') result = ev;
         if (ev.type === 'system' && ev.subtype === 'api_retry') lastRetry = ev;
         if (ev.type === 'system' && ev.subtype === 'post_turn_summary' && ev.status_detail) {
@@ -459,36 +537,85 @@ export class Runner {
       console.error(`[iris] ${s.id} の読みやすい記録を書けなかった: ${(e as Error).message}`);
     }
     try {
+      let held = false;
       if (s.role === 'work') {
-        this.deliverResult(s, turn, result, lastError);
+        this.deliverResult(s, this.endResult(s, turn, result, lastError));
         // 答えを出し終えたあと、そのセッションの頭の利用枠を覗く（返事そのものは待たせない）
         void this.app.plugins.refreshUsage(s.head ?? MAIN_HEAD);
+      } else if (status === 'error' && !this.rounds.get(s.id)) {
+        held = this.requeueUnread(s, input, abort.signal.aborted);
       }
-      this.flushQueue(s.id);
+      // 止めたあとと、メインの頭が起きられなかったあとは、待たせているものをすぐには流さない（次にメッセージが届いたときか、起き直したときに渡す）
+      if (!held && !abort.signal.aborted) this.flushQueue(s.id);
     } finally {
       this.maybeRestart();
     }
   }
 
   /**
-   * このターンの結果を1件だけ残し、メインに届ける。最後の区切りで出ていなければ、仕組みが最後の返答から「途中」として作る
+   * メインの頭が起きる前（init の前）に止まったターンでは、渡したもの（作ったセッションの結果など）はメインに届いていない。
+   * 待ち行列の先頭に戻す（止めたときは、作ったセッションの結果だけ）。戻したら true
+   */
+  private requeueUnread(s: SessionMeta, input: TurnInput, stopped: boolean): boolean {
+    if (!input.text || (stopped && input.source !== 'result')) return false;
+    this.app.store.updateSession(s.id, { queue: [input, ...s.queue] }, false);
+    return true;
+  }
+
+  /**
+   * 終わったターンの結果。最後の区切りで出ていなければ、仕組みが最後の返答から「途中」として作る
    * （前の区切りで出した途中の報告を、そのあとの作業の結果の代わりに届けない）
    */
-  private deliverResult(s: SessionMeta, turn: number, result: HeadEvent | undefined, error: string | undefined): void {
-    const { store } = this.app;
+  private endResult(s: SessionMeta, turn: number, result: HeadEvent | undefined, error: string | undefined): SessionResult {
     const sub = this.freshResult(s.id);
     // 前の区切りで出した結果があれば、古くなったことを添える
     const stale = sub ? undefined : this.submitted.get(s.id)?.kind;
     const note = stale ? `\n\n（このターンの前のほうで出した結果（${RESULT_LABEL[stale]}）は、そのあとも作業が続いたので古い）` : '';
     this.submitted.delete(s.id);
     this.rounds.delete(s.id);
-    const r: SessionResult = sub
+    return sub
       ? { sessionId: s.id, turn, kind: sub.kind, body: sub.body, at: nowIso() }
       : { sessionId: s.id, turn, kind: 'progress', body: truncate(fallbackBody(result, error), 4000) + note, at: nowIso(), auto: true };
-    store.setResult(r);
+  }
+
+  /**
+   * 終わり方が分からないまま残ったターン（再起動・落ちた・後始末の失敗）の結果。
+   * 作ってあればそれ、submit_result で出していればそれ（切れたことを添える）、無ければ最後の返答から「途中」として作る
+   */
+  private leftoverResult(s: SessionMeta, reason: string): SessionResult {
+    const { store, config } = this.app;
+    const turn = s.undelivered ?? s.turns;
+    const made = store.result(s.id);
+    if (made?.turn === turn) return made;
+    const sub = this.submitted.get(s.id) ?? readJson<{ kind: ResultKind; body: string } | undefined>(turnFile(config.dataDir, s.id, turn, 'submit.json'), undefined);
+    if (sub) return { sessionId: s.id, turn, kind: sub.kind, body: `${sub.body}\n\n（このあと、${reason}）`, at: nowIso() };
+    const said = turnPieces(readTurn(config.dataDir, s.id, turn)).findLast((p) => p.role === 'あなた' && !p.depth)?.text.trim();
+    return { sessionId: s.id, turn, kind: 'progress', body: truncate(`${reason}${said ? `\n\n最後の返答:\n${said}` : ''}`, 4000), at: nowIso(), auto: true };
+  }
+
+  /**
+   * ターンの結果を1件だけ残し、メインに渡す。作ったセッションのターンは、終わり方によらず（ふつうに終わった・エラー・止めた・
+   * 始める前の失敗・後始末の失敗・再起動や落ちたあと）、すべてここを通る。
+   * 渡すのはそのターンの印（undelivered）があるときだけで、渡したら印を消す（同じターンを2回渡さない）。
+   * flush=false なら、メインの待ち行列に積むだけで流さない
+   */
+  private deliverResult(s: SessionMeta, r: SessionResult, flush = true): void {
+    const { store } = this.app;
+    if (s.undelivered !== r.turn) return;
+    try {
+      store.setResult(r);
+    } catch (e) {
+      // 保存できなくても、メインには渡す（タスク画面の分は、次に保存できたときに残る）
+      console.error(`[iris] ${s.id} の結果を保存できなかった: ${(e as Error).message}`);
+    }
     const main = store.main();
+    // 印を消すのは、メインの待ち行列に積むのと同じ1回の保存で（間で落ちても、届かない・2回届くが起きないように）
+    s.undelivered = undefined;
     if (main && s.parentId === main.id) {
-      this.send(main.id, { text: resultMessage(this.app, r), source: 'result', at: nowIso(), fromSessionId: s.id });
+      store.updateSession(main.id, { queue: [...main.queue, { text: resultMessage(this.app, r), source: 'result', at: nowIso(), fromSessionId: s.id }] });
+      if (flush) this.flushQueue(main.id);
+    } else {
+      store.updateSession(s.id, {}, false);
     }
   }
 

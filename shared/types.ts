@@ -42,6 +42,11 @@ export interface SessionMeta {
   turns: number;
   /** 実行中に届いたメッセージ。ターンが終わったら渡す */
   queue: TurnInput[];
+  /**
+   * 結果をまだメインに渡していないターン（作ったセッションだけ）。ターンを始めるときに付け、結果をメインの待ち行列に積んだら消す。
+   * 起き直したときに残っていたら（再起動・落ちた）、そのターンの結果を作って渡す
+   */
+  undelivered?: number;
   lastError?: string;
   lastCostUsd?: number;
   /** 動かしている頭（無ければ claude）。メインはいつも claude */
