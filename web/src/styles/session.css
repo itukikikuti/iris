@@ -20,12 +20,36 @@
 
 /* ---- ヘッダー ---- */
 
-.session-header {
+/* 題名の行。長い会話でも切り替えや一覧へ戻れるよう、トップバーの下に固定する（スマホの本文を狭めないよう1行だけ） */
+.session-bar {
+  position: sticky;
+  top: var(--topbar-h);
+  z-index: 10;
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   gap: var(--space-2);
-  padding: var(--space-1) 0 var(--space-3);
+  margin: 0 calc(-1 * var(--space-4));
+  padding: var(--space-1) var(--space-4);
+  border-bottom: 1px solid transparent;
+  background: var(--bg);
+  transition: border-color var(--ease);
+}
+
+.session-bar.is-stuck {
+  border-bottom-color: var(--border);
+}
+
+/* 題名の下の情報。本文と一緒に流れる */
+.session-info {
+  padding-bottom: var(--space-3);
   border-bottom: 1px solid var(--border);
+}
+
+@media (max-width: 640px) {
+  .session-bar {
+    padding-top: 2px;
+    padding-bottom: 2px;
+  }
 }
 
 .session-back {
@@ -39,20 +63,22 @@
   color: var(--muted);
 }
 
-.sh-main {
-  flex: 1;
-  min-width: 0;
-}
-
 .sh-title-row {
+  flex: 1;
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 6px var(--space-2);
+  gap: var(--space-2);
+  min-width: 0;
   min-height: var(--control-h);
 }
 
+.sh-title-row > .badge {
+  flex-shrink: 0;
+}
+
 .sh-title {
+  display: flex;
+  min-width: 0;
   margin: 0;
   font-size: var(--fs-xl);
   font-weight: 600;
@@ -122,6 +148,7 @@
   gap: 4px;
   /* 左に出した 8px の分だけ広げる（100% だと、見出しの幅が 8px 狭く測られて短い名前でも省略される） */
   max-width: calc(100% + 8px);
+  min-width: 0;
   min-height: var(--control-h);
   margin: 0 0 0 -8px;
   padding: 0 6px 0 8px;
@@ -156,7 +183,8 @@
     min-height: 36px;
   }
 
-  .sh-more.btn-icon {
+  .sh-more.btn-icon,
+  .session-back.btn-icon {
     width: 36px;
     height: 36px;
   }
@@ -185,9 +213,22 @@
   overflow-wrap: anywhere;
 }
 
-/* メニューの補足つきの項目と、今いる項目（切り替えのメニュー） */
+/* 長い題名は、固定の行では省略されるので、スマホでは全文をここに出す（PC の幅なら省略されない） */
+.sh-fulltitle {
+  display: none;
+}
+
+@media (max-width: 640px) {
+  .sh-fulltitle {
+    display: block;
+  }
+}
+
+/* メニューの補足つきの項目と、今いる項目（切り替えのメニュー）。エージェントが多くても画面に収める */
 .menu:has(.menu-item-desc) {
   max-width: min(340px, calc(100vw - 16px));
+  max-height: calc(100dvh - var(--topbar-h) - 56px);
+  overflow-y: auto;
 }
 
 .menu-item-text {

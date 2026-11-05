@@ -61,6 +61,14 @@ export function App() {
   );
 }
 
+/** トップバーの高さを --topbar-h に入れる（接続の帯が出ると高さが変わる）。画面の上に固定するものが、これの下に並ぶ */
+function trackTopbar(el: HTMLElement) {
+  const root = document.documentElement;
+  const ro = new ResizeObserver(() => root.style.setProperty('--topbar-h', `${el.offsetHeight}px`));
+  ro.observe(el);
+  return () => ro.disconnect();
+}
+
 function Shell() {
   const { data: state, error, online, refetch, isFetching, reconnect } = useAppState();
   const showOffline = useShowOffline(online);
@@ -139,7 +147,7 @@ function Shell() {
 
   return (
     <div className="app">
-      <header className="topbar">
+      <header className="topbar" ref={trackTopbar}>
         <div className="topbar-inner">
           <Link className="brand" href="/" aria-label="iris（メイン）">
             <span className="brand-mark">

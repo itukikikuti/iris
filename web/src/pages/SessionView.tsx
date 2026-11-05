@@ -45,7 +45,7 @@ import { alertDialog, confirmDialog } from "../components/Dialog.tsx";
 import { EffortPicker } from "../components/EffortPicker.tsx";
 import { useSendKey } from "../components/sendKey.ts";
 import { Transcript, type SessionLookup } from "../transcript/Transcript.tsx";
-import { cx, dateTime, leadOf, shortPath } from "../util.ts";
+import { cx, dateTime, leadOf, shortPath, useScrolledPast } from "../util.ts";
 
 type LiveEvent = Extract<ServerEvent, { type: "turn-start" | "session-event" }>;
 
@@ -80,11 +80,9 @@ export function MainPage({ state }: { state: AppState }) {
     );
   return (
     <div className="page session-page">
-      <header className="session-header">
-        <div className="sh-main">
-          <div className="sh-title-row">
-            <LeadSwitcher state={state} title="メイン" />
-          </div>
+      <header className="session-bar">
+        <div className="sh-title-row">
+          <LeadSwitcher state={state} title="メイン" />
         </div>
       </header>
       <ConversationEmpty lead="メイン" />
@@ -219,6 +217,7 @@ export function SessionView({
   const isMain = lead && !meta?.team;
   const [, navigate] = useLocation();
   const [editing, setEditing] = useState(false);
+  const stuck = useScrolledPast(16);
   const [turns, setTurns] = useState<TurnData[] | null>(null);
   const [err, setErr] = useState("");
   const [thinking, setThinking] = useState<number | null>(null);
@@ -377,7 +376,7 @@ export function SessionView({
 
   return (
     <div className="page session-page">
-      <header className="session-header">
+      <header className={cx("session-bar", stuck && "is-stuck")}>
         {!lead && (
           <a
             className="btn btn-ghost btn-icon session-back"
@@ -388,51 +387,15 @@ export function SessionView({
             <ArrowLeft size={18} />
           </a>
         )}
-        <div className="sh-main">
-          <div className="sh-title-row">
-            {lead ? (
-              <LeadSwitcher state={state} currentId={meta.id} title={isMain ? "メイン" : meta.title} />
-            ) : (
-              <h1 className="sh-title">{meta.title}</h1>
-            )}
-            <StatusBadge meta={meta} waiting={!!waiting} />
-          </div>
-          {meta.team && meta.description && (
-            <p className="sh-desc">{meta.description}</p>
+        <div className="sh-title-row">
+          {lead ? (
+            <LeadSwitcher state={state} currentId={meta.id} title={isMain ? "メイン" : meta.title} />
+          ) : (
+            <h1 className="sh-title" title={meta.title}>
+              <span className="truncate">{meta.title}</span>
+            </h1>
           )}
-          <div className="sh-meta">
-            <span className="sh-meta-item" title="モデル">
-              <Sparkles size={13} aria-hidden="true" />
-              <span className="truncate">{model}</span>
-            </span>
-            {device && (
-              <span className="sh-meta-item" title="デバイス">
-                <Monitor size={13} aria-hidden="true" />
-                <span className="truncate">{device}</span>
-              </span>
-            )}
-            <span
-              className="sh-meta-item"
-              title={`作業ディレクトリ: ${meta.cwd || "ホーム"}`}
-            >
-              <Folder size={13} aria-hidden="true" />
-              <span className="truncate mono">
-                {meta.cwd ? shortPath(meta.cwd, 2) : "ホーム"}
-              </span>
-            </span>
-            {!lead && (
-              <span className="sh-meta-item" title="作成日時">
-                <Clock size={13} aria-hidden="true" />
-                <span className="truncate">{dateTime(meta.createdAt)}</span>
-              </span>
-            )}
-            {creator && (
-              <a className="sh-meta-item sh-meta-link" href={creator.href}>
-                <MessageSquare size={13} aria-hidden="true" />
-                <span className="truncate">{creator.name}が作成</span>
-              </a>
-            )}
-          </div>
+          <StatusBadge meta={meta} waiting={!!waiting} />
         </div>
         {meta.team && (
           <MoreMenu
@@ -446,6 +409,47 @@ export function SessionView({
           />
         )}
       </header>
+      <div className="session-info">
+        {!isMain && [...meta.title].length > 12 && (
+          <p className="sh-desc sh-fulltitle">{meta.title}</p>
+        )}
+        {meta.team && meta.description && (
+          <p className="sh-desc">{meta.description}</p>
+        )}
+        <div className="sh-meta">
+          <span className="sh-meta-item" title="モデル">
+            <Sparkles size={13} aria-hidden="true" />
+            <span className="truncate">{model}</span>
+          </span>
+          {device && (
+            <span className="sh-meta-item" title="デバイス">
+              <Monitor size={13} aria-hidden="true" />
+              <span className="truncate">{device}</span>
+            </span>
+          )}
+          <span
+            className="sh-meta-item"
+            title={`作業ディレクトリ: ${meta.cwd || "ホーム"}`}
+          >
+            <Folder size={13} aria-hidden="true" />
+            <span className="truncate mono">
+              {meta.cwd ? shortPath(meta.cwd, 2) : "ホーム"}
+            </span>
+          </span>
+          {!lead && (
+            <span className="sh-meta-item" title="作成日時">
+              <Clock size={13} aria-hidden="true" />
+              <span className="truncate">{dateTime(meta.createdAt)}</span>
+            </span>
+          )}
+          {creator && (
+            <a className="sh-meta-item sh-meta-link" href={creator.href}>
+              <MessageSquare size={13} aria-hidden="true" />
+              <span className="truncate">{creator.name}が作成</span>
+            </a>
+          )}
+        </div>
+      </div>
       {editing && meta.team && (
         <AgentDialog state={state} agent={meta} onClose={() => setEditing(false)} />
       )}

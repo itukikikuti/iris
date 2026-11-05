@@ -26,7 +26,7 @@ import { api } from '../api.ts';
 import { Markdown, copyText, highlight } from '../components/Markdown.tsx';
 import { ZoomImage, isImagePath } from '../components/Images.tsx';
 import { dataAbs, fileRawUrl, fileRoot, filesRoute, formatBytes, routeRel } from '../files.ts';
-import { ago, cx, dateTime, langFromPath } from '../util.ts';
+import { ago, cx, dateTime, langFromPath, useScrolledPast } from '../util.ts';
 
 const parentOf = (rel: string): string => rel.split('/').slice(0, -1).join('/');
 const childOf = (rel: string, name: string): string => (rel ? `${rel}/${name}` : name);
@@ -44,6 +44,7 @@ export function FilesPage() {
   const cur = info.data;
   const rootName = baseName(fileRoot()) || 'iris';
   const title = rel ? baseName(rel) : rootName;
+  const stuck = useScrolledPast(48);
 
   useEffect(() => {
     document.title = `${title} - iris`;
@@ -55,15 +56,26 @@ export function FilesPage() {
   return (
     <div className="page files-page">
       <Breadcrumbs rel={rel} rootName={rootName} />
-      <div className="files-head">
+      <div className={cx('files-head', stuck && 'is-stuck')}>
         {rel && (
           <Link href={filesRoute(parentOf(rel))} className="btn btn-ghost btn-icon files-up" aria-label="上のフォルダ" title="上のフォルダ">
             <ArrowUp size={18} />
           </Link>
         )}
-        <h1 className="page-title files-title">{title}</h1>
-        {cur && <HeadMeta file={cur} />}
+        <h1 className="page-title files-title truncate" title={title}>
+          {title}
+        </h1>
+        {cur && <CopyPath file={cur} />}
       </div>
+      {cur && (
+        <p className="files-info">
+          {cur.kind !== 'dir' && <span className="num">{formatBytes(cur.size)}</span>}
+          {cur.kind !== 'dir' && <span aria-hidden="true"> · </span>}
+          <time dateTime={cur.mtime} title={dateTime(cur.mtime)}>
+            {ago(cur.mtime)}
+          </time>
+        </p>
+      )}
       {info.isLoading && (
         <div className="loading">
           <Loader2 className="spin" size={16} />
@@ -116,35 +128,26 @@ function Breadcrumbs({ rel, rootName }: { rel: string; rootName: string }) {
   );
 }
 
-/** 見出しの右：大きさ・更新日時・パスのコピー */
-function HeadMeta({ file }: { file: FileContent }) {
+/** 見出しの右：パスのコピー */
+function CopyPath({ file }: { file: FileContent }) {
   const [copied, setCopied] = useState(false);
   const abs = dataAbs(file.path);
   return (
-    <div className="files-meta">
-      <span className="files-meta-text">
-        {file.kind !== 'dir' && <span className="num">{formatBytes(file.size)}</span>}
-        {file.kind !== 'dir' && <span aria-hidden="true"> · </span>}
-        <time dateTime={file.mtime} title={dateTime(file.mtime)}>
-          {ago(file.mtime)}
-        </time>
-      </span>
-      <button
-        type="button"
-        className="btn btn-ghost btn-icon btn-sm"
-        aria-label={copied ? 'パスをコピーしました' : 'パスをコピー'}
-        title={copied ? 'コピーしました' : `パスをコピー: ${abs}`}
-        onClick={() =>
-          void copyText(abs).then((ok) => {
-            if (!ok) return;
-            setCopied(true);
-            window.setTimeout(() => setCopied(false), 1600);
-          })
-        }
-      >
-        {copied ? <Check size={15} /> : <Copy size={15} />}
-      </button>
-    </div>
+    <button
+      type="button"
+      className="btn btn-ghost btn-icon btn-sm files-copy"
+      aria-label={copied ? 'パスをコピーしました' : 'パスをコピー'}
+      title={copied ? 'コピーしました' : `パスをコピー: ${abs}`}
+      onClick={() =>
+        void copyText(abs).then((ok) => {
+          if (!ok) return;
+          setCopied(true);
+          window.setTimeout(() => setCopied(false), 1600);
+        })
+      }
+    >
+      {copied ? <Check size={15} /> : <Copy size={15} />}
+    </button>
   );
 }
 

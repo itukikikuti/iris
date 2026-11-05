@@ -1,4 +1,17 @@
+import { useEffect, useState } from 'react';
 import type { AppState } from '../../shared/types.ts';
+
+/** ページを px より下までスクロールしたか（固定した行に区切り線を出すため） */
+export function useScrolledPast(px: number): boolean {
+  const [past, setPast] = useState(false);
+  useEffect(() => {
+    const check = () => setPast(window.scrollY > px);
+    check();
+    window.addEventListener('scroll', check, { passive: true });
+    return () => window.removeEventListener('scroll', check);
+  }, [px]);
+  return past;
+}
 
 export function ago(iso?: string): string {
   if (!iso) return '';

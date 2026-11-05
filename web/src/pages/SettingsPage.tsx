@@ -42,6 +42,7 @@ export function SettingsPage({ state, online }: { state: AppState; online: boole
   const pick = (id: SectionId) => {
     setSection(id);
     savePref('settings-section', id);
+    window.scrollTo(0, 0);
   };
 
   // ナビに出す「要対応」の印

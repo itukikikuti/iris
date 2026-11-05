@@ -9,6 +9,8 @@
  * ================================================================ */
 
 :root {
+  /* トップバーの高さ。画面の上に固定するものの位置に使う（実際の高さは App.tsx が測って入れる。これは測るまでの値） */
+  --topbar-h: calc(53px + env(safe-area-inset-top));
   /* 面 */
   --bg: #f9f9f8;
   --surface: #ffffff;
@@ -2043,6 +2045,10 @@ button.list-row:hover,
 
 /* スマホ: 1 段目にロゴ・使用量・アイコン、2 段目にタブ */
 @media (max-width: 640px) {
+  :root {
+    --topbar-h: calc(87px + env(safe-area-inset-top));
+  }
+
   .topbar-inner {
     flex-wrap: wrap;
     height: auto;

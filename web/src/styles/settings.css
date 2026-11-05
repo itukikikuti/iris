@@ -20,7 +20,7 @@
 
 .settings-nav {
   position: sticky;
-  top: 69px;
+  top: calc(var(--topbar-h) + var(--space-4));
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -128,19 +128,21 @@
     margin-bottom: var(--space-3);
   }
 
+  /* グリッドのままだと、タブが自分の行の中でしか固定されない */
   .settings-layout {
-    grid-template-columns: minmax(0, 1fr);
-    gap: var(--space-4);
+    display: block;
   }
 
-  /* 上の横スクロールタブ */
+  /* 上の横スクロールタブ。長いセクションでも切り替えられるよう、トップバーの下に固定する */
   .settings-nav {
-    position: static;
+    top: var(--topbar-h);
+    z-index: 10;
     flex-direction: row;
     gap: var(--space-1);
-    margin: 0 calc(-1 * var(--space-4));
-    padding: 0 var(--space-4) var(--space-2);
+    margin: 0 calc(-1 * var(--space-4)) var(--space-4);
+    padding: var(--space-1) var(--space-4) var(--space-2);
     border-bottom: 1px solid var(--border);
+    background: var(--bg);
     overflow-x: auto;
     scrollbar-width: none;
   }
