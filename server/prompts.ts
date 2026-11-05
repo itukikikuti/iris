@@ -9,9 +9,11 @@ import type { App } from './app.ts';
 import { APP_DIR } from './config.ts';
 import { mainDir } from './folder.ts';
 
-/** 画像を画面に見せる書き方。base は相対パスを数える場所 */
-const imageRule = (base: string): string =>
-  `- 画像を見せるときは、その場所をそのまま \`![説明](パス)\` と書く（絶対パスか、${base}からの相対パス。submit_result やほかのセッションに渡す文では絶対パス。空白を含むパスは <> で囲む）。秘密の置き場所（~/.ssh、~/.config、~/.iris/plugins など）や /tmp の画像は表示されないので、先にホームの中（作業ディレクトリなど）に置く。\n`;
+/** 画像やファイルを画面に見せる書き方（画面に出せるのは、データの置き場所の中だけ。秘密の置き場所は除く） */
+const showRule = (app: App, work: boolean): string => {
+  const d = app.config.dataDir;
+  return `- 画像やファイルを見せるときは、${d} の中に置いて、絶対パスで \`![説明](パス)\` / \`[名前](パス)\` と書く（空白を含むパスは <> で囲む）。${work ? `作業ディレクトリが ${d} の外なら、見せたいものは ${path.join(d, 'files')}/ などにコピーしてから書く。` : ''}\n`;
+};
 
 /** メインセッション */
 export function mainAppend(app: App): string {
@@ -21,7 +23,7 @@ export function mainAppend(app: App): string {
 - 使える道具は、Web の検索と取得、ファイルの道具（読む・書く・直す・探す）、iris の道具だけ。
 - 専用フォルダ ${dir} がある。自由に使ってよい。ファイルの道具で扱えるのはこのフォルダの中だけ。
 - 実際の作業は、start_session で新しいセッションを作って頼む。セッションがターンを終えるたびに、その結果がこの会話に届く。続きを頼むときは send_to_session。
-${imageRule(`ワークスペース（${dir}）`)}`;
+${showRule(app, false)}`;
 }
 
 /** メインの会話を圧縮（要約）するときの指示を置く場所。人ごとの中身（呼び名・人格・機器など）なので、ソースではなくデータの側に置く */
@@ -44,7 +46,7 @@ export function workAppend(app: App, device?: Device): string {
 - iris 自身のソースコードは ${APP_DIR}（git のリポジトリ）。直したら、人が設定画面の「再起動」ボタンで反映する（押したあとも、確認が通って、動いているセッションが区切りになるまでは入り口が起き直らない）。GitHub へは git push や gh で送れる。`;
   const images = device
     ? '- このセッションのファイルは iris とは別の機械にあるので、画像を iris の画面に表示することはできない。\n'
-    : imageRule('作業ディレクトリ');
+    : showRule(app, true);
   return `# iris
 
 - このセッションは、iris のメインセッションに頼まれて動いている。

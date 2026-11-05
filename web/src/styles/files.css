@@ -1,0 +1,263 @@
+/* ================================================================
+ * ファイル画面（見るだけ）
+ * ================================================================ */
+
+/* 4 つ目のタブ（ファイル）も虹の波に並べる */
+.nav-item:nth-of-type(4) {
+  --rainbow-delay: -2.55s;
+}
+
+/* タブが 4 つになり、本文の幅（820px）では使用量が隠れるので、広い画面では上の帯だけ広げる */
+@media (min-width: 1100px) {
+  .topbar-inner {
+    max-width: 1040px;
+  }
+}
+
+/* ---- パンくず ---- */
+.crumbs {
+  margin: var(--space-1) 0 0;
+  min-width: 0;
+}
+
+.crumbs ol {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--fs-sm);
+  line-height: 1.4;
+}
+
+.crumbs li {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.crumb {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 28px;
+  padding: 0 6px;
+  border-radius: var(--radius-sm);
+  color: var(--muted);
+  text-decoration: none;
+  overflow-wrap: anywhere;
+  transition:
+    background-color var(--ease),
+    color var(--ease);
+}
+
+.crumbs li:first-child .crumb {
+  margin-left: -6px;
+}
+
+a.crumb:hover {
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+a.crumb:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.crumb[aria-current='page'] {
+  color: var(--text);
+  font-weight: 500;
+}
+
+.crumb svg {
+  flex-shrink: 0;
+}
+
+.crumb-sep {
+  flex-shrink: 0;
+  color: var(--faint);
+}
+
+/* ---- 見出し（上へ・名前・大きさと更新日時・パスのコピー） ---- */
+.files-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-2);
+  margin: var(--space-1) 0 var(--space-4);
+}
+
+.files-up {
+  flex-shrink: 0;
+  margin-left: -6px;
+}
+
+.files-title.page-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.files-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  margin-left: auto;
+  color: var(--muted);
+  font-size: var(--fs-sm);
+  white-space: nowrap;
+}
+
+/* ---- フォルダの中身 ---- */
+.files-row.list-row {
+  min-height: 48px;
+  padding-top: 10px;
+  padding-bottom: 10px;
+}
+
+.files-row .list-row-title {
+  font-weight: 400;
+}
+
+.files-row.is-dir .list-row-title {
+  font-weight: 500;
+}
+
+.files-row.is-dir .list-row-icon {
+  color: var(--text);
+}
+
+.files-row:focus-visible {
+  outline: none;
+  box-shadow: inset var(--focus-ring);
+}
+
+.files-row-side {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  flex-shrink: 0;
+  color: var(--muted);
+  font-size: var(--fs-sm);
+  white-space: nowrap;
+}
+
+.files-row-side .num {
+  min-width: 4.5em;
+  text-align: right;
+}
+
+.files-more {
+  margin-top: var(--space-2);
+}
+
+/* スマホ: 右側は大きさだけにして、名前の幅を空ける（更新日時は見出しで見られる） */
+@media (max-width: 520px) {
+  .files-row-side time {
+    display: none;
+  }
+
+  .files-row.is-dir .files-row-side {
+    display: none;
+  }
+
+  .files-row-side .num {
+    min-width: 0;
+  }
+}
+
+/* ---- ファイルの中身 ---- */
+.files-doc.card {
+  padding: var(--space-5) var(--space-6);
+}
+
+.files-doc .md {
+  font-size: var(--fs-md);
+  line-height: 1.7;
+}
+
+.files-image.card {
+  display: flex;
+  justify-content: center;
+  padding: var(--space-4);
+  background: var(--surface-2);
+}
+
+.files-image .zoom-img {
+  max-width: 100%;
+}
+
+.files-image .zoom-img img {
+  max-width: 100%;
+  max-height: min(70vh, 720px);
+  object-fit: contain;
+  background: var(--surface);
+}
+
+.files-code.code-block {
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--code-bg);
+}
+
+.files-code pre.code {
+  margin: 0;
+  padding: var(--space-3) var(--space-4);
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  font-size: 12.5px;
+  tab-size: 4;
+}
+
+.files-code pre.code.wrap {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.files-code-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.files-code-actions .code-copy {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 32px;
+}
+
+.files-code-actions .code-copy[aria-pressed='true'] {
+  background: var(--surface-3);
+  color: var(--text);
+}
+
+.files-unviewable.empty-state {
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius-md);
+}
+
+@media (max-width: 640px) {
+  .files-doc.card {
+    padding: var(--space-4);
+  }
+
+  .files-image.card {
+    padding: var(--space-2);
+  }
+
+  .files-code pre.code {
+    padding: var(--space-3);
+  }
+}
+
+/* 会話の中の、ファイル画面へのリンク（見た目は普通のリンク。押すとファイル画面で開く） */
+.md a.file-link {
+  overflow-wrap: anywhere;
+}

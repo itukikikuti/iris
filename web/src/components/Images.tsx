@@ -4,6 +4,7 @@
 
 import { createContext, useContext, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { ExternalLink, X } from 'lucide-react';
+import { withToken } from '../files.ts';
 
 /** いま表示しているメッセージのセッション（画像の相対パス・絶対パスを、このセッションの画像として読む） */
 export const ImageScope = createContext<string | undefined>(undefined);
@@ -17,7 +18,7 @@ export const isImagePath = (p: string): boolean => IMAGE_EXT.test(p);
 
 /** セッションの画像の URL */
 export const sessionImageUrl = (sessionId: string, path: string): string =>
-  `/api/sessions/${encodeURIComponent(sessionId)}/image?path=${encodeURIComponent(path)}`;
+  withToken(`/api/sessions/${encodeURIComponent(sessionId)}/image?path=${encodeURIComponent(path)}`);
 
 /** そのまま読める URL か（外の画像・埋め込み・iris の API） */
 const isDirectSrc = (src: string): boolean => /^(?:https?:|data:|blob:|\/\/|\/api\/)/i.test(src);

@@ -1,6 +1,7 @@
 import type { AppState, ServerEvent, SessionMeta } from '../shared/types.ts';
 import type { Config } from './config.ts';
 import { mainDir } from './folder.ts';
+import { HIDDEN_ENTRIES } from './files.ts';
 import { irisDevice } from './devices.ts';
 import { McpHttp } from './mcp-http.ts';
 import { Plugins } from './plugins.ts';
@@ -49,6 +50,7 @@ export class App {
     return {
       main: main && slim(main),
       mainDir: mainDir(config),
+      files: { root: config.dataDir, hidden: HIDDEN_ENTRIES },
       sessions,
       devices: [irisDevice(config), ...store.devices],
       results: store.results.filter((r) => shown.has(r.sessionId)),

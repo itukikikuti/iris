@@ -18,7 +18,8 @@ import { callSettings, createRealtimeSession, loadAsr, setOpenAiKey, speakable, 
 import { answerResult, finishTodo } from './tools.ts';
 import { checkBody } from './self.ts';
 import { MAX_UPLOAD_BYTES, checkFiles, saveUpload, withAttachments } from './uploads.ts';
-import { IMAGE_TYPES, ImageError, imageHeaders, resolveImage } from './images.ts';
+import { IMAGE_TYPES, imageHeaders, resolveImage } from './images.ts';
+import { FileError, listDir, rawImage, readFileContent } from './files.ts';
 
 /** 合言葉を、かかる時間で中身が漏れない形で比べる */
 function sameSecret(given: string | undefined, secret: string): boolean {
@@ -285,7 +286,7 @@ export function startHttp(app: App): void {
   });
 
   // セッションの画像。path はファイルの絶対パスか、作業ディレクトリ（メインはワークスペース）からの相対パス。
-  // 画面の Markdown の `![説明](パス)` は、ここを指す URL に直して読む。出せる場所は images.ts が決める
+  // 画面の Markdown の `![説明](パス)` は、ここを指す URL に直して読む。出せる場所は files.ts が決める（ファイル画面と同じ）
   api.get('/sessions/:id/image', async (c) => {
     const s = app.store.session(c.req.param('id'));
     if (!s) return c.json({ error: 'セッションが見つかりません' }, 404);
@@ -293,8 +294,44 @@ export function startHttp(app: App): void {
       const { file, type } = resolveImage(app, s, c.req.query('path') ?? '');
       return c.body(new Uint8Array(await readFile(file)), 200, imageHeaders(type, path.basename(file)));
     } catch (e) {
-      if (e instanceof ImageError) return c.json({ error: e.message }, e.status);
+      if (e instanceof FileError) return c.json({ error: e.message }, e.status);
       return c.json({ error: '画像を読み込めませんでした' }, 404);
+    }
+  });
+
+  // ファイル画面（見るだけ）。path はデータの置き場所からの相対パスか絶対パス。見られる範囲は files.ts が決める。
+  // 中身は JSON の文字列で返し、HTML としてブラウザに解釈させない（直接開かれても動かないよう CSP sandbox・nosniff も付ける）
+  const fsHeaders = {
+    'X-Content-Type-Options': 'nosniff',
+    'Content-Security-Policy': "default-src 'none'; sandbox",
+    'Cross-Origin-Resource-Policy': 'same-origin',
+    'Cache-Control': 'private, no-cache',
+  };
+  const fsFail = (e: unknown) => {
+    const err = e instanceof FileError ? e : new FileError(404, '読み込めませんでした');
+    return new Response(JSON.stringify({ error: err.message }), { status: err.status, headers: { ...fsHeaders, 'Content-Type': 'application/json' } });
+  };
+  api.get('/fs/list', (c) => {
+    try {
+      return c.json(listDir(app.config, c.req.query('path') ?? ''), 200, fsHeaders);
+    } catch (e) {
+      return fsFail(e);
+    }
+  });
+  api.get('/fs/read', (c) => {
+    try {
+      return c.json(readFileContent(app.config, c.req.query('path') ?? ''), 200, fsHeaders);
+    } catch (e) {
+      return fsFail(e);
+    }
+  });
+  // 画像だけ、そのままの形で返す（<img> で読む）。ほかの種類は返さない
+  api.get('/fs/raw', async (c) => {
+    try {
+      const { file, type } = rawImage(app.config, c.req.query('path') ?? '');
+      return c.body(new Uint8Array(await readFile(file)), 200, imageHeaders(type, path.basename(file)));
+    } catch (e) {
+      return fsFail(e);
     }
   });
 

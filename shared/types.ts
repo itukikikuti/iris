@@ -284,6 +284,8 @@ export interface AppState {
   main?: SessionMeta;
   /** メインの専用フォルダ */
   mainDir: string;
+  /** ファイル画面で見られる範囲。root: データの置き場所（絶対パス）/ hidden: その直下で見せないもの */
+  files: { root: string; hidden: string[] };
   /** メインが作ったセッション */
   sessions: SessionMeta[];
   devices: Device[];
@@ -295,6 +297,36 @@ export interface AppState {
   usage?: Record<string, UsageSnapshot>;
   /** 再起動の予定（設定画面の「再起動」ボタン）。決まっていなければ無し */
   restart?: { reason: string; active: number; queued: number };
+}
+
+/** ファイル画面のフォルダの1件 */
+export interface FileEntry {
+  name: string;
+  dir: boolean;
+  /** ファイルのときだけ（バイト） */
+  size?: number;
+  mtime: string;
+}
+
+/** ファイル画面のフォルダ（GET /api/fs/list の答え）。path はデータの置き場所からの相対パス（置き場所そのものは ''） */
+export interface FileListing {
+  path: string;
+  entries: FileEntry[];
+  /** 多すぎて一部だけ */
+  truncated?: boolean;
+}
+
+/**
+ * ファイル画面のファイル（GET /api/fs/read の答え）。
+ * markdown / text は text に中身。image は GET /api/fs/raw で読む。binary / large は中身なし（画面はサイズだけ出す）。dir はフォルダ（中身は GET /api/fs/list）
+ */
+export interface FileContent {
+  path: string;
+  name: string;
+  size: number;
+  mtime: string;
+  kind: 'markdown' | 'text' | 'image' | 'binary' | 'large' | 'dir';
+  text?: string;
 }
 
 export type ServerEvent =

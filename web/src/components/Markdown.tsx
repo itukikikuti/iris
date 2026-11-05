@@ -3,6 +3,7 @@ import { Marked } from 'marked';
 import DOMPurify from 'dompurify';
 import hljs from 'highlight.js/lib/common';
 import { openLightbox, scopedImageSrc, useImageScope } from './Images.tsx';
+import { fileImageSrc, fileLinkHref, sessionBase } from '../files.ts';
 
 const escapeHtml = (s: string) =>
   s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -67,15 +68,28 @@ export async function copyText(text: string): Promise<boolean> {
   return ok;
 }
 
-/** Markdown を安全な HTML にする。画像は、そのセッションの画像の URL に直す */
-function render(text: string, scope: string | undefined): string {
+/**
+ * Markdown を安全な HTML にする。
+ * 画像は、そのセッションの画像の URL に直す（fileDir があれば、ファイル画面の .md として、そのフォルダから数える）。
+ * iris のデータの中のファイルへのリンクは、ファイル画面へのリンクに直す（範囲の外・URL はそのまま）
+ */
+function render(text: string, scope: string | undefined, fileDir: string | undefined): string {
   const html = DOMPurify.sanitize(md.parse(text ?? '', { async: false }) as string);
-  if (!html.includes('<img')) return html;
+  if (!html.includes('<img') && !html.includes('<a')) return html;
   // 読み込みの始まらない別の文書の上で直す
   const doc = new DOMParser().parseFromString(`<body>${html}</body>`, 'text/html');
+  const base = fileDir ?? sessionBase(scope);
+  doc.querySelectorAll('a[href]').forEach((a) => {
+    const to = fileLinkHref(a.getAttribute('href') ?? '', base);
+    if (!to) return;
+    a.setAttribute('href', to);
+    a.removeAttribute('target');
+    a.removeAttribute('rel');
+    a.classList.add('file-link');
+  });
   doc.querySelectorAll('img').forEach((img) => {
     const src = img.getAttribute('src') ?? '';
-    img.setAttribute('src', scopedImageSrc(src, scope));
+    img.setAttribute('src', fileDir ? fileImageSrc(src, fileDir) : scopedImageSrc(src, scope));
     img.setAttribute('loading', 'lazy');
     img.setAttribute('decoding', 'async');
     // 読めなかったときに出すため、元の書き方を残す
@@ -116,11 +130,11 @@ function onMdClick(e: MouseEvent<HTMLDivElement>) {
   });
 }
 
-/** scope はそのメッセージのセッション。省略すると、まわりの ImageScope のセッション */
-export function Markdown({ text, className, scope }: { text: string; className?: string; scope?: string }) {
+/** scope はそのメッセージのセッション。省略すると、まわりの ImageScope のセッション。fileDir はファイル画面の .md のフォルダ（絶対パス） */
+export function Markdown({ text, className, scope, fileDir }: { text: string; className?: string; scope?: string; fileDir?: string }) {
   const ctx = useImageScope();
   const sid = scope ?? ctx;
-  const html = useMemo(() => render(text, sid), [text, sid]);
+  const html = useMemo(() => render(text, sid, fileDir), [text, sid, fileDir]);
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const el = ref.current;

@@ -8,6 +8,7 @@ import './styles/session.css';
 import './styles/tasks.css';
 import './styles/settings.css';
 import './styles/call.css';
+import './styles/files.css';
 import { installGlobalLog } from './clientLog.ts';
 
 installGlobalLog();

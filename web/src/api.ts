@@ -4,6 +4,8 @@ import type {
   CheckResult,
   Device,
   EffortLevel,
+  FileContent,
+  FileListing,
   LoginState,
   ModelChoice,
   ModelSetting,
@@ -54,6 +56,8 @@ export async function uploadFile(file: File): Promise<UploadedFile> {
 
 export const api = {
   state: () => req<AppState>('GET', '/api/state'),
+  fsRead: (path: string) => req<FileContent>('GET', `/api/fs/read?path=${encodeURIComponent(path)}`),
+  fsList: (path: string) => req<FileListing>('GET', `/api/fs/list?path=${encodeURIComponent(path)}`),
   transcript: (id: string) => req<{ session: SessionMeta; turns: TurnData[] }>('GET', `/api/sessions/${id}/transcript`),
   sendMain: (text: string, files?: string[]) =>
     req<{ result: 'started' | 'queued' }>('POST', '/api/main/message', { text, files }),

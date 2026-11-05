@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, Route, Router, Switch, useLocation } from 'wouter';
 import { useHashLocation } from 'wouter/use-hash-location';
-import { Eye, EyeOff, Inbox, Layers, Loader2, MessageSquare, Phone, RefreshCw, Settings as SettingsIcon, CircleAlert } from 'lucide-react';
+import { Eye, EyeOff, FolderOpen, Inbox, Layers, Loader2, MessageSquare, Phone, RefreshCw, Settings as SettingsIcon, CircleAlert } from 'lucide-react';
 import type { UsageSnapshot, UsageWindow } from '../../shared/types.ts';
 import { UnauthorizedError, api, connectEvents, getToken, onServerEvent, reconnectEvents, setToken } from './api.ts';
 import { MainPage, SessionView } from './pages/SessionView.tsx';
@@ -11,6 +11,8 @@ import { SessionsPage } from './pages/SessionsPage.tsx';
 import { CallPage } from './pages/CallPage.tsx';
 import { SettingsPage } from './pages/SettingsPage.tsx';
 import { TasksPage } from './pages/TasksPage.tsx';
+import { FilesPage } from './pages/FilesPage.tsx';
+import { setFileRoots } from './files.ts';
 import { DialogHost } from './components/Dialog.tsx';
 import { LightboxHost } from './components/Images.tsx';
 import { ago, cx, usageLevel, usageWindowLabel } from './util.ts';
@@ -122,6 +124,8 @@ function Shell() {
     );
   }
 
+  // Markdown の中のファイルへのリンクを、ファイル画面へのリンクに直すため（描く前に覚えさせる）
+  setFileRoots(state);
   const usage = Object.entries(state.usage ?? {}).filter(([, u]) => u.session || u.week);
   const nav = (href: string, active: boolean, icon: React.ReactNode, label: string, extra?: React.ReactNode) => (
     <Link href={href} className={cx('nav-item', active && 'active')} aria-current={active ? 'page' : undefined}>
@@ -179,6 +183,7 @@ function Shell() {
                 </span>
               ),
             )}
+            {nav('/files', location === '/files' || location.startsWith('/files/'), <FolderOpen size={16} />, 'ファイル')}
           </nav>
           <div className="topbar-actions">
             {usage.length > 0 && (
@@ -230,6 +235,9 @@ function Shell() {
           </Route>
           <Route path="/settings">
             <SettingsPage state={state} online={online} />
+          </Route>
+          <Route path="/files/*?">
+            <FilesPage />
           </Route>
           <Route path="/tasks">
             <TasksPage state={state} />
