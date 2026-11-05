@@ -5,10 +5,14 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { useLocation } from "wouter";
 import { ModelSelect } from "../components/ModelSelect.tsx";
+import { AgentDialog } from "../components/AgentDialog.tsx";
+import { MoreMenu, type MenuItem } from "../components/Menu.tsx";
 import {
   ArrowLeft,
   ArrowUp,
+  ChevronDown,
   ChevronRight,
   CircleAlert,
   Clock,
@@ -17,9 +21,12 @@ import {
   MessageCircleQuestion,
   MessageSquare,
   Monitor,
+  Pencil,
+  Plus,
   SearchX,
   Sparkles,
   Square,
+  Trash2,
 } from "lucide-react";
 import {
   IRIS_DEVICE_ID,
@@ -38,7 +45,7 @@ import { alertDialog, confirmDialog } from "../components/Dialog.tsx";
 import { EffortPicker } from "../components/EffortPicker.tsx";
 import { useSendKey } from "../components/sendKey.ts";
 import { Transcript, type SessionLookup } from "../transcript/Transcript.tsx";
-import { cx, dateTime, shortPath } from "../util.ts";
+import { cx, dateTime, leadOf, shortPath } from "../util.ts";
 
 type LiveEvent = Extract<ServerEvent, { type: "turn-start" | "session-event" }>;
 
@@ -69,24 +76,87 @@ function applyEvent(list: TurnData[], ev: LiveEvent): TurnData[] {
 export function MainPage({ state }: { state: AppState }) {
   if (state.main)
     return (
-      <SessionView key={state.main.id} id={state.main.id} state={state} main />
+      <SessionView key={state.main.id} id={state.main.id} state={state} lead />
     );
   return (
     <div className="page session-page">
       <header className="session-header">
         <div className="sh-main">
           <div className="sh-title-row">
-            <h1 className="sh-title">メイン</h1>
+            <LeadSwitcher state={state} title="メイン" />
           </div>
         </div>
       </header>
-      <ConversationEmpty main />
+      <ConversationEmpty lead="メイン" />
       <ReplyBar sessionId={null} running={false} />
     </div>
   );
 }
 
-function ConversationEmpty({ main }: { main: boolean }) {
+/**
+ * メインとエージェントの切り替え（会話の見出し）。メイン・エージェントの一覧と「エージェントを追加」を出す。
+ * currentId が無ければメイン（まだ作っていないときも）
+ */
+function LeadSwitcher({
+  state,
+  currentId,
+  title,
+}: {
+  state: AppState;
+  currentId?: string;
+  title: string;
+}) {
+  const [, navigate] = useLocation();
+  const [adding, setAdding] = useState(false);
+  const icon = (s?: SessionMeta) =>
+    s?.status === "running" ? (
+      <span className="lead-running" role="img" aria-label="実行中" title="実行中">
+        <span className="pulse-dot" />
+      </span>
+    ) : (
+      <MessageSquare size={16} aria-hidden="true" />
+    );
+  const isMain = !currentId || currentId === state.main?.id;
+  const items: MenuItem[] = [
+    { label: "メイン", icon: icon(state.main), current: isMain, onSelect: () => navigate("/") },
+    ...(state.teams ?? []).map((t) => ({
+      label: t.title,
+      desc: t.description,
+      icon: icon(t),
+      current: t.id === currentId,
+      onSelect: () => navigate(`/agents/${t.id}`),
+    })),
+    "separator",
+    { label: "エージェントを追加", icon: <Plus size={16} aria-hidden="true" />, onSelect: () => setAdding(true) },
+  ];
+  return (
+    <>
+      <h1 className="sh-title">
+        <MoreMenu
+          label="メインとエージェント"
+          items={items}
+          align="start"
+          buttonClassName="lead-switch"
+          button={
+            <>
+              <span className="truncate">{title}</span>
+              <ChevronDown size={16} aria-hidden="true" />
+            </>
+          }
+        />
+      </h1>
+      {adding && (
+        <AgentDialog
+          state={state}
+          onClose={() => setAdding(false)}
+          onSaved={(s) => navigate(`/agents/${s.id}`)}
+        />
+      )}
+    </>
+  );
+}
+
+function ConversationEmpty({ lead }: { lead?: string }) {
   return (
     <div className="empty-state session-empty">
       <div className="empty-state-icon">
@@ -94,8 +164,8 @@ function ConversationEmpty({ main }: { main: boolean }) {
       </div>
       <p className="empty-state-title">メッセージはまだありません</p>
       <p className="empty-state-desc">
-        {main
-          ? "メインに依頼したいことを入力してください。"
+        {lead
+          ? `${lead}に依頼したいことを入力してください。`
           : "メッセージを送信すると、ここにやり取りが表示されます。"}
       </p>
     </div>
@@ -133,16 +203,22 @@ function StatusBadge({
   return <span className="badge badge-neutral">待機中</span>;
 }
 
+/** セッションの会話。lead ならメインかエージェント（/ と /agents/:id）、そうでなければ作ったセッション（/sessions/:id） */
 export function SessionView({
   id,
   state,
-  main = false,
+  lead = false,
 }: {
   id: string;
   state: AppState;
-  main?: boolean;
+  lead?: boolean;
 }) {
-  const meta = main ? state.main : state.sessions.find((s) => s.id === id);
+  const meta = lead
+    ? [state.main, ...(state.teams ?? [])].find((s) => s?.id === id)
+    : state.sessions.find((s) => s.id === id);
+  const isMain = lead && !meta?.team;
+  const [, navigate] = useLocation();
+  const [editing, setEditing] = useState(false);
   const [turns, setTurns] = useState<TurnData[] | null>(null);
   const [err, setErr] = useState("");
   const [thinking, setThinking] = useState<number | null>(null);
@@ -227,15 +303,15 @@ export function SessionView({
   if (!meta) {
     return (
       <div className="page session-page">
-        <a className="btn btn-ghost btn-sm session-back-link" href="#/sessions">
+        <a className="btn btn-ghost btn-sm session-back-link" href={lead ? "#/" : "#/sessions"}>
           <ArrowLeft size={16} aria-hidden="true" />
-          セッション一覧
+          {lead ? "メイン" : "セッション一覧"}
         </a>
         <div className="empty-state">
           <div className="empty-state-icon">
             <SearchX size={22} aria-hidden="true" />
           </div>
-          <p className="empty-state-title">セッションが見つかりません</p>
+          <p className="empty-state-title">{lead ? "エージェントが見つかりません" : "セッションが見つかりません"}</p>
           <p className="empty-state-desc">
             {err || "削除されたか、URL が間違っている可能性があります。"}
           </p>
@@ -249,8 +325,8 @@ export function SessionView({
   const model = modelInfo?.label ?? meta.modelId;
   // エフォートを選べるのは、そう決めているプロバイダーのモデル（Claude・Codex）
   const isClaude = modelInfo?.effort ?? false;
-  const fromMain =
-    !main && meta.parentId !== undefined && meta.parentId === state.main?.id;
+  // 作ったメインかエージェント（画面や外から作ったもの・消したエージェントの分は無し）
+  const creator = lead ? undefined : leadOf(state, meta.parentId);
   const latest = state.results.find((r) => r.sessionId === meta.id);
   const waiting =
     latest && latest.kind === "question" && !latest.seen && !running
@@ -259,10 +335,12 @@ export function SessionView({
   const deviceId = meta.deviceId ?? IRIS_DEVICE_ID;
   const device =
     state.devices.find((d) => d.id === deviceId)?.label ?? meta.deviceId;
-  const lookup: SessionLookup = (sid) =>
-    sid === state.main?.id
-      ? { title: "メイン", main: true }
+  const lookup: SessionLookup = (sid) => {
+    const l = leadOf(state, sid);
+    return l
+      ? { title: l.name, main: true, href: l.href }
       : state.sessions.find((s) => s.id === sid);
+  };
   const lastTurn = turns?.[turns.length - 1];
   const runningSince = lastTurn?.input.at || meta.updatedAt;
 
@@ -281,10 +359,26 @@ export function SessionView({
       .catch((e) => alertDialog({ title: "停止できませんでした", body: (e as Error).message }));
   };
 
+  const remove = async () => {
+    const ok = await confirmDialog({
+      title: `エージェント「${meta.title}」を削除しますか？`,
+      body: "会話の記録とワークスペースは残ります。作成したセッションの結果は、タスクにだけ表示されます。",
+      confirmLabel: "削除",
+      danger: true,
+    });
+    if (!ok) return;
+    try {
+      await api.deleteTeam(meta.id);
+      navigate("/");
+    } catch (e) {
+      await alertDialog({ title: "削除できませんでした", body: (e as Error).message });
+    }
+  };
+
   return (
     <div className="page session-page">
       <header className="session-header">
-        {!main && (
+        {!lead && (
           <a
             className="btn btn-ghost btn-icon session-back"
             href="#/sessions"
@@ -296,9 +390,16 @@ export function SessionView({
         )}
         <div className="sh-main">
           <div className="sh-title-row">
-            <h1 className="sh-title">{main ? "メイン" : meta.title}</h1>
+            {lead ? (
+              <LeadSwitcher state={state} currentId={meta.id} title={isMain ? "メイン" : meta.title} />
+            ) : (
+              <h1 className="sh-title">{meta.title}</h1>
+            )}
             <StatusBadge meta={meta} waiting={!!waiting} />
           </div>
+          {meta.team && meta.description && (
+            <p className="sh-desc">{meta.description}</p>
+          )}
           <div className="sh-meta">
             <span className="sh-meta-item" title="モデル">
               <Sparkles size={13} aria-hidden="true" />
@@ -319,21 +420,35 @@ export function SessionView({
                 {meta.cwd ? shortPath(meta.cwd, 2) : "ホーム"}
               </span>
             </span>
-            {!main && (
+            {!lead && (
               <span className="sh-meta-item" title="作成日時">
                 <Clock size={13} aria-hidden="true" />
                 <span className="truncate">{dateTime(meta.createdAt)}</span>
               </span>
             )}
-            {fromMain && (
-              <a className="sh-meta-item sh-meta-link" href="#/">
+            {creator && (
+              <a className="sh-meta-item sh-meta-link" href={creator.href}>
                 <MessageSquare size={13} aria-hidden="true" />
-                メインが作成
+                <span className="truncate">{creator.name}が作成</span>
               </a>
             )}
           </div>
         </div>
+        {meta.team && (
+          <MoreMenu
+            label={`${meta.title} の操作`}
+            buttonClassName="btn btn-ghost btn-icon sh-more"
+            items={[
+              { label: "役割を編集", icon: <Pencil size={16} aria-hidden="true" />, onSelect: () => setEditing(true) },
+              "separator",
+              { label: "削除", icon: <Trash2 size={16} aria-hidden="true" />, danger: true, onSelect: () => void remove() },
+            ]}
+          />
+        )}
       </header>
+      {editing && meta.team && (
+        <AgentDialog state={state} agent={meta} onClose={() => setEditing(false)} />
+      )}
 
       {waiting && (
         <a className="waiting-banner" href="#/tasks">
@@ -368,7 +483,7 @@ export function SessionView({
         </div>
       )}
       {turns && turns.length === 0 && meta.queue.length === 0 && !running && (
-        <ConversationEmpty main={main} />
+        <ConversationEmpty lead={lead ? (isMain ? "メイン" : meta.title) : undefined} />
       )}
       {turns && (
         <Transcript turns={turns} running={running} lookup={lookup} sessionId={meta.id} />
@@ -407,7 +522,8 @@ export function SessionView({
       )}
 
       <ReplyBar
-        sessionId={main ? null : meta.id}
+        sessionId={isMain ? null : meta.id}
+        placeholder={meta.team ? `${meta.title}へのメッセージ` : undefined}
         running={running}
         status={
           running ? (
@@ -422,7 +538,7 @@ export function SessionView({
           <ReplyTools
             state={state}
             meta={meta}
-            main={main}
+            lead={lead}
             showEffort={isClaude}
           />
         }
@@ -481,19 +597,19 @@ function RunStatus({
   );
 }
 
-/** 入力欄のツールバーに置く、モデル（メインだけ切り替え可）とエフォートの選択 */
+/** 入力欄のツールバーに置く、モデル（メイン・エージェントと Claude のセッションは切り替え可）とエフォートの選択 */
 function ReplyTools({
   state,
   meta,
-  main,
+  lead,
   showEffort,
 }: {
   state: AppState;
   meta: SessionMeta;
-  main: boolean;
+  lead: boolean;
   showEffort: boolean;
 }) {
-  const canPick = main || meta.head === "claude";
+  const canPick = lead || meta.head === "claude";
   const current = state.models.find((m) => m.id === meta.modelId);
   const claudeModels = state.models.filter((m) => m.head === "claude");
   if (!canPick && !showEffort) return null;
@@ -506,7 +622,7 @@ function ReplyTools({
           configured={claudeModels}
           current={current}
           onPick={(m) =>
-            void (main
+            void (lead && !meta.team
               ? api.setMainClaudeModel(m)
               : api.setSessionClaudeModel(meta.id, m)
             ).catch((e) => alertDialog({ title: "モデルを変更できませんでした", body: (e as Error).message }))
@@ -535,11 +651,14 @@ function ReplyBar({
   running,
   tools,
   status,
+  placeholder,
 }: {
   sessionId: string | null;
   running: boolean;
   tools?: ReactNode;
   status?: ReactNode;
+  /** 止まっているときの入力欄の案内（無ければ「メッセージを入力」、メインは「メインへのメッセージ」） */
+  placeholder?: string;
 }) {
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
@@ -598,9 +717,8 @@ function ReplyBar({
           placeholder={
             running
               ? "メッセージを入力（処理の完了後に送信）"
-              : sessionId
-                ? "メッセージを入力"
-                : "メインへのメッセージ"
+              : placeholder ??
+                (sessionId ? "メッセージを入力" : "メインへのメッセージ")
           }
           onChange={(e) => setText(e.target.value)}
           {...sendKey}

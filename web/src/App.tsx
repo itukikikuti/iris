@@ -70,14 +70,16 @@ function Shell() {
     (state?.results.filter((r) => r.kind === 'question' && !r.seen).length ?? 0) +
     (state?.todos.filter((t) => t.status === 'open').length ?? 0);
   const runningCount = state?.sessions.filter((s) => s.status === 'running').length ?? 0;
-  const mainRunning = state?.main?.status === 'running';
+  // メインの欄はエージェントの会話も含む（どれかが動いていれば点を出す）
+  const mainRunning = state?.main?.status === 'running' || (state?.teams ?? []).some((s) => s.status === 'running');
+  const leadPage = location === '/' || location.startsWith('/agents/');
 
   useEffect(() => {
     document.title = openCount ? `(${openCount}) iris` : 'iris';
   }, [openCount]);
 
   useEffect(() => {
-    if (!location.startsWith('/sessions/') && location !== '/') window.scrollTo(0, 0);
+    if (!location.startsWith('/sessions/') && !location.startsWith('/agents/') && location !== '/') window.scrollTo(0, 0);
   }, [location]);
 
   if (error instanceof UnauthorizedError) {
@@ -154,7 +156,7 @@ function Shell() {
           <nav className="nav" aria-label="ページ">
             {nav(
               '/',
-              location === '/',
+              leadPage,
               <MessageSquare size={16} />,
               'メイン',
               mainRunning && <span className="pulse-dot" role="img" aria-label="実行中" title="実行中" />,
@@ -226,6 +228,7 @@ function Shell() {
       <main>
         <Switch>
           <Route path="/sessions/:id">{(p) => <SessionView key={p.id} id={p.id} state={state} />}</Route>
+          <Route path="/agents/:id">{(p) => <SessionView key={p.id} id={p.id} state={state} lead />}</Route>
           <Route path="/sessions">
             <SessionsPage state={state} />
           </Route>

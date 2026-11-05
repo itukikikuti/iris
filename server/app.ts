@@ -50,6 +50,11 @@ export class App {
     return {
       main: main && slim(main),
       mainDir: mainDir(config),
+      teams: store
+        .leads()
+        .filter((s) => s.team)
+        .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+        .map(slim),
       files: { root: config.dataDir, hidden: HIDDEN_ENTRIES },
       sessions,
       devices: [irisDevice(config), ...store.devices],

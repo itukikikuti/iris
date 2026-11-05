@@ -35,6 +35,7 @@ export function ModelSelect({
   placeholder?: string;
   onPick: (m: ModelEntry) => void;
   className?: string;
+  id?: string;
   'aria-label': string;
   title?: string;
 }) {

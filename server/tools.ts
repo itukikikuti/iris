@@ -1,15 +1,16 @@
 // セッションに渡す、この仕組みの道具（サーバーの中に置く MCP サーバー）と、タスク画面からの返事の処理。
-//   メイン … 専用フォルダのファイルを消す・セッションを作る/送る・タスク画面（ToDo と結果）を見る/片づける
+//   メイン・エージェント … 専用フォルダのファイルを消す・セッションを作る/送る/一覧・タスク画面（ToDo と結果）を見る/片づける
 //            （読む・書く・探すは標準の道具。専用フォルダの外は hook で断る）
 //   作ったセッション … 結果を出す・あなたのToDo（標準の道具はすべて使える）
 
 import fs from 'node:fs';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
-import { IRIS_DEVICE_ID, RESULT_LABEL, type SessionResult, type Todo } from '../shared/types.ts';
+import { IRIS_DEVICE_ID, RESULT_LABEL, type SessionMeta, type SessionResult, type Todo } from '../shared/types.ts';
 import { irisDevice } from './devices.ts';
 import type { App } from './app.ts';
-import { mainDir, relInside, resolveInside } from './folder.ts';
+import { leadDir, relInside, resolveInside } from './folder.ts';
+import { leadLines, leadName } from './prompts.ts';
 import { checkFiles, withAttachments } from './uploads.ts';
 import { firstLine, nowIso, shortId } from './util.ts';
 
@@ -61,13 +62,21 @@ function parseTime(s: string | undefined): string | undefined {
   return new Date(ms).toISOString();
 }
 
+/** そのセッションを作ったメインかエージェントの呼び名（画面や外から作られたもの・消したエージェントの分は無し） */
+const creatorName = (app: App, s: SessionMeta): string | undefined => {
+  const p = s.parentId ? app.store.session(s.parentId) : undefined;
+  return p && p.id === s.parentId && p.role === 'main' ? leadName(p) : undefined;
+};
+
 /**
- * メインセッションの道具。
+ * メインセッションとエージェントの道具（どれも同じ。違うのは専用フォルダ）。
  * 読む・書く・探すは Claude の標準の道具（専用フォルダの中だけに絞る）を使うので、ここには消すだけを置く
  */
 export function createMainTools(app: App, sessionId: string) {
   const { store, runner, config } = app;
-  const root = mainDir(config);
+  const self = store.session(sessionId);
+  if (!self) throw new Error(`セッションが見つかりません: ${sessionId}`);
+  const root = leadDir(config, self);
   const at = (p: string) => resolveInside(root, p);
   const models = config.models.map((m) => `${m.id}（${m.label}）`).join('、');
   // 使える機器。最初にあるのが iris 自身（既定）
@@ -110,13 +119,39 @@ export function createMainTools(app: App, sessionId: string) {
       ),
       tool(
         'send_to_session',
-        '作ったセッションにメッセージを送る。相手が作業中なら、区切りがついたときに届く。',
+        '別のセッションにメッセージを送る。自分が作ったセッションのほか、ほかのメインやエージェント、それらが作ったセッションにも送れる（最近のセッションは list_sessions で分かる）。相手が作業中なら、区切りがついたときに届く。\n\n' +
+          `メインとエージェント:\n${leadLines(app, sessionId)}`,
         { session_id: z.string().describe('セッションID'), message: z.string().describe('メッセージ') },
         guard(async (a) => {
           const target = store.session(a.session_id);
-          if (!target || target.role === 'main') return fail(`セッションが見つからない: ${a.session_id}`);
-          const r = runner.send(target.id, { text: a.message, source: 'session', at: nowIso(), fromSessionId: sessionId });
-          return text(r === 'queued' ? '相手は作業中なので、区切りがついたら届く。' : '届けた（相手が動き出した）。');
+          if (!target) return fail(`セッションが見つからない: ${a.session_id}`);
+          if (target.id === sessionId) return fail('自分自身には送れない');
+          // 自分が作ったのではない相手には、誰からかを添える（作ったセッションには、これまでどおりそのまま）
+          // 相手の返答は送り手には届かない（作ったセッションの結果だけが、作ったセッションに届く）。メインやエージェントには、返し方を添える
+          const mine = target.parentId === sessionId;
+          const reply = target.role === 'main' ? `（返事が要るなら send_to_session で session_id=${sessionId} に送る。普通の返答は相手に届かない）\n` : '';
+          const from = mine ? '' : `【「${self.title}」（session_id=${sessionId}）からのメッセージ】\n${reply}`;
+          const r = runner.send(target.id, { text: from + a.message, source: 'session', at: nowIso(), fromSessionId: sessionId });
+          const note = mine ? '' : target.role === 'main' ? '相手の返答は自動では届かない（相手が send_to_session で返したときだけ届く）。' : '相手の結果は、そのセッションを作ったセッションに届く（ここには届かない）。';
+          return text((r === 'queued' ? '相手は作業中なので、区切りがついたら届く。' : '届けた（相手が動き出した）。') + note);
+        }),
+      ),
+
+      tool(
+        'list_sessions',
+        'メインとエージェント、最近のセッション（新しい順に30件）の一覧（1件1行: ID・題名・状態・作ったセッション）。',
+        {},
+        guard(async () => {
+          const status = (s: SessionMeta) => (s.status === 'running' ? '実行中' : s.status === 'error' ? 'エラー' : '待機中');
+          const leads = store
+            .leads()
+            .map((s) => `${s.id} ${leadName(s)}${s.id === sessionId ? '（このセッション）' : ''} [${status(s)}]${s.description ? ` … ${s.description}` : ''}`);
+          const works = store.sessions
+            .filter((s) => s.role === 'work')
+            .sort((x, y) => y.updatedAt.localeCompare(x.updatedAt))
+            .slice(0, 30)
+            .map((s) => `${s.id} 「${s.title}」 [${status(s)}] 作成: ${s.parentId === sessionId ? 'このセッション' : (creatorName(app, s) ?? '画面・外部')}`);
+          return text(`# メインとエージェント\n${leads.join('\n')}\n\n# 最近のセッション\n${works.join('\n') || 'なし'}`);
         }),
       ),
 
@@ -178,7 +213,11 @@ export function createMainTools(app: App, sessionId: string) {
           if (!list.length) return text('該当なし');
           return text(
             list
-              .map((r) => `${r.sessionId} 「${store.session(r.sessionId)?.title ?? ''}」 ${RESULT_LABEL[r.kind]}${r.seen ? '（確認済）' : ''} ${r.at}: ${firstLine(r.body, 80)}`)
+              .map((r) => {
+                const s = store.session(r.sessionId);
+                const by = s && creatorName(app, s);
+                return `${r.sessionId} 「${s?.title ?? ''}」${by ? `（${by}が作成）` : ''} ${RESULT_LABEL[r.kind]}${r.seen ? '（確認済）' : ''} ${r.at}: ${firstLine(r.body, 80)}`;
+              })
               .join('\n'),
           );
         }),
@@ -186,7 +225,7 @@ export function createMainTools(app: App, sessionId: string) {
   ]);
 }
 
-/** メインが作ったセッションの道具 */
+/** メインかエージェントが作ったセッションの道具 */
 export function createWorkTools(app: App, sessionId: string) {
   const { store, runner } = app;
 
@@ -208,7 +247,7 @@ export function createWorkTools(app: App, sessionId: string) {
   return irisServer([
       tool(
         'submit_result',
-        'このターンの結果を出す。ターンを終える前に必ず1回呼ぶ（何回か呼んだら最後の1件だけが残る）。結果はタスク画面に載り、このセッションを作ったメインセッションにも届く。呼んだら、そのままターンを終える。\n\n' +
+        'このターンの結果を出す。ターンを終える前に必ず1回呼ぶ（何回か呼んだら最後の1件だけが残る）。結果はタスク画面に載り、このセッションを作ったセッション（メインかエージェント）にも届く。呼んだら、そのままターンを終える。\n\n' +
           `body は ${RESULT_GUIDE} 字以内を目安にする（細かいことはファイルや記録に残して、その場所を書けばよい）。エラーになったり途中で切れたりしたら、短くして出し直す。それでも出せなければ、最後の返答に結果を書く（仕組みがそれを届ける）。`,
         {
           kind: z
@@ -236,7 +275,7 @@ export function createWorkTools(app: App, sessionId: string) {
   ]);
 }
 
-/** メインに届ける、作ったセッションの結果の文 */
+/** 作ったセッション（メインかエージェント）に届ける、結果の文 */
 export function resultMessage(app: App, r: SessionResult): string {
   const s = app.store.session(r.sessionId);
   const note = r.auto ? '（セッションが結果を出さなかったので、仕組みが代わりに作った）' : '';

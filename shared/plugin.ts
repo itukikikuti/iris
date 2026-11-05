@@ -81,8 +81,9 @@ export interface RemoteProgram {
 export interface PluginTurn {
   session: {
     id: string;
+    /** main=メインかエージェント（同じ制限で動かす） */
     role: 'main' | 'work';
-    /** 作業フォルダ（機器の上ならその機器の上のパス。メインなら専用フォルダ） */
+    /** 作業フォルダ（機器の上ならその機器の上のパス。メインとエージェントなら専用フォルダ） */
     cwd: string;
     effort?: EffortLevel;
     /** 動かす機器（無ければ iris 自身） */

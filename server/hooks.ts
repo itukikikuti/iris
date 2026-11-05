@@ -6,7 +6,7 @@
 //   - 呼んでいれば、そのまま終わらせる（何回呼んでも、残るのは最後の1件）
 //   - 呼ばずに終えようとしたら、一度だけ止めて呼ばせる
 //   - それでも呼ばなければ通す。ターンの後で、仕組みが最後の返答から「途中」の結果を作る
-// メインは、使ってよい道具を絞る（Web の検索と取得、専用フォルダの中のファイルの道具、iris の道具）。
+// メインとエージェントは、使ってよい道具を絞る（Web の検索と取得、専用フォルダの中のファイルの道具、iris の道具）。
 
 export const RESULT_NUDGE =
   'まだ submit_result で結果を出していない（前に出していても、そのあと作業を続けたなら出し直す）。このターンの結果を submit_result で1回だけ出してから終えて' +
@@ -17,7 +17,7 @@ export function stopReason(role: 'main' | 'work', hasResult: boolean, stopHookAc
   return role === 'work' && !hasResult && !stopHookActive ? RESULT_NUDGE : undefined;
 }
 
-/** メインで使ってよい、頭の標準の道具（ファイルの道具はパスも見る） */
+/** メインとエージェントで使ってよい、頭の標準の道具（ファイルの道具はパスも見る） */
 const WEB_TOOLS = new Set(['WebSearch', 'WebFetch']);
 const PATH_FIELDS: Record<string, string[]> = {
   Read: ['file_path'],
@@ -31,22 +31,22 @@ const PATH_FIELDS: Record<string, string[]> = {
 const isIrisTool = (name: string) => /(^|__|\.)iris(__|\.)/.test(name);
 
 /**
- * メインの道具を使う前に：断るなら理由を返す。
+ * メインとエージェントの道具を使う前に：断るなら理由を返す。
  * パスを省いた Grep・Glob は作業フォルダ（＝専用フォルダ）の中を探すので通す。Glob の pattern が絶対パス・~・.. で外へ出るのは断る。
  * それ以外の道具（シェル・ファイルの書き換えの別の道具など）は断る
  */
 export function mainToolReason(root: string, inside: (p: string) => boolean, tool: string, input: unknown): string | undefined {
   if (isIrisTool(tool) || WEB_TOOLS.has(tool)) return undefined;
   const fields = PATH_FIELDS[tool];
-  if (!fields) return 'メインでは iris の道具（専用フォルダ・セッション）と Web の検索・取得だけを使う';
+  if (!fields) return 'このセッションでは iris の道具（ワークスペース・セッション）と Web の検索・取得だけを使う';
   const args = (input ?? {}) as Record<string, unknown>;
   for (const f of fields) {
     const p = args[f];
-    if (typeof p === 'string' && p.trim() && !inside(p)) return `専用フォルダ（${root}）の外は扱えない: ${p}`;
+    if (typeof p === 'string' && p.trim() && !inside(p)) return `ワークスペース（${root}）の外は扱えない: ${p}`;
   }
   const pattern = args.pattern;
   if (tool === 'Glob' && typeof pattern === 'string' && (/^([\\/~]|[A-Za-z]:)/.test(pattern) || /(^|[\\/])\.\.([\\/]|$)/.test(pattern))) {
-    return `専用フォルダの外を指す pattern は使えない: ${pattern}`;
+    return `ワークスペースの外を指す pattern は使えない: ${pattern}`;
   }
   return undefined;
 }

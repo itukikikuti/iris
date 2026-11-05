@@ -63,6 +63,10 @@ export const api = {
     req<{ result: 'started' | 'queued' }>('POST', '/api/main/message', { text, files }),
   setMainClaudeModel: (m: { kind: string; name: string; label: string }) => req<SessionMeta>('POST', '/api/main/claude-model', m),
   setSessionClaudeModel: (id: string, m: { kind: string; name: string; label: string }) => req<SessionMeta>('POST', `/api/sessions/${id}/claude-model`, m),
+  createTeam: (t: { name: string; description: string; model?: { kind: string; name: string; label: string }; effort?: EffortLevel }) =>
+    req<SessionMeta>('POST', '/api/teams', t),
+  updateTeam: (id: string, t: { description: string }) => req<SessionMeta>('PATCH', `/api/teams/${id}`, t),
+  deleteTeam: (id: string) => req<{ ok: boolean }>('DELETE', `/api/teams/${id}`),
   setEffort: (id: string, effort: EffortLevel | null) => req<SessionMeta>('POST', `/api/sessions/${id}/effort`, { effort }),
   stop: (id: string) => req<{ ok: boolean }>('POST', `/api/sessions/${id}/stop`),
   sendMessage: (id: string, text: string, files?: string[]) =>

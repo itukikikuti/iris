@@ -1,8 +1,8 @@
 import { ChevronRight, CircleAlert, Layers, MessageCircleQuestion } from 'lucide-react';
 import { RESULT_LABEL, type AppState, type SessionMeta, type SessionResult } from '../../../shared/types.ts';
-import { ago, cx, dateTime } from '../util.ts';
+import { ago, cx, dateTime, leadOf } from '../util.ts';
 
-/** メインが作ったセッションの一覧 */
+/** メインかエージェントが作ったセッションの一覧 */
 export function SessionsPage({ state }: { state: AppState }) {
   const resultOf = (id: string) => state.results.find((r) => r.sessionId === id);
   const modelLabel = (id: string) => state.models.find((m) => m.id === id)?.label ?? id;
@@ -14,7 +14,9 @@ export function SessionsPage({ state }: { state: AppState }) {
   };
   const attention = state.sessions.filter((s) => s.status !== 'running' && needsAction(s));
   const rest = state.sessions.filter((s) => s.status !== 'running' && !needsAction(s));
-  const row = (s: SessionMeta) => <SessionRow key={s.id} s={s} result={resultOf(s.id)} model={modelLabel(s.modelId)} device={deviceLabel(s)} />;
+  const row = (s: SessionMeta) => (
+    <SessionRow key={s.id} s={s} result={resultOf(s.id)} model={modelLabel(s.modelId)} device={deviceLabel(s)} creator={leadOf(state, s.parentId)?.name} />
+  );
 
   return (
     <div className="page sessions-page">
@@ -33,7 +35,7 @@ export function SessionsPage({ state }: { state: AppState }) {
             <Layers size={22} aria-hidden="true" />
           </div>
           <p className="empty-state-title">セッションはまだありません</p>
-          <p className="empty-state-desc">メインに依頼すると、ここに表示されます。</p>
+          <p className="empty-state-desc">メインやエージェントに依頼すると、ここに表示されます。</p>
         </div>
       )}
 
@@ -67,7 +69,7 @@ export function SessionsPage({ state }: { state: AppState }) {
   );
 }
 
-function SessionRow({ s, result, model, device }: { s: SessionMeta; result?: SessionResult; model: string; device?: string }) {
+function SessionRow({ s, result, model, device, creator }: { s: SessionMeta; result?: SessionResult; model: string; device?: string; creator?: string }) {
   const waiting = s.status !== 'running' && result?.kind === 'question' && !result.seen;
   const firstLine = (t: string) =>
     (t.split('\n').find((l) => l.trim()) ?? '')
@@ -107,6 +109,12 @@ function SessionRow({ s, result, model, device }: { s: SessionMeta; result?: Ses
         </span>
         {sub && <span className={cx('session-row-sub', state === 'error' && 'is-error')}>{sub}</span>}
         <span className="session-row-meta">
+          {creator && (
+            <>
+              <span className="truncate session-row-creator" title="作成">{creator}</span>
+              <span className="dot">·</span>
+            </>
+          )}
           <span className="truncate">{model}</span>
           {device && (
             <>

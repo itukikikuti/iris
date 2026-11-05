@@ -16,7 +16,10 @@ export const EFFORT_LABEL: Record<EffortLevel, string> = {
 /** 頭（セッションを考えて動かすもの）。頭はプラグインが受け持ち、プラグインの名前で表す（例: claude・codex） */
 export type HeadId = string;
 
-/** main=記憶役のメインセッション（1つだけ） / work=メインが作ったセッション */
+/**
+ * main=記憶役のセッション（メイン1つと、分野ごとのエージェント。team があればエージェント） /
+ * work=メインかエージェントが作ったセッション
+ */
 export type SessionRole = 'main' | 'work';
 
 export interface SessionMeta {
@@ -29,8 +32,12 @@ export interface SessionMeta {
   cwd: string;
   /** 動かす機器。無ければ iris 自身（コンテナの中） */
   deviceId?: string;
-  /** このセッションを作ったセッション（メイン） */
+  /** このセッションを作ったセッション（メインかエージェント） */
   parentId?: string;
+  /** エージェントの名前（＝ <データ>/teams/ の下のフォルダ名）。エージェントだけが持つ（メインには無い） */
+  team?: string;
+  /** エージェントの役割（短い説明） */
+  description?: string;
   createdAt: string;
   updatedAt: string;
   status: SessionStatus;
@@ -43,13 +50,13 @@ export interface SessionMeta {
   /** 実行中に届いたメッセージ。ターンが終わったら渡す */
   queue: TurnInput[];
   /**
-   * 結果をまだメインに渡していないターン（作ったセッションだけ）。ターンを始めるときに付け、結果をメインの待ち行列に積んだら消す。
+   * 結果をまだ作ったセッション（メインかエージェント）に渡していないターン（作ったセッションだけ）。ターンを始めるときに付け、結果をその待ち行列に積んだら消す。
    * 起き直したときに残っていたら（再起動・落ちた）、そのターンの結果を作って渡す
    */
   undelivered?: number;
   lastError?: string;
   lastCostUsd?: number;
-  /** 動かしている頭（無ければ claude）。メインはいつも claude */
+  /** 動かしている頭（無ければ claude）。メインとエージェントはいつも claude */
   head?: HeadId;
   /** 頭の側の会話の ID（Claude はセッション ID、Codex はスレッド ID など）。無ければ次のターンで新しく始める */
   headSessionId?: string;
@@ -289,9 +296,11 @@ export interface AppState {
   main?: SessionMeta;
   /** メインの専用フォルダ */
   mainDir: string;
+  /** エージェント（作った順）。専用フォルダはそれぞれの cwd */
+  teams: SessionMeta[];
   /** ファイル画面で見られる範囲。root: データの置き場所（絶対パス）/ hidden: その直下で見せないもの */
   files: { root: string; hidden: string[] };
-  /** メインが作ったセッション */
+  /** メインかエージェントが作ったセッション */
   sessions: SessionMeta[];
   devices: Device[];
   results: SessionResult[];

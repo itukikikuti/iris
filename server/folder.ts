@@ -1,11 +1,29 @@
-// メインセッションの専用フォルダ。メインが読み書きできるのは、この中だけ。
+// メインセッションとエージェントの専用フォルダ。メイン・エージェントが読み書きできるのは、それぞれのフォルダの中だけ。
 // パスは、たどった先（シンボリックリンクの先も含めて）がフォルダの中にあるときだけ通す。
 
 import fs from 'node:fs';
 import path from 'node:path';
+import type { SessionMeta } from '../shared/types.ts';
 import type { Config } from './config.ts';
 
 export const mainDir = (cfg: Config): string => path.join(cfg.dataDir, 'main');
+
+/** エージェントの専用フォルダ（名前がそのままフォルダ名） */
+export const teamDir = (cfg: Config, name: string): string => path.join(cfg.dataDir, 'teams', name);
+
+/** メインかエージェントの専用フォルダ */
+export const leadDir = (cfg: Config, s: Pick<SessionMeta, 'team'>): string => (s.team ? teamDir(cfg, s.team) : mainDir(cfg));
+
+/** エージェントの名前を確かめて、前後の空白を落とした形にする。フォルダ名になるので、区切り・隠しフォルダになる名前や、Windows で作れない名前は断る */
+export function checkTeamName(raw: unknown): string {
+  const name = String(raw ?? '').trim();
+  if (!name) throw new Error('名前を入力してください');
+  if ([...name].length > 40) throw new Error('名前は 40 文字までにしてください');
+  // eslint-disable-next-line no-control-regex
+  if (/[/\\:*?"<>|\u0000-\u001f\u007f]/.test(name)) throw new Error('名前に / \\ : * ? " < > | や制御文字は使えません');
+  if (name.startsWith('.') || name.endsWith('.')) throw new Error('名前の先頭と末尾に . は使えません');
+  return name;
+}
 
 const inside = (root: string, p: string): boolean => {
   const rel = path.relative(root, p);

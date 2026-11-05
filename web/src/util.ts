@@ -1,3 +1,5 @@
+import type { AppState } from '../../shared/types.ts';
+
 export function ago(iso?: string): string {
   if (!iso) return '';
   const ms = Date.now() - Date.parse(iso);
@@ -98,4 +100,12 @@ export function usageWindowLabel(label: string): string {
 /** 使用率の段階（バーやリングの色に使う） */
 export function usageLevel(percent: number): '' | 'warn' | 'hot' {
   return percent >= 90 ? 'hot' : percent >= 75 ? 'warn' : '';
+}
+
+/** メインかエージェントの画面での名前と行き先（メインは #/、エージェントは #/agents/<ID>）。どちらでもなければ undefined */
+export function leadOf(state: AppState, id: string | undefined): { name: string; href: string; main: boolean } | undefined {
+  if (!id) return undefined;
+  if (id === state.main?.id) return { name: 'メイン', href: '#/', main: true };
+  const t = (state.teams ?? []).find((s) => s.id === id);
+  return t && { name: t.title, href: `#/agents/${t.id}`, main: false };
 }

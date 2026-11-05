@@ -1,6 +1,7 @@
 // セッションを動かす。1ターンごとに、そのセッションの頭（プラグイン）を1回動かす。
-//   メイン … 記憶役。1つだけで、同じ会話をずっと続ける。頭はいつも Claude（モデルは Claude の中で選べる）
-//   作ったセッション … メインが作る。制限はかけない。1ターンの終わりに必ず1件の結果を出し、それがメインに届く
+//   メイン・エージェント … 記憶役。メインは1つ、エージェントは分野ごとにいくつでも（同じ種類のセッションで、違うのは専用フォルダだけ）。
+//                          同じ会話をずっと続ける。頭はいつも Claude（モデルは Claude の中で選べる）
+//   作ったセッション … メインかエージェントが作る。制限はかけない。1ターンの終わりに必ず1件の結果を出し、それが作ったセッションに届く
 // 頭ごとの違い（起こし方・道具の渡し方・hook）はプラグイン（plugins/）が受け持つ。
 
 import dns from 'node:dns/promises';
@@ -8,7 +9,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { IRIS_DEVICE_ID, RESULT_LABEL, type EffortLevel, type HeadEvent, type InputSource, type ResultKind, type SessionMeta, type SessionResult, type SessionStatus, type TurnInput } from '../shared/types.ts';
 import type { App } from './app.ts';
-import { mainDir, resolveInside } from './folder.ts';
+import { checkTeamName, leadDir, resolveInside } from './folder.ts';
 import { mainToolReason, stopReason } from './hooks.ts';
 import { mainAppend, mainCompactInstructions, workAppend } from './prompts.ts';
 import { mediaDir } from './images.ts';
@@ -17,14 +18,14 @@ import { resultMessage } from './tools.ts';
 import { readTurn, readTurns, sessionDir, turnFile, turnPieces, turnsToText } from './transcript.ts';
 import { firstLine, newId, nowIso, readJson, truncate } from './util.ts';
 
-/** メインを受け持つ頭（プラグイン） */
+/** メインとエージェントを受け持つ頭（プラグイン） */
 const MAIN_HEAD = 'claude';
 
 const INTERRUPTED = 'サーバーの再起動により中断されました';
 
 export interface CreateSessionOptions {
   message: string;
-  /** 作ったセッション（メイン）。通話など、メインが作ったのではないときは無い */
+  /** 作ったセッション（メインかエージェント）。通話など、メインやエージェントが作ったのではないときは無い */
   parentId?: string;
   source?: InputSource;
   modelId?: string;
@@ -92,7 +93,7 @@ async function waitForDns(hosts: string[], timeoutMs = 30_000): Promise<void> {
 
 /**
  * 頭の出来事を順に渡す。止めたのに頭が終わらなければ、graceMs 待ってから「停止しました」で終える
- * （止めたターンも必ず終わらせて、結果をメインに届けるため）
+ * （止めたターンも必ず終わらせて、結果を作ったセッションに届けるため）
  */
 async function* untilStopped<T>(events: AsyncIterable<T>, signal: AbortSignal, graceMs = 10_000): AsyncGenerator<T> {
   const it = events[Symbol.asyncIterator]();
@@ -146,22 +147,23 @@ export class Runner {
 
   start(): void {
     const { store, config } = this.app;
-    // データの置き場所が移っていたら（~/.allama → ~/.iris）、メインの作業フォルダも移った先に合わせる。
+    // データの置き場所が移っていたら（~/.allama → ~/.iris）、メインとエージェントの作業フォルダも移った先に合わせる。
     // （Claude Code は作業フォルダが変わっても、同じ ID の会話を探して続きから再開できる）
     // 頭の欄が無い（頭を分ける前の）セッションは、Claude Code で、セッションと同じ ID の会話を続けていた
     for (const s of store.sessions) {
       if (!s.head && s.turns > 0) store.updateSession(s.id, { head: 'claude', headSessionId: s.headSessionId ?? s.id }, false);
     }
-    const main = store.main();
-    // メインは Claude だけで動く。以前ほかの頭に替えていたら、Claude のモデルに戻す（Claude の側の会話は、最後に Claude で続けていたもの）
-    if (main && !this.isMainModel(main.modelId)) {
-      const claude = this.mainModels()[0];
-      if (claude) store.updateSession(main.id, { modelId: claude.id, head: MAIN_HEAD, headSessionId: main.head === MAIN_HEAD ? main.headSessionId : undefined }, false);
-    }
-    const dir = mainDir(config);
-    if (main && path.resolve(main.cwd) !== path.resolve(dir)) {
-      fs.mkdirSync(dir, { recursive: true });
-      store.updateSession(main.id, { cwd: dir }, false);
+    for (const lead of store.leads()) {
+      // メインとエージェントは Claude だけで動く。以前ほかの頭に替えていたら、Claude のモデルに戻す（Claude の側の会話は、最後に Claude で続けていたもの）
+      if (!this.isMainModel(lead.modelId)) {
+        const claude = this.mainModels()[0];
+        if (claude) store.updateSession(lead.id, { modelId: claude.id, head: MAIN_HEAD, headSessionId: lead.head === MAIN_HEAD ? lead.headSessionId : undefined }, false);
+      }
+      const dir = leadDir(config, lead);
+      if (path.resolve(lead.cwd) !== path.resolve(dir)) {
+        fs.mkdirSync(dir, { recursive: true });
+        store.updateSession(lead.id, { cwd: dir }, false);
+      }
     }
     for (const s of store.sessions) {
       // 読みやすい記録が無い分を作っておく（作れなくても起動は続ける）
@@ -181,10 +183,10 @@ export class Runner {
         // 印の無い作ったセッション（印を付ける前の版で始めたターン）も、動いている途中なら結果はまだ渡っていない
         store.updateSession(s.id, { status: 'error', lastError: INTERRUPTED, ...(s.role === 'work' && !s.undelivered ? { undelivered: s.turns } : {}) });
       }
-      // 結果をメインに渡さないまま止まったターン（動いている途中・終わったあと渡す前）は、ここで渡す。
-      // メインの待ち行列に積むだけで、流すのは名前が引けるのを待ってから（resumeQueued）
+      // 結果を作ったセッションに渡さないまま止まったターン（動いている途中・終わったあと渡す前）は、ここで渡す。
+      // 作ったセッションの待ち行列に積むだけで、流すのは名前が引けるのを待ってから（resumeQueued）
       if (s.undelivered) {
-        const reason = interrupted ? INTERRUPTED : s.lastError ? `エラーで停止しました: ${s.lastError}` : '結果をメインに渡す前にサーバーが止まりました';
+        const reason = interrupted ? INTERRUPTED : s.lastError ? `エラーで停止しました: ${s.lastError}` : '結果を渡す前にサーバーが止まりました';
         this.deliverResult(s, this.leftoverResult(s, reason), false);
       }
     }
@@ -232,7 +234,7 @@ export class Runner {
     return { head: plugin.id, effort: !!plugin.kinds.find((k) => k.key === model.kind)?.effort };
   }
 
-  /** メインに使えるモデル（Claude の頭で動くもの） */
+  /** メインとエージェントに使えるモデル（Claude の頭で動くもの） */
   mainModels() {
     return this.app.config.models.filter((m) => this.app.plugins.forKind(m.kind)?.plugin.id === MAIN_HEAD);
   }
@@ -241,22 +243,26 @@ export class Runner {
     return this.mainModels().some((m) => m.id === modelId);
   }
 
-  /** メインセッション。無ければ作る（まだターンは始めない） */
-  ensureMain(): SessionMeta {
+  /**
+   * 記憶役のセッション（メインかエージェント）を作る（まだターンは始めない）。
+   * モデルを指さなければ、既定のモデル（Claude でなければ最初の Claude のモデル）。考える量は、選べるモデルのときだけ持たせる
+   */
+  private addLead(opts: { title: string; team?: string; description?: string; modelId?: string; effort?: EffortLevel }): SessionMeta {
     const { store, config } = this.app;
-    const existing = store.main();
-    if (existing) return existing;
-    const dir = mainDir(config);
+    const modelId = opts.modelId ?? (this.isMainModel(config.defaultModelId) ? config.defaultModelId : this.mainModels()[0]?.id);
+    if (!modelId) throw new Error('メインとエージェントに使える Claude のモデルがありません（設定画面で Claude のモデルを追加してください）');
+    if (!this.isMainModel(modelId)) throw new Error('メインとエージェントは Claude のモデルのみ使用できます');
+    const dir = leadDir(config, opts);
     fs.mkdirSync(dir, { recursive: true });
     const now = nowIso();
-    const modelId = this.isMainModel(config.defaultModelId) ? config.defaultModelId : this.mainModels()[0]?.id;
-    if (!modelId) throw new Error('メインに使える Claude のモデルがありません（設定画面で Claude のモデルを追加してください）');
     return store.addSession({
       id: newId(),
       role: 'main',
-      title: 'メイン',
+      title: opts.title,
+      ...(opts.team ? { team: opts.team, description: opts.description?.trim() || undefined } : {}),
       modelId,
       head: MAIN_HEAD,
+      effort: this.headOf(modelId).effort ? opts.effort : undefined,
       cwd: dir,
       createdAt: now,
       updatedAt: now,
@@ -266,11 +272,48 @@ export class Runner {
     });
   }
 
+  /** メインセッション。無ければ作る（まだターンは始めない） */
+  ensureMain(): SessionMeta {
+    return this.app.store.main() ?? this.addLead({ title: 'メイン' });
+  }
+
   /** メインのモデルを変える（Claude のモデルの中だけ）。次のターンから効き、会話はそのまま続く */
   setMainModel(modelId: string): SessionMeta {
     const main = this.ensureMain();
     if (!this.isMainModel(modelId)) throw new Error('メインは Claude のモデルのみ使用できます');
     return this.app.store.updateSession(main.id, { modelId }, false);
+  }
+
+  /** エージェントを作る。名前がそのまま題名と専用フォルダ（<データ>/teams/<名前>）の名前になる。最初のメッセージが届くまでターンは始めない */
+  createTeam(opts: { name: unknown; description?: string; modelId?: string; effort?: EffortLevel }): SessionMeta {
+    const name = checkTeamName(opts.name);
+    // メインと見分けがつかなくなる名前は断る
+    if (name === 'メイン') throw new Error('「メイン」は名前に使えません');
+    if (this.app.store.team(name)) throw new Error(`同じ名前のエージェントがあります: ${name}`);
+    return this.addLead({ title: name, team: name, description: opts.description, modelId: opts.modelId, effort: opts.effort });
+  }
+
+  private teamOf(id: string): SessionMeta {
+    const s = this.app.store.session(id);
+    if (!s?.team) throw new Error('エージェントが見つかりません');
+    return s;
+  }
+
+  /** エージェントの役割を変える（指したものだけ）。次のターンから、ほかのセッションにも見える */
+  updateTeam(id: string, patch: { description?: string }): SessionMeta {
+    const s = this.teamOf(id);
+    if (patch.description === undefined) return s;
+    return this.app.store.updateSession(s.id, { description: patch.description?.trim() || undefined }, false);
+  }
+
+  /**
+   * エージェントを一覧から外す。専用フォルダと記録（sessions/<ID>/）は残す。
+   * 作ったセッションはそのまま残り、そのあとの結果はタスク画面にだけ載る。動いている最中は外さない（ターンの後始末が迷子になる）
+   */
+  removeTeam(id: string): void {
+    const s = this.teamOf(id);
+    if (this.active.has(s.id) || s.status === 'running') throw new Error('実行中のエージェントは削除できません。停止してから削除してください');
+    this.app.store.removeSession(s.id);
   }
 
   /** 作業セッションのモデルを変える（頭が Claude のものだけ）。次のターンから効く */
@@ -281,7 +324,7 @@ export class Runner {
     return this.app.store.updateSession(s.id, { modelId }, false);
   }
 
-  /** メインが新しいセッションを作る */
+  /** メインかエージェントが新しいセッションを作る */
   createSession(opts: CreateSessionOptions): SessionMeta {
     const { config, store } = this.app;
     const modelId = this.pickModel(opts.modelId);
@@ -318,7 +361,7 @@ export class Runner {
 
   /**
    * セッションにメッセージを届ける。作業中なら、ターンが終わってから渡す。
-   * 待たせているもの（止めたあとや、メインの頭が起きられなかったときに残ったもの）があれば、一緒に1ターンで渡す
+   * 待たせているもの（止めたあとや、メイン・エージェントの頭が起きられなかったときに残ったもの）があれば、一緒に1ターンで渡す
    */
   send(sessionId: string, input: TurnInput): 'started' | 'queued' {
     const { store } = this.app;
@@ -331,7 +374,7 @@ export class Runner {
 
   stop(sessionId: string): void {
     const { store } = this.app;
-    // 待たせていたメッセージは捨てる。ただし、メインに届いた作ったセッションの結果は捨てない（次にメインが動くときに一緒に渡す）。
+    // 待たせていたメッセージは捨てる。ただし、メインやエージェントに届いた作ったセッションの結果は捨てない（次に動くときに一緒に渡す）。
     // 止めるだけでは「最後に動いた時刻」を変えない（一覧の並びが変わらないように）
     store.updateSession(sessionId, { queue: (store.session(sessionId)?.queue ?? []).filter((q) => q.source === 'result') }, false);
     this.active.get(sessionId)?.abort();
@@ -396,10 +439,10 @@ export class Runner {
       return;
     }
     // 前のターンの結果をまだ渡していなければ（ふつうは無い）、先に渡す。印を上書きして、前のターンの分を失わないように
-    if (meta.undelivered) this.deliverResult(meta, this.leftoverResult(meta, '結果をメインに渡す前に、次のターンが始まりました'));
+    if (meta.undelivered) this.deliverResult(meta, this.leftoverResult(meta, '結果を渡す前に、次のターンが始まりました'));
     const turn = meta.turns + 1;
     // 渡されたものは、ターンを始めた印より先に残す（間で落ちても、起き直したときに読み返せるように）。
-    // 残せなくてもターンとして始めて、その失敗をターンの結果にする（作ったセッションなら、それがメインに届く）
+    // 残せなくてもターンとして始めて、その失敗をターンの結果にする（作ったセッションなら、それが作ったセッションに届く）
     let early: Error | undefined;
     try {
       fs.mkdirSync(sessionDir(config.dataDir, meta.id), { recursive: true });
@@ -407,7 +450,7 @@ export class Runner {
     } catch (e) {
       early = e as Error;
     }
-    // 作ったセッションは、結果をメインに渡すまで印を付けておく（落ちても、起き直したときに渡せるように）
+    // 作ったセッションは、結果を作ったセッションに渡すまで印を付けておく（落ちても、起き直したときに渡せるように）
     store.updateSession(meta.id, { ...patch, turns: turn, status: 'running', lastError: undefined, ...(meta.role === 'work' ? { undelivered: turn } : {}) });
     const abort = new AbortController();
     this.active.set(meta.id, abort);
@@ -460,7 +503,7 @@ export class Runner {
           return false;
         }
       };
-      if (isMain && plugin.id !== MAIN_HEAD) throw new Error('メインは Claude のモデルのみ使用できます');
+      if (isMain && plugin.id !== MAIN_HEAD) throw new Error('メインとエージェントは Claude のモデルのみ使用できます');
       const tools = () => (isMain ? createMainTools(this.app, meta.id) : createWorkTools(this.app, meta.id));
       const hooks = {
         stop: (active: boolean) => stopReason(cur.role, hasResult(), active),
@@ -480,7 +523,7 @@ export class Runner {
           session: { id: cur.id, role: cur.role, cwd: cur.cwd, effort: cur.effort, device },
           model: { id: model.id, kind: model.kind, name: model.name },
           prompt: input.text,
-          instructions: isMain ? mainAppend(this.app) : workAppend(this.app, device),
+          instructions: isMain ? mainAppend(this.app, cur) : workAppend(this.app, device, cur.parentId ? store.session(cur.parentId) : undefined),
           mediaDir: mediaDir(config.dataDir, cur.id),
           ...(isMain ? { compactInstructions: mainCompactInstructions(this.app) } : {}),
           tools: { server: tools, url: ends.mcpUrl },
@@ -545,7 +588,7 @@ export class Runner {
       } else if (status === 'error' && !this.rounds.get(s.id)) {
         held = this.requeueUnread(s, input, abort.signal.aborted);
       }
-      // 止めたあとと、メインの頭が起きられなかったあとは、待たせているものをすぐには流さない（次にメッセージが届いたときか、起き直したときに渡す）
+      // 止めたあとと、メイン・エージェントの頭が起きられなかったあとは、待たせているものをすぐには流さない（次にメッセージが届いたときか、起き直したときに渡す）
       if (!held && !abort.signal.aborted) this.flushQueue(s.id);
     } finally {
       this.maybeRestart();
@@ -553,7 +596,7 @@ export class Runner {
   }
 
   /**
-   * メインの頭が起きる前（init の前）に止まったターンでは、渡したもの（作ったセッションの結果など）はメインに届いていない。
+   * メイン・エージェントの頭が起きる前（init の前）に止まったターンでは、渡したもの（作ったセッションの結果など）は頭に届いていない。
    * 待ち行列の先頭に戻す（止めたときは、作ったセッションの結果だけ）。戻したら true
    */
   private requeueUnread(s: SessionMeta, input: TurnInput, stopped: boolean): boolean {
@@ -594,10 +637,10 @@ export class Runner {
   }
 
   /**
-   * ターンの結果を1件だけ残し、メインに渡す。作ったセッションのターンは、終わり方によらず（ふつうに終わった・エラー・止めた・
+   * ターンの結果を1件だけ残し、作ったセッション（メインかエージェント。もう無ければタスク画面だけ）に渡す。作ったセッションのターンは、終わり方によらず（ふつうに終わった・エラー・止めた・
    * 始める前の失敗・後始末の失敗・再起動や落ちたあと）、すべてここを通る。
    * 渡すのはそのターンの印（undelivered）があるときだけで、渡したら印を消す（同じターンを2回渡さない）。
-   * flush=false なら、メインの待ち行列に積むだけで流さない
+   * flush=false なら、作ったセッションの待ち行列に積むだけで流さない
    */
   private deliverResult(s: SessionMeta, r: SessionResult, flush = true): void {
     const { store } = this.app;
@@ -605,15 +648,16 @@ export class Runner {
     try {
       store.setResult(r);
     } catch (e) {
-      // 保存できなくても、メインには渡す（タスク画面の分は、次に保存できたときに残る）
+      // 保存できなくても、作ったセッションには渡す（タスク画面の分は、次に保存できたときに残る）
       console.error(`[iris] ${s.id} の結果を保存できなかった: ${(e as Error).message}`);
     }
-    const main = store.main();
-    // 印を消すのは、メインの待ち行列に積むのと同じ1回の保存で（間で落ちても、届かない・2回届くが起きないように）
+    const found = s.parentId ? store.session(s.parentId) : undefined;
+    const parent = found && found.id === s.parentId && found.role === 'main' ? found : undefined;
+    // 印を消すのは、作ったセッションの待ち行列に積むのと同じ1回の保存で（間で落ちても、届かない・2回届くが起きないように）
     s.undelivered = undefined;
-    if (main && s.parentId === main.id) {
-      store.updateSession(main.id, { queue: [...main.queue, { text: resultMessage(this.app, r), source: 'result', at: nowIso(), fromSessionId: s.id }] });
-      if (flush) this.flushQueue(main.id);
+    if (parent) {
+      store.updateSession(parent.id, { queue: [...parent.queue, { text: resultMessage(this.app, r), source: 'result', at: nowIso(), fromSessionId: s.id }] });
+      if (flush) this.flushQueue(parent.id);
     } else {
       store.updateSession(s.id, {}, false);
     }
@@ -621,7 +665,7 @@ export class Runner {
 
   /**
    * Grep や Read で読み返せる、読みやすい形の記録。
-   * ふだんは終わったターンの分だけ書き足す（メインは記録が伸び続けるので、毎ターン全部を読み直さない）。
+   * ふだんは終わったターンの分だけ書き足す（メインとエージェントは記録が伸び続けるので、毎ターン全部を読み直さない）。
    * 書き足せる形でなければ（前のターンで終わっていない・ファイルが無い）、全部から作り直す
    */
   private writeTranscript(s: SessionMeta, turn?: number): void {

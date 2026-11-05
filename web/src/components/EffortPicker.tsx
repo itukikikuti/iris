@@ -5,14 +5,20 @@ export function EffortPicker({
   value,
   onChange,
   disabled,
+  className = 'tool-select',
+  id,
 }: {
   value?: EffortLevel;
   onChange: (v: EffortLevel | null) => void;
   disabled?: boolean;
+  /** 入力欄のツールバー以外（フォーム）に置くときは select など */
+  className?: string;
+  id?: string;
 }) {
   return (
     <select
-      className="tool-select"
+      id={id}
+      className={className}
       value={value ?? ''}
       disabled={disabled}
       onChange={(e) => onChange((e.target.value || null) as EffortLevel | null)}

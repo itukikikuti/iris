@@ -7,7 +7,7 @@ import path from 'node:path';
 import type { SessionMeta } from '../shared/types.ts';
 import type { App } from './app.ts';
 import { FileError, IMAGE_TYPES, MAX_IMAGE_BYTES, imageType, rawImage } from './files.ts';
-import { mainDir } from './folder.ts';
+import { leadDir } from './folder.ts';
 import { sessionDir } from './transcript.ts';
 
 export { IMAGE_TYPES, MAX_IMAGE_BYTES, imageType };
@@ -36,7 +36,7 @@ export const mediaDir = (dataDir: string, id: string): string => path.join(sessi
 export { FileError as ImageError };
 
 /** そのセッションの作業ディレクトリ（iris 自身の上で動くときだけ。デバイスの上のパスは、ここからは読めない） */
-const localCwd = (app: App, s: SessionMeta): string | undefined => (s.role === 'main' ? mainDir(app.config) : s.deviceId || !s.cwd ? undefined : s.cwd);
+const localCwd = (app: App, s: SessionMeta): string | undefined => (s.role === 'main' ? leadDir(app.config, s) : s.deviceId || !s.cwd ? undefined : s.cwd);
 
 /** 画面から来たパスを、画像の実体のパスに直す。出せないものは FileError を投げる */
 export function resolveImage(app: App, s: SessionMeta, raw: string): { file: string; type: string } {
@@ -51,7 +51,7 @@ export function resolveImage(app: App, s: SessionMeta, raw: string): { file: str
   }
   if (p.includes('\0')) throw new FileError(403, 'パスが正しくありません');
   if (p === '~' || p.startsWith('~/')) p = path.join(os.homedir(), p.slice(1));
-  // 相対パスは、そのセッションの作業ディレクトリ（メインはワークスペース）から数える
+  // 相対パスは、そのセッションの作業ディレクトリ（メインとエージェントはワークスペース）から数える
   const base = localCwd(app, s);
   if (!path.isAbsolute(p) && !base) throw new FileError(403, 'デバイスの上のファイルは表示できません');
   const target = path.resolve(base ?? '/', p);

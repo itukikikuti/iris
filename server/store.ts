@@ -107,9 +107,28 @@ export class Store extends EventEmitter {
     return s;
   }
 
+  /** そのセッションを一覧から外す（記録 sessions/<ID>/ は残る） */
+  removeSession(id: string): boolean {
+    const before = this.sessions.length;
+    this.sessions = this.sessions.filter((s) => s.id !== id);
+    if (this.sessions.length === before) return false;
+    this.save('sessions');
+    return true;
+  }
+
   /** メインセッション（まだ無ければ undefined） */
   main(): SessionMeta | undefined {
-    return this.sessions.find((s) => s.role === 'main');
+    return this.sessions.find((s) => s.role === 'main' && !s.team);
+  }
+
+  /** 記憶役のセッションすべて（メインとエージェント） */
+  leads(): SessionMeta[] {
+    return this.sessions.filter((s) => s.role === 'main');
+  }
+
+  /** その名前のエージェント */
+  team(name: string): SessionMeta | undefined {
+    return this.sessions.find((s) => s.role === 'main' && s.team === name);
   }
 
   /** そのセッションの最新の結果を置き換える */

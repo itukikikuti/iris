@@ -8,7 +8,8 @@ import { ImageScope, ZoomImage, isImagePath, markdownImages, scopedImageSrc, wit
 import { cx, dateTime, duration } from '../util.ts';
 
 /** セッション ID からタイトルを引く（入力の出どころを見せるため） */
-export type SessionLookup = (id: string) => { title: string; main?: boolean } | undefined;
+/** main はメインかエージェント（href はその会話。メインは #/） */
+export type SessionLookup = (id: string) => { title: string; main?: boolean; href?: string } | undefined;
 
 /** sessionId はこのやり取りのセッション（Markdown の画像のパスを、このセッションの画像として読む） */
 export function Transcript({ turns, running, lookup, sessionId }: { turns: TurnData[]; running: boolean; lookup?: SessionLookup; sessionId?: string }) {
@@ -91,20 +92,22 @@ function Collapsible({ text, lines = 14 }: { text: string; lines?: number }) {
 function InputView({ input, lookup }: { input: TurnInput; lookup?: SessionLookup }) {
   const time = input.at ? <time dateTime={input.at}>{dateTime(input.at)}</time> : null;
   const from = input.fromSessionId ? lookup?.(input.fromSessionId) : undefined;
+  // エージェントから（メインと違い、どのエージェントかを添える）。送り手が引けない（削除したエージェントなど）ときは、メインとは呼ばない
+  const agent = !!from?.main && !!from.href && from.href !== '#/';
   if (input.source === 'result' || input.source === 'session' || input.source === 'system') {
     const [Icon, label] =
       input.source === 'result'
         ? [Inbox, 'セッションの結果']
         : input.source === 'session'
-          ? [Send, from && !from.main ? 'セッションからのメッセージ' : 'メインからの依頼']
+          ? [Send, (from && !from.main) || (!from && input.fromSessionId) ? 'セッションからのメッセージ' : agent ? 'エージェントからの依頼' : 'メインからの依頼']
           : [Layers, '待機中だったメッセージ'];
     return (
       <div className={cx('input-event', `from-${input.source}`)}>
         <div className="event-label">
           <Icon size={14} aria-hidden="true" />
           <span className="event-label-text">{label}</span>
-          {from && !from.main && input.fromSessionId && (
-            <a className="event-source" href={`#/sessions/${input.fromSessionId}`}>
+          {from && (!from.main || agent) && input.fromSessionId && (
+            <a className="event-source" href={from.href ?? `#/sessions/${input.fromSessionId}`}>
               {from.title}
             </a>
           )}

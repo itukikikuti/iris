@@ -114,6 +114,136 @@
   stroke: var(--rainbow-stroke);
 }
 
+/* ---- メインとエージェントの切り替え（見出し） ---- */
+
+.lead-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  /* 左に出した 8px の分だけ広げる（100% だと、見出しの幅が 8px 狭く測られて短い名前でも省略される） */
+  max-width: calc(100% + 8px);
+  min-height: var(--control-h);
+  margin: 0 0 0 -8px;
+  padding: 0 6px 0 8px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  cursor: pointer;
+  transition: background-color var(--ease);
+}
+
+.lead-switch > svg {
+  flex-shrink: 0;
+  color: var(--muted);
+}
+
+.lead-switch:hover,
+.lead-switch.is-open {
+  background: var(--surface-2);
+}
+
+.lead-switch:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+/* スマホでは押しやすい大きさに（見出しの切り替えと、エージェントの「…」） */
+@media (pointer: coarse) {
+  .lead-switch {
+    min-height: 36px;
+  }
+
+  .sh-more.btn-icon {
+    width: 36px;
+    height: 36px;
+  }
+}
+
+.lead-running {
+  display: inline-grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 16px;
+  height: 16px;
+  color: var(--ok);
+}
+
+.lead-running .pulse-dot {
+  width: 7px;
+  height: 7px;
+}
+
+/* エージェントの役割（見出しの下） */
+.sh-desc {
+  margin: 2px 0 0;
+  font-size: var(--fs-sm);
+  line-height: 1.5;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+/* メニューの補足つきの項目と、今いる項目（切り替えのメニュー） */
+.menu:has(.menu-item-desc) {
+  max-width: min(340px, calc(100vw - 16px));
+}
+
+.menu-item-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.menu-item-desc {
+  font-size: var(--fs-xs);
+  color: var(--muted);
+}
+
+.menu-item.current {
+  background: var(--rainbow-soft) 0 0 / var(--rainbow-size);
+  animation: var(--rainbow-anim);
+  animation-delay: var(--rainbow-delay, 0s);
+}
+
+.menu-item.current .menu-item-desc {
+  color: var(--soft-muted);
+}
+
+.menu-item.current > svg {
+  stroke: var(--rainbow-stroke);
+}
+
+/* ---- エージェントの追加・編集のダイアログ ---- */
+
+.agent-dialog {
+  width: min(460px, 100%);
+}
+
+.agent-dialog-fields {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  margin-top: var(--space-4);
+}
+
+.agent-dialog-fields .textarea {
+  resize: vertical;
+}
+
+.agent-dialog-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: var(--space-3);
+}
+
+@media (max-width: 420px) {
+  .agent-dialog-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 /* ---- 返信待ちのお知らせ ---- */
 
 .waiting-banner {
@@ -1331,6 +1461,12 @@ pre.json {
 
 .session-row-meta time {
   flex-shrink: 0;
+}
+
+/* 作ったメイン・エージェントの名前は縮めない（長い名前だけ 40% で省略。モデル名などと一緒に縮めると「メ…」になる） */
+.session-row-creator {
+  flex-shrink: 0;
+  max-width: 40%;
 }
 
 .session-row-chev {

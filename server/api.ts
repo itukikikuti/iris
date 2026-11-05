@@ -279,13 +279,40 @@ export function startHttp(app: App): void {
     app.touch();
     return c.json(meta);
   });
+  // ---- エージェント（メインと同じ種類のセッション。分野ごとに作る） ----
+  // { name, description?, model?: { kind, name, label }, effort? }。モデルは Claude のものだけ（省略時はメインと同じ決め方）。最初のメッセージは /sessions/:id/message で送る
+  api.post('/teams', async (c) => {
+    const b = await c.req.json();
+    const m = b.model && typeof b.model === 'object' ? b.model : undefined;
+    if (m && app.plugins.forKind(String(m.kind ?? '').trim() || 'claude')?.plugin.id !== 'claude') throw new Error('エージェントは Claude のモデルのみ使用できます');
+    const effort = b.effort === undefined || b.effort === null || b.effort === '' ? undefined : asEffort(b.effort);
+    if (b.effort && effort === undefined) throw new Error('不明なエフォートです');
+    const meta = app.runner.createTeam({
+      name: b.name,
+      description: typeof b.description === 'string' ? b.description.slice(0, 500) : undefined,
+      modelId: m ? ensureModelId(m) : undefined,
+      effort,
+    });
+    return c.json(meta, 201);
+  });
+  // 役割を変える { description }
+  api.patch('/teams/:id', async (c) => {
+    const b = await c.req.json();
+    return c.json(app.runner.updateTeam(c.req.param('id'), { description: typeof b.description === 'string' ? b.description.slice(0, 500) : undefined }));
+  });
+  // 一覧から外す（専用フォルダと記録は残る）
+  api.delete('/teams/:id', (c) => {
+    app.runner.removeTeam(c.req.param('id'));
+    return c.json({ ok: true });
+  });
+
   api.post('/sessions/:id/claude-model', async (c) => {
     const meta = app.runner.setSessionModel(c.req.param('id'), ensureModelId(await c.req.json()));
     app.touch();
     return c.json(meta);
   });
 
-  // セッションの画像。path はファイルの絶対パスか、作業ディレクトリ（メインはワークスペース）からの相対パス。
+  // セッションの画像。path はファイルの絶対パスか、作業ディレクトリ（メインとエージェントはワークスペース）からの相対パス。
   // 画面の Markdown の `![説明](パス)` は、ここを指す URL に直して読む。出せる場所は files.ts が決める（ファイル画面と同じ）
   api.get('/sessions/:id/image', async (c) => {
     const s = app.store.session(c.req.param('id'));

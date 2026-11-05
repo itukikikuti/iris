@@ -19,6 +19,7 @@ let roots: Roots | null = null;
 export function setFileRoots(state: AppState): void {
   const bases = new Map<string, string | undefined>();
   if (state.main) bases.set(state.main.id, state.mainDir);
+  for (const t of state.teams ?? []) bases.set(t.id, t.cwd);
   for (const s of state.sessions) bases.set(s.id, s.deviceId || !s.cwd ? undefined : s.cwd);
   roots = { root: state.files?.root ?? '', hidden: state.files?.hidden ?? [], mainDir: state.mainDir, bases };
 }
@@ -83,7 +84,7 @@ export function withToken(url: string): string {
 /** ファイル画面の画像の URL */
 export const fileRawUrl = (rel: string): string => withToken(`/api/fs/raw?path=${encodeURIComponent(rel)}`);
 
-/** そのセッションの相対パスを数える場所（作業ディレクトリ。メインはワークスペース） */
+/** そのセッションの相対パスを数える場所（作業ディレクトリ。メインとエージェントはワークスペース） */
 export const sessionBase = (sessionId: string | undefined): string | undefined => (sessionId ? roots?.bases.get(sessionId) : undefined);
 
 /** marked が %xx にした書き方を、元のパスに戻す */
