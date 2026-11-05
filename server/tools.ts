@@ -110,13 +110,18 @@ export function createMainTools(app: App, sessionId: string) {
       ),
       tool(
         'send_to_session',
-        '作ったセッションにメッセージを送る。相手が作業中なら、区切りがついたときに届く。',
+        '作ったセッションにメッセージを送る。相手が作業中なら、今のターンが終わってから次のターンとして渡す（先に届く今のターンの結果には反映されていない）。',
         { session_id: z.string().describe('セッションID'), message: z.string().describe('メッセージ') },
         guard(async (a) => {
           const target = store.session(a.session_id);
           if (!target || target.role === 'main') return fail(`セッションが見つからない: ${a.session_id}`);
+          // 送る前の様子（保留していたか・作業中か）で、返す文を変える
+          const held = target.held && target.status !== 'running' ? target.queue.length : 0;
+          const running = target.status === 'running';
           const r = runner.send(target.id, { text: a.message, source: 'session', at: nowIso(), fromSessionId: sessionId });
-          return text(r === 'queued' ? '相手は作業中なので、区切りがついたら届く。' : '届けた（相手が動き出した）。');
+          if (r === 'started') return text(held ? `相手は前のターンがエラーで止まり、待たせていたメッセージ ${held} 件を保留していた。それとこのメッセージを合わせて、すぐ次のターンを始めた。` : '届けた（相手が動き出した）。');
+          if (running) return text('相手は作業中。このメッセージは今のターンが終わってから、次のターンとして渡す。先に届く今のターンの結果には、このメッセージは反映されていない（結果にその旨の注記が付く）。確認を送り直さず、次の結果を待って。');
+          return text(`iris の再起動を待っているので、起き直してから渡す${held ? `（保留していたメッセージ ${held} 件と合わせて）` : ''}。確認を送り直さず、結果を待って。`);
         }),
       ),
 
@@ -236,11 +241,11 @@ export function createWorkTools(app: App, sessionId: string) {
   ]);
 }
 
-/** メインに届ける、作ったセッションの結果の文 */
-export function resultMessage(app: App, r: SessionResult): string {
+/** メインに届ける、作ったセッションの結果の文。queueNote は、待たせているメッセージについての一言（メイン向けなので、タスク画面の結果には載せない） */
+export function resultMessage(app: App, r: SessionResult, queueNote?: string): string {
   const s = app.store.session(r.sessionId);
   const note = r.auto ? '（セッションが結果を出さなかったので、仕組みが代わりに作った）' : '';
-  return `【セッション「${s?.title ?? ''}」（session_id=${r.sessionId}）の結果：${RESULT_LABEL[r.kind]}】${note}\n${r.body}`;
+  return `【セッション「${s?.title ?? ''}」（session_id=${r.sessionId}）の結果：${RESULT_LABEL[r.kind]}】${note}\n${r.body}${queueNote ? `\n\n${queueNote}` : ''}`;
 }
 
 /** タスク画面から、結果への返事をそのセッションに送る */

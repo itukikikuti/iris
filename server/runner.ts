@@ -6,7 +6,7 @@
 import dns from 'node:dns/promises';
 import fs from 'node:fs';
 import path from 'node:path';
-import { IRIS_DEVICE_ID, RESULT_LABEL, type EffortLevel, type HeadEvent, type InputSource, type ResultKind, type SessionMeta, type SessionResult, type SessionStatus, type TurnInput } from '../shared/types.ts';
+import { IRIS_DEVICE_ID, RESULT_LABEL, type EffortLevel, type HeadEvent, type InputSource, type QueueHold, type ResultKind, type SessionMeta, type SessionResult, type SessionStatus, type TurnInput } from '../shared/types.ts';
 import type { App } from './app.ts';
 import { mainDir, resolveInside } from './folder.ts';
 import { mainToolReason, stopReason } from './hooks.ts';
@@ -16,6 +16,7 @@ import { createMainTools, createWorkTools } from './tools.ts';
 import { resultMessage } from './tools.ts';
 import { readTurns, sessionDir, turnFile, turnsToText } from './transcript.ts';
 import { firstLine, newId, nowIso, truncate } from './util.ts';
+import { HOLD_TIMING, holdPlan, queuedPreface, resultQueueNote } from './waiting.ts';
 
 /** メインを受け持つ頭（プラグイン） */
 const MAIN_HEAD = 'claude';
@@ -67,11 +68,28 @@ function endsWithTurn(file: string, turn: number): boolean {
   }
 }
 
-/** 名前がどれも引けるまで待つ（最長 timeoutMs）。引けない名前があっても、時間が来たら戻る */
-async function waitForDns(hosts: string[], timeoutMs = 30_000): Promise<void> {
+/** 止められる sleep（止められたら、すぐ戻る） */
+function sleep(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    if (signal?.aborted) return resolve();
+    const t = setTimeout(done, ms);
+    function done() {
+      clearTimeout(t);
+      signal?.removeEventListener('abort', done);
+      resolve();
+    }
+    signal?.addEventListener('abort', done);
+  });
+}
+
+/**
+ * 名前がどれも引けるまで待つ（最長 timeoutMs）。引けない名前があっても、時間が来たら（止められたら）戻る。
+ * 引けないまま戻ったら、その名前を返す（全部引けたら空）
+ */
+async function waitForDns(hosts: string[], timeoutMs = 30_000, signal?: AbortSignal): Promise<string[]> {
   const until = Date.now() + timeoutMs;
   const pending = new Set(hosts);
-  while (pending.size && Date.now() < until) {
+  while (pending.size && Date.now() < until && !signal?.aborted) {
     for (const h of [...pending]) {
       try {
         await dns.lookup(h);
@@ -80,9 +98,9 @@ async function waitForDns(hosts: string[], timeoutMs = 30_000): Promise<void> {
         // まだ引けない
       }
     }
-    if (pending.size) await new Promise((r) => setTimeout(r, 1000));
+    if (pending.size) await sleep(Math.min(1000, Math.max(0, until - Date.now())), signal);
   }
-  if (pending.size) console.error(`[iris] 名前が引けないまま、待たせていたメッセージを始める: ${[...pending].join(', ')}`);
+  return [...pending];
 }
 
 export class Runner {
@@ -99,6 +117,8 @@ export class Runner {
    */
   private rounds = new Map<string, number>();
   private restartReason: string | null = null;
+  /** 保留からの自動の再開の予定（タイマーや、名前が引けるのを待つ処理）を取り消す関数 */
+  private holdTimers = new Map<string, () => void>();
 
   constructor(app: App) {
     this.app = app;
@@ -144,26 +164,114 @@ export class Runner {
    * 渡すものがあるときだけ、少し待ってから始める。待っても通らなければ、そのまま始める
    */
   async resumeQueued(): Promise<void> {
-    const waiting = this.app.store.sessions.filter((s) => s.queue.length);
+    // 保留しているものは流さず、再開の予定を張り直す（期限が過ぎていれば、すぐ始める）
+    for (const s of this.app.store.sessions) if (s.held) this.armHold(s.id);
+    const waiting = this.app.store.sessions.filter((s) => s.queue.length && !s.held);
     if (!waiting.length) return;
-    await waitForDns(['api.anthropic.com', ...this.app.plugins.hostsToWaitFor()]);
-    for (const s of this.app.store.sessions) this.flushQueue(s.id);
+    const unresolved = await waitForDns(this.dnsHosts());
+    if (unresolved.length) console.error(`[iris] 名前が引けないまま、待たせていたメッセージを始める: ${unresolved.join(', ')}`);
+    for (const s of waiting) this.flushQueue(s.id, 'restart');
   }
 
-  /** 待たせているメッセージを1ターンにまとめて始める。始められなかったら、待たせたまま戻す（メッセージを失わないように） */
-  private flushQueue(sessionId: string): void {
-    const { store } = this.app;
+  /** 名前が引けるのを待つ相手 */
+  private dnsHosts(): string[] {
+    return ['api.anthropic.com', ...this.app.plugins.hostsToWaitFor()];
+  }
+
+  /**
+   * 待たせているメッセージを1ターンにまとめて始める（extra があれば、その後ろに足す）。始められなかったら、待たせたまま戻す（メッセージを失わないように）。
+   * 作ったセッションには、待たされたことの前置きを付ける（from … turn=前のターンが終わった / restart=起き直した / auto=保留から自動で / new=保留中に新しく届いた）
+   */
+  private flushQueue(sessionId: string, from: 'turn' | 'restart' | 'auto' | 'new' = 'turn', extra?: TurnInput): void {
+    const { store, config } = this.app;
     const s = store.session(sessionId);
-    // 動いている最中なら、そのターンが終わったときに渡る
-    if (!s?.queue.length || this.active.has(s.id)) return;
+    if (!s) return;
+    // 動いている最中なら、そのターンが終わったときに渡る。再起動が決まっていたら、起き直してから渡る
+    if (this.active.has(s.id) || this.restartReason !== null) {
+      if (extra) store.updateSession(s.id, { queue: [...s.queue, extra] });
+      return;
+    }
     const queued = s.queue;
-    store.updateSession(s.id, { queue: [] });
+    if (!queued.length && !extra) return;
+    const held = s.held;
+    this.cancelHold(s.id);
+    store.updateSession(s.id, { queue: [], held: undefined });
+    let input: TurnInput | undefined;
+    if (queued.length) {
+      const merged = mergeInputs(queued);
+      input = s.role === 'work' ? { ...merged, text: `${queuedPreface(queued, from, held, config.timezone)}\n${merged.text}` } : merged;
+    }
+    if (extra) input = input ? mergeInputs([input, extra]) : extra;
     try {
-      this.startTurn(s, mergeInputs(queued));
+      this.startTurn(s, input!);
     } catch (e) {
       console.error(`[iris] ${s.id} の待たせていたメッセージを始められなかった: ${(e as Error).message}`);
-      store.updateSession(s.id, { queue: [...queued, ...(store.session(s.id)?.queue ?? [])], status: 'error', lastError: (e as Error).message });
+      const back = [...queued, ...(extra ? [extra] : []), ...(store.session(s.id)?.queue ?? [])];
+      // 作ったセッションは保留にしておく（次に届いたメッセージと合わせて始まるように）
+      const hold: QueueHold | undefined = s.role === 'work' ? { reason: (e as Error).message, since: nowIso() } : undefined;
+      store.updateSession(s.id, { queue: back, held: hold, status: 'error', lastError: (e as Error).message });
     }
+  }
+
+  /** 保留から自動で再開する予定を張る（張ってあったものは取り消す）。待たせているものが無ければ保留を解く */
+  private armHold(sessionId: string): void {
+    const { store } = this.app;
+    this.cancelHold(sessionId);
+    const s = store.session(sessionId);
+    const h = s?.held;
+    if (!s || !h) return;
+    if (!s.queue.length || s.role !== 'work') {
+      store.updateSession(s.id, { held: undefined }, false);
+      return;
+    }
+    const left = h.at ? Date.parse(h.at) - Date.now() : NaN;
+    if (h.resume === 'time') {
+      const t = setTimeout(() => this.resumeHeld(s.id, h), Math.max(0, Number.isNaN(left) ? 0 : left));
+      t.unref?.();
+      this.holdTimers.set(s.id, () => clearTimeout(t));
+    } else if (h.resume === 'network') {
+      if (!(left > 0)) {
+        // 待つ上限を過ぎた（止まっている間に過ぎたときも）。保留のまま
+        store.updateSession(s.id, { held: { ...h, resume: undefined, at: undefined } }, false);
+        return;
+      }
+      const stop = new AbortController();
+      this.holdTimers.set(s.id, () => stop.abort());
+      void (async () => {
+        // 同じエラーにすぐ当たらないよう、少し間を置いてから、名前が引けるのを待つ
+        await sleep(Math.min(HOLD_TIMING.networkPauseMs, left), stop.signal);
+        const unresolved = await waitForDns(this.dnsHosts(), Math.max(0, Date.parse(h.at!) - Date.now()), stop.signal);
+        if (stop.signal.aborted) return;
+        if (!unresolved.length) return this.resumeHeld(s.id, h);
+        this.holdTimers.delete(s.id);
+        console.error(`[iris] ${s.id}: 名前が引けないまま待つ上限を過ぎたので、待たせていたメッセージは保留のまま: ${unresolved.join(', ')}`);
+        if (store.session(s.id)?.held?.since === h.since) store.updateSession(s.id, { held: { ...h, resume: undefined, at: undefined } }, false);
+      })().catch((e: Error) => console.error(`[iris] ${s.id} の保留の再開の待ちで失敗した: ${e.message}`));
+    }
+  }
+
+  private cancelHold(sessionId: string): void {
+    this.holdTimers.get(sessionId)?.();
+    this.holdTimers.delete(sessionId);
+  }
+
+  /** 保留から自動で再開する（その保留がまだ続いていれば） */
+  private resumeHeld(sessionId: string, h: QueueHold): void {
+    this.holdTimers.delete(sessionId);
+    const s = this.app.store.session(sessionId);
+    if (s?.held?.since !== h.since) return;
+    // 再起動が決まっていたら、保留のまま。起き直したときに予定を張り直す
+    if (this.restartReason !== null) return;
+    console.log(`[iris] ${s.id}: 保留していたメッセージ ${s.queue.length} 件で、次のターンを始める`);
+    this.flushQueue(s.id, 'auto');
+  }
+
+  /**
+   * エラーで止まったターンのあとの保留。止まったわけから再開のしかたを決める。
+   * 自動で再開したターンは待たせたものを使い切っているので、それがまた止まっても、新しく届いた分が無ければ保留は起きない（同じエラーで回り続けない）
+   */
+  private holdFor(reason: string): QueueHold {
+    return { reason: truncate(reason, 1000), since: nowIso(), ...holdPlan(reason, this.app.config.timezone) };
   }
 
   private pickModel(modelId: string | undefined): string {
@@ -263,11 +371,22 @@ export class Runner {
     return meta;
   }
 
-  /** セッションにメッセージを届ける。作業中なら、ターンが終わってから渡す */
+  /** セッションにメッセージを届ける。作業中なら、ターンが終わってから渡す。保留しているなら、保留分と合わせてすぐ始める */
   send(sessionId: string, input: TurnInput): 'started' | 'queued' {
     const { store } = this.app;
     const s = store.session(sessionId);
     if (!s) throw new Error(`セッションが見つかりません: ${sessionId}`);
+    if (s.held && s.status !== 'running') {
+      // 保留しているなら、保留分と合わせて1ターンにまとめてすぐ始める（自動の再開の予定は取り消す）
+      if (this.restartReason === null) {
+        this.flushQueue(s.id, 'new', input);
+        return 'started';
+      }
+      // 再起動が決まっていたら、保留を解いて待たせる（起き直したら、保留分と合わせて渡る）
+      this.cancelHold(s.id);
+      store.updateSession(s.id, { queue: [...s.queue, input], held: undefined });
+      return 'queued';
+    }
     if (s.status === 'running' || this.restartReason !== null) {
       store.updateSession(s.id, { queue: [...s.queue, input] });
       return 'queued';
@@ -276,9 +395,11 @@ export class Runner {
     return 'started';
   }
 
+  /** 止める。待たせているメッセージと保留も捨てる */
   stop(sessionId: string): void {
+    this.cancelHold(sessionId);
     // 止めるだけでは「最後に動いた時刻」を変えない（一覧の並びが変わらないように）
-    this.app.store.updateSession(sessionId, { queue: [] }, false);
+    this.app.store.updateSession(sessionId, { queue: [], held: undefined }, false);
     this.active.get(sessionId)?.abort();
   }
 
@@ -315,7 +436,8 @@ export class Runner {
     return {
       reason: this.restartReason,
       active: this.active.size,
-      queued: this.app.store.sessions.reduce((n, s) => n + s.queue.length, 0),
+      // 保留しているものは再起動を待たせないし、起き直しても保留のまま
+      queued: this.app.store.sessions.reduce((n, s) => n + (s.held ? 0 : s.queue.length), 0),
     };
   }
 
@@ -459,12 +581,22 @@ export class Runner {
       console.error(`[iris] ${s.id} の読みやすい記録を書けなかった: ${(e as Error).message}`);
     }
     try {
+      let hold: QueueHold | undefined;
       if (s.role === 'work') {
-        this.deliverResult(s, turn, result, lastError);
+        // エラーで止まったら（人が止めたのは除く。そのときは待たせたものも捨ててある）、待たせたメッセージは流さず保留する。
+        // すぐ流すと、同じエラーでまた止まりやすい
+        if (status === 'error' && !abort.signal.aborted && s.queue.length) {
+          hold = this.holdFor(lastError ?? '');
+          store.updateSession(s.id, { held: hold }, false);
+        }
+        // 待たせたものがあれば、この結果にはまだ反映されていないことをメインに添える
+        const note = resultQueueNote(s.queue, hold ?? (this.restartReason !== null ? 'restart' : 'flush'), config.timezone);
+        this.deliverResult(s, turn, result, lastError, note);
         // 答えを出し終えたあと、そのセッションの頭の利用枠を覗く（返事そのものは待たせない）
         void this.app.plugins.refreshUsage(s.head ?? MAIN_HEAD);
       }
-      this.flushQueue(s.id);
+      if (hold) this.armHold(s.id);
+      else this.flushQueue(s.id);
     } finally {
       this.maybeRestart();
     }
@@ -474,7 +606,7 @@ export class Runner {
    * このターンの結果を1件だけ残し、メインに届ける。最後の区切りで出ていなければ、仕組みが最後の返答から「途中」として作る
    * （前の区切りで出した途中の報告を、そのあとの作業の結果の代わりに届けない）
    */
-  private deliverResult(s: SessionMeta, turn: number, result: HeadEvent | undefined, error: string | undefined): void {
+  private deliverResult(s: SessionMeta, turn: number, result: HeadEvent | undefined, error: string | undefined, queueNote?: string): void {
     const { store } = this.app;
     const sub = this.freshResult(s.id);
     // 前の区切りで出した結果があれば、古くなったことを添える
@@ -488,7 +620,7 @@ export class Runner {
     store.setResult(r);
     const main = store.main();
     if (main && s.parentId === main.id) {
-      this.send(main.id, { text: resultMessage(this.app, r), source: 'result', at: nowIso(), fromSessionId: s.id });
+      this.send(main.id, { text: resultMessage(this.app, r, queueNote), source: 'result', at: nowIso(), fromSessionId: s.id });
     }
   }
 

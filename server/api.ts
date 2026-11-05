@@ -253,7 +253,8 @@ export function startHttp(app: App): void {
       .filter((ev) => ev.type === 'assistant' && !ev.parent_tool_use_id)
       .flatMap((ev) => ((contentOf(ev) ?? []) as ContentBlock[]).filter((x) => x.type === 'text' && x.text?.trim()).map((x) => x.text!.trim()))
       .join('\n');
-    return c.json({ done: s.status !== 'running' && s.turns >= from && !s.queue.length, text });
+    // 保留しているメッセージは、すぐには動かないので待たない（エラーで止まったところで区切りにする）
+    return c.json({ done: s.status !== 'running' && s.turns >= from && (!s.queue.length || !!s.held), text });
   });
 
   api.post('/main/model', async (c) => {

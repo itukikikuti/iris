@@ -1,6 +1,6 @@
-import { ChevronRight, CircleAlert, Layers, MessageCircleQuestion } from 'lucide-react';
+import { ChevronRight, CircleAlert, Clock, Layers, MessageCircleQuestion } from 'lucide-react';
 import { RESULT_LABEL, type AppState, type SessionMeta, type SessionResult } from '../../../shared/types.ts';
-import { ago, cx, dateTime } from '../util.ts';
+import { ago, cx, dateTime, holdText } from '../util.ts';
 
 /** メインが作ったセッションの一覧 */
 export function SessionsPage({ state }: { state: AppState }) {
@@ -96,6 +96,12 @@ function SessionRow({ s, result, model, device }: { s: SessionMeta; result?: Ses
             <span className="badge badge-err">
               <CircleAlert size={12} aria-hidden="true" />
               エラー
+            </span>
+          )}
+          {s.held && s.status !== 'running' && (
+            <span className="badge badge-neutral" title={holdText(s.held)}>
+              <Clock size={12} aria-hidden="true" />
+              保留 {s.queue.length} 件
             </span>
           )}
           {state === 'waiting' && (
