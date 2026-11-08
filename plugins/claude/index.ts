@@ -35,8 +35,11 @@ const MAIN_TOOLS = ['WebSearch', 'WebFetch', 'Read', 'Write', 'Edit', 'Grep', 'G
 /** 画面の無い実行では使えない（またはこの仕組みの道具と役割が重なる）標準の道具 */
 const DISALLOWED_TOOLS = ['AskUserQuestion', 'EnterPlanMode', 'ExitPlanMode', 'CronCreate', 'CronDelete', 'CronList', 'ScheduleWakeup', 'PushNotification', 'RemoteTrigger'];
 
-/** 区切りのあと、バックグラウンドの作業が残ったまま何も起きないときに、入力を開けて待つ長さ（SDK・Claude Code の既定の待ち時間と同じ） */
-const BG_IDLE_MS = 10 * 60_000;
+/**
+ * 区切りのあと、バックグラウンドの作業が残ったまま何も起きないときに、入力を開けて待つ長さ（安全弁）。
+ * 入力を閉じたあとは iris の道具と hook が届かなくなるので、Bash のバックグラウンドの上限（2時間）より長くする
+ */
+const BG_IDLE_MS = 150 * 60_000;
 /** バックグラウンドの作業が終わってから、その知らせで次の区切りが始まるのを待つ長さ */
 const NEXT_ROUND_MS = 60_000;
 
