@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { IRIS_DEVICE_ID, RESULT_LABEL, type EffortLevel, type HeadEvent, type InputSource, type ResultKind, type SessionMeta, type SessionResult, type SessionStatus, type TurnInput } from '../shared/types.ts';
 import type { App } from './app.ts';
-import { checkTeamName, leadDir, resolveInside } from './folder.ts';
+import { checkTeamName, isUploadFile, leadDir, resolveInside } from './folder.ts';
 import { mainToolReason, stopReason } from './hooks.ts';
 import { mainAppend, mainCompactInstructions, workAppend } from './prompts.ts';
 import { mediaDir } from './images.ts';
@@ -507,7 +507,9 @@ export class Runner {
       const tools = () => (isMain ? createMainTools(this.app, meta.id) : createWorkTools(this.app, meta.id));
       const hooks = {
         stop: (active: boolean) => stopReason(cur.role, hasResult(), active),
-        toolUse: (tool: string, args: unknown) => (isMain ? mainToolReason(cur.cwd, inside, tool, args) : undefined),
+        // 添付（uploads の中のファイル）は、Read で見ることだけできる
+        toolUse: (tool: string, args: unknown) =>
+          isMain ? mainToolReason(cur.cwd, (p) => inside(p) || (tool === 'Read' && isUploadFile(config, cur.cwd, p)), tool, args) : undefined,
       };
       const ends = this.app.mcpHttp.open({
         tools,

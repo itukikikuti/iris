@@ -63,6 +63,22 @@ export function resolveInside(root: string, p: string | undefined): string {
   return target;
 }
 
+/**
+ * 添付の預かり所（uploads）の中にある、いまあるファイルか。メイン・エージェントが添付を Read で見るときだけ使う。
+ * 実体（リンクの先・.. をたどった先）が預かり所の実体の中にあるときだけ通す
+ */
+export function isUploadFile(cfg: Config, root: string, p: string): boolean {
+  const raw = p.trim();
+  if (raw === '~' || raw.startsWith('~/') || raw.startsWith('~\\')) return false;
+  try {
+    const real = fs.realpathSync(path.resolve(root, raw));
+    const realUploads = fs.realpathSync(path.join(cfg.dataDir, 'uploads'));
+    return real !== realUploads && inside(realUploads, real) && fs.statSync(real).isFile();
+  } catch {
+    return false;
+  }
+}
+
 /** フォルダの中の相対パス（区切りは /）。実体の書き方で渡されたパスは、実体のフォルダから数える */
 export const relInside = (root: string, p: string): string => {
   const rel = inside(root, p) ? path.relative(root, p) : path.relative(fs.realpathSync(root), p);
