@@ -25,19 +25,25 @@ function toWindow(w: RawWindow | null | undefined): UsageWindow | undefined {
   return { percent: Math.round(w.usedPercent), resetsAt: resetText(w.resetsAt), label: labelOf(w.windowDurationMins) };
 }
 
-export function checkUsage(codexJs: string, env: NodeJS.ProcessEnv): Promise<UsageSnapshot | undefined> {
+/** 利用枠と、そのとき分かった契約の種類（rateLimits.planType。無ければ undefined） */
+export interface UsageProbe {
+  snap: UsageSnapshot | undefined;
+  plan: string | undefined;
+}
+
+export function checkUsage(codexJs: string, env: NodeJS.ProcessEnv): Promise<UsageProbe> {
   return new Promise((resolve) => {
     const child = spawn(process.execPath, [codexJs, 'app-server'], { env, stdio: ['pipe', 'pipe', 'ignore'] });
     let buf = '';
     let settled = false;
-    const finish = (snap: UsageSnapshot | undefined) => {
+    const finish = (result: UsageProbe) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
       child.kill('SIGKILL');
-      resolve(snap);
+      resolve(result);
     };
-    const timer = setTimeout(() => finish(undefined), 30_000);
+    const timer = setTimeout(() => finish({ snap: undefined, plan: undefined }), 30_000);
     const send = (o: object) => child.stdin.write(JSON.stringify(o) + '\n');
     child.stdout.on('data', (d: Buffer) => {
       buf += d.toString('utf8');
@@ -58,14 +64,15 @@ export function checkUsage(codexJs: string, env: NodeJS.ProcessEnv): Promise<Usa
           const r = msg.result?.rateLimits;
           const session = toWindow(r?.primary);
           const week = toWindow(r?.secondary);
-          finish(session || week ? { at: new Date().toISOString(), session, week } : undefined);
+          const plan = typeof r?.planType === 'string' ? r.planType : undefined;
+          finish({ snap: session || week ? { at: new Date().toISOString(), session, week } : undefined, plan });
         }
       }
     });
-    child.on('error', () => finish(undefined));
+    child.on('error', () => finish({ snap: undefined, plan: undefined }));
     // 子が先に終わったあとに書くと EPIPE になる。受け皿が無いとプロセスごと落ちる
     child.stdin.on('error', () => {});
-    child.on('exit', () => finish(undefined));
+    child.on('exit', () => finish({ snap: undefined, plan: undefined }));
     send({ id: 1, method: 'initialize', params: { clientInfo: { name: 'iris', version: '1' } } });
   });
 }

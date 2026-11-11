@@ -184,9 +184,11 @@ let pending: { id: string; isNew: boolean; host: IrisHost } | undefined;
 async function refreshAccountUsage(host: IrisHost, id: string) {
   const s = store(host);
   try {
-    const usage = await checkUsageProbe(codexJs(host), { ...cleanEnv(process.env), CODEX_HOME: prepareHome(host, homeOf(host, id)) });
-    if (usage) s.update(id, { usage, usageError: undefined });
-    return usage;
+    const { snap, plan } = await checkUsageProbe(codexJs(host), { ...cleanEnv(process.env), CODEX_HOME: prepareHome(host, homeOf(host, id)) });
+    // ログインしたときの契約（describeLogin）が古いままにならないよう、取れたらここでも更新する
+    if (snap) s.update(id, { usage: snap, usageError: undefined, ...(plan ? { detail: plan } : {}) });
+    else if (plan) s.update(id, { detail: plan });
+    return snap;
   } catch (e) {
     s.update(id, { usageError: (e as Error).message });
     return undefined;
