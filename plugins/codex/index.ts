@@ -197,6 +197,8 @@ const plugin: IrisPlugin = {
   id: 'codex',
   label: 'Codex',
   kinds: [{ key: 'codex', label: 'Codex', placeholder: 'モデル（空欄でデフォルト。例: gpt-5.6）', nameOptional: true, effort: true }],
+  // iris の外（別の端末の codex など）で使った分も画面に反映されるよう、Ollama と同じく定期的に取り直す
+  usagePollMs: 5 * 60_000,
 
   setup(host) {
     // 移せなくても、プラグインは読み込む（ログインし直せば使える）

@@ -23,9 +23,16 @@ interface Loaded {
 /** プラグインを探す場所。同梱のもの（あとで、外から入れたものの置き場所も足す） */
 const pluginRoots = () => [path.join(APP_DIR, 'plugins')];
 
+/** まとめて取り直すとき、直前に取れたばかりのものは省く長さ（連打よけ） */
+const RECENT_USAGE_MS = 15_000;
+
 export class Plugins {
   private app: App;
   private loaded = new Map<string, Loaded>();
+  /** 取得中のプラグインは、同じ Promise を返して重ねて起こさない */
+  private usageInflight = new Map<string, Promise<void>>();
+  /** プラグインごと、最後に取得を試した時刻（連打よけに使う） */
+  private usageCheckedAt = new Map<string, number>();
 
   constructor(app: App) {
     this.app = app;
@@ -146,8 +153,19 @@ export class Plugins {
     return this.all().filter((p) => this.isEnabled(p.id));
   }
 
-  /** 利用枠を覗いて store に置く（入れていないもの・取れないものは何もしない） */
+  /**
+   * 利用枠を覗いて store に置く（入れていないもの・取れないものは何もしない）。
+   * 同じプラグインの取得が既に走っていれば、新しく起こさずその Promise を返す（定期・ターン終わり・手動が重なっても子プロセスが増えないように）
+   */
   async refreshUsage(id: string): Promise<void> {
+    const inflight = this.usageInflight.get(id);
+    if (inflight) return inflight;
+    const promise = this.doRefreshUsage(id).finally(() => this.usageInflight.delete(id));
+    this.usageInflight.set(id, promise);
+    return promise;
+  }
+
+  private async doRefreshUsage(id: string): Promise<void> {
     const p = this.get(id);
     if (!p?.checkUsage || !this.isEnabled(id)) return;
     try {
@@ -156,7 +174,15 @@ export class Plugins {
       else if (usage === null) this.app.store.clearUsage(id);
     } catch {
       // 取れなかったら前の値のまま
+    } finally {
+      this.usageCheckedAt.set(id, Date.now());
     }
+  }
+
+  /** 入れていて使用量を持てるプラグインを並行に取り直す。直前（15秒以内）に取れたばかりのものは省く */
+  async refreshAllUsage(): Promise<void> {
+    const targets = this.enabled().filter((p) => p.checkUsage && Date.now() - (this.usageCheckedAt.get(p.id) ?? 0) >= RECENT_USAGE_MS);
+    await Promise.all(targets.map((p) => this.refreshUsage(p.id)));
   }
 
   /** 画面の上に出す利用枠の名前（アカウントを持つプラグインは、使っているアカウントも添える） */

@@ -87,6 +87,7 @@ export const api = {
   installHead: (id: string, plugin: string) => req<{ device: Device; log: string }>('POST', `/api/devices/${id}/install/${plugin}`),
   prepareHead: (id: string, plugin: string) => req<Device>('POST', `/api/devices/${id}/prepare/${plugin}`),
   plugins: () => req<PluginInfo[]>('GET', '/api/plugins'),
+  refreshUsage: () => req<PluginInfo[]>('POST', '/api/usage/refresh'),
   setPlugin: (id: string, on: boolean) => req<PluginInfo[]>('POST', `/api/plugins/${id}/${on ? 'enable' : 'disable'}`),
   loginState: (plugin: string) => req<LoginState>('GET', `/api/plugins/${plugin}/login`),
   loginStart: (plugin: string, account?: string) => req<LoginState>('POST', `/api/plugins/${plugin}/login/start`, account ? { account } : {}),

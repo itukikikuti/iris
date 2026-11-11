@@ -466,6 +466,11 @@ export function startHttp(app: App): void {
 
   // ---- プラグイン（頭）：入れる・外す・ログイン ----
   api.get('/plugins', async (c) => c.json(await app.plugins.info()));
+  // 使用量をまとめて取り直す（メーターをクリックしたときなど）。直前に取れたばかりのものは省く
+  api.post('/usage/refresh', async (c) => {
+    await app.plugins.refreshAllUsage();
+    return c.json(await app.plugins.info());
+  });
   api.post('/plugins/:id/enable', async (c) => {
     app.plugins.setEnabled(pluginOf(c.req.param('id')).id, true);
     return c.json(await app.plugins.info());

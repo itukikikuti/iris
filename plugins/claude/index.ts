@@ -209,6 +209,8 @@ const plugin: IrisPlugin = {
     // Claude Code を Ollama の口へ向けて動かす（Ollama プラグインで場所とログインを決める）
     { key: 'ollama', label: 'Ollama', placeholder: 'モデル名（例: kimi-k3:cloud。クラウドのモデルは pull 不要）', nameOptional: false, effort: false },
   ],
+  // iris の外（別の端末の Claude Code など）で使った分も画面に反映されるよう、Ollama と同じく定期的に取り直す
+  usagePollMs: 5 * 60_000,
 
   /** Claude Code に、このアカウントで使えるモデルを聞く（モデルには何も頼まない） */
   async listModels(kind, host) {

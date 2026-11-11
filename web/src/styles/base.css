@@ -2252,6 +2252,11 @@ button.list-row:hover,
   color: var(--faint);
 }
 
+/* 取り直している間だけ、更新時刻の横に薄く添える（点滅・スピナーなし） */
+.usage-pop-refreshing {
+  opacity: 0.7;
+}
+
 .usage-pop-win + .usage-pop-win {
   margin-top: 12px;
 }
