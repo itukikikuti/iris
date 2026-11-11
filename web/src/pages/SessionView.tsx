@@ -9,6 +9,7 @@ import { useLocation } from "wouter";
 import { ModelSelect } from "../components/ModelSelect.tsx";
 import { AgentDialog } from "../components/AgentDialog.tsx";
 import { MoreMenu, type MenuItem } from "../components/Menu.tsx";
+import { WorkspacePanel, WorkspaceToggle, useWorkspacePanel } from "../components/WorkspacePanel.tsx";
 import {
   ArrowLeft,
   ArrowUp,
@@ -225,6 +226,8 @@ export function SessionView({
   const [, navigate] = useLocation();
   const [editing, setEditing] = useState(false);
   const stuck = useScrolledPast(16);
+  // エージェントのワークスペースのパネル（メイン・作業セッションには出さない）
+  const wsPanel = useWorkspacePanel();
   const [turns, setTurns] = useState<TurnData[] | null>(null);
   const [err, setErr] = useState("");
   const [thinking, setThinking] = useState<number | null>(null);
@@ -484,6 +487,7 @@ export function SessionView({
           )}
           <StatusBadge meta={meta} waiting={!!waiting} />
         </div>
+        {meta.team && <WorkspaceToggle panel={wsPanel} />}
         {meta.team && (
           <MoreMenu
             label={`${meta.title} の操作`}
@@ -660,6 +664,15 @@ export function SessionView({
           />
         }
       />
+      {meta.team && (
+        <WorkspacePanel
+          panel={wsPanel}
+          sessionId={meta.id}
+          name={meta.title}
+          cwd={meta.cwd}
+          running={running}
+        />
+      )}
     </div>
   );
 }

@@ -168,7 +168,7 @@ function LoadError({ message }: { message: string }) {
   );
 }
 
-const entryIcon = (e: FileEntry) => {
+export const entryIcon = (e: FileEntry) => {
   if (e.dir) return <Folder size={18} />;
   if (isImagePath(e.name)) return <ImageIcon size={18} />;
   if (/\.(md|markdown|mdx|txt|log)$/i.test(e.name)) return <FileText size={18} />;
@@ -221,7 +221,8 @@ function DirView({ rel }: { rel: string }) {
   );
 }
 
-function FileView({ file }: { file: FileContent }) {
+/** ファイルの中身（.md・画像・テキスト・表示できないもの）。エージェントのワークスペースのパネルでも使う */
+export function FileView({ file }: { file: FileContent }) {
   const dir = dataAbs(parentOf(file.path));
   switch (file.kind) {
     case 'markdown':
@@ -233,7 +234,8 @@ function FileView({ file }: { file: FileContent }) {
     case 'image':
       return (
         <div className="card files-image">
-          <ZoomImage src={fileRawUrl(file.path)} alt={file.name} />
+          {/* 書き換わったら読み直すよう、更新日時を添える */}
+          <ZoomImage src={`${fileRawUrl(file.path)}&v=${encodeURIComponent(file.mtime)}`} alt={file.name} />
         </div>
       );
     case 'text':
