@@ -88,7 +88,7 @@ a.crumb:focus-visible {
 
 .files-head {
   position: sticky;
-  top: var(--topbar-h);
+  top: calc(var(--vv-top, 0px) + var(--topbar-h));
   z-index: 10;
   display: flex;
   align-items: center;
@@ -234,7 +234,7 @@ a.crumb:focus-visible {
 /* 折り返し・コピーは、長いファイルでも押せるよう、見出しの下に固定する */
 .files-code .code-head {
   position: sticky;
-  top: calc(var(--topbar-h) + var(--files-head-h));
+  top: calc(var(--vv-top, 0px) + var(--topbar-h) + var(--files-head-h));
   z-index: 5;
 }
 
@@ -317,11 +317,11 @@ html.ws-split main {
 }
 
 html.ws-split .session-bar {
-  top: calc(var(--topbar-h) + var(--ws-h));
+  top: calc(var(--vv-top, 0px) + var(--topbar-h) + var(--ws-h));
 }
 
 html.ws-split .session-page {
-  min-height: calc(100dvh - var(--topbar-h) - var(--ws-h) - var(--space-4));
+  min-height: calc(var(--app-h, 100dvh) - var(--topbar-h) - var(--ws-h) - var(--space-4));
 }
 
 .ws-toggle {
@@ -335,9 +335,10 @@ html.ws-split .session-page {
 
 .ws-panel {
   position: fixed;
-  top: var(--topbar-h);
+  /* 見えている範囲に収める（キーボードでずれた分・隠れた分。viewport.ts） */
+  top: calc(var(--vv-top, 0px) + var(--topbar-h));
   right: 0;
-  bottom: 0;
+  bottom: var(--kb-inset, 0px);
   z-index: 15;
   display: flex;
   flex-direction: column;

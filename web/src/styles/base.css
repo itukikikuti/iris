@@ -1878,7 +1878,8 @@ button.list-row:hover,
 
 .topbar {
   position: sticky;
-  top: 0;
+  /* キーボードでページがずらされたときも、見えている範囲の上端に留める（viewport.ts。ふだんは 0） */
+  top: var(--vv-top, 0px);
   z-index: 20;
   background: color-mix(in srgb, var(--bg) 86%, transparent);
   backdrop-filter: saturate(1.4) blur(12px);
@@ -2308,7 +2309,7 @@ button.list-row:hover,
  * ================================================================ */
 
 .boot {
-  min-height: 100dvh;
+  min-height: var(--app-h, 100dvh);
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -2353,7 +2354,7 @@ button.list-row:hover,
 }
 
 .auth {
-  min-height: 100dvh;
+  min-height: var(--app-h, 100dvh);
   display: flex;
   align-items: center;
   justify-content: center;

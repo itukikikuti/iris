@@ -7,14 +7,14 @@
 .session-page {
   display: flex;
   flex-direction: column;
-  min-height: calc(100dvh - 53px - var(--space-4));
+  min-height: calc(var(--app-h, 100dvh) - 53px - var(--space-4));
   /* main の下の余白の分だけ詰めて、入力欄を画面の下端に置く */
   margin-bottom: calc(-1 * (64px + env(safe-area-inset-bottom)));
 }
 
 @media (max-width: 640px) {
   .session-page {
-    min-height: calc(100dvh - 87px - var(--space-4));
+    min-height: calc(var(--app-h, 100dvh) - 87px - var(--space-4));
   }
 }
 
@@ -23,7 +23,7 @@
 /* 題名の行。長い会話でも切り替えや一覧へ戻れるよう、トップバーの下に固定する（スマホの本文を狭めないよう1行だけ） */
 .session-bar {
   position: sticky;
-  top: var(--topbar-h);
+  top: calc(var(--vv-top, 0px) + var(--topbar-h));
   z-index: 10;
   display: flex;
   align-items: center;
@@ -1183,7 +1183,8 @@ pre.json {
 
 .composer-dock {
   position: sticky;
-  bottom: 0;
+  /* キーボードに隠れる分だけ上げる（viewport.ts。resizes-content が効くブラウザでは 0） */
+  bottom: var(--kb-inset, 0px);
   z-index: 5;
   margin-top: auto;
   padding: var(--space-4) 0 calc(var(--space-3) + env(safe-area-inset-bottom));

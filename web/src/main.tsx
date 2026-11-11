@@ -10,8 +10,11 @@ import './styles/settings.css';
 import './styles/call.css';
 import './styles/files.css';
 import { installGlobalLog } from './clientLog.ts';
+import { trackViewport } from './viewport.ts';
 
 installGlobalLog();
+// キーボードが出ても、見えている範囲に画面を収める
+trackViewport();
 
 /** 動きを減らす設定のときはアイコンの虹（SVG の animateTransform）も止める（CSS 側は --rainbow-anim: none） */
 {

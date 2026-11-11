@@ -20,7 +20,7 @@
 
 .settings-nav {
   position: sticky;
-  top: calc(var(--topbar-h) + var(--space-4));
+  top: calc(var(--vv-top, 0px) + var(--topbar-h) + var(--space-4));
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -135,7 +135,7 @@
 
   /* 上の横スクロールタブ。長いセクションでも切り替えられるよう、トップバーの下に固定する */
   .settings-nav {
-    top: var(--topbar-h);
+    top: calc(var(--vv-top, 0px) + var(--topbar-h));
     z-index: 10;
     flex-direction: row;
     gap: var(--space-1);

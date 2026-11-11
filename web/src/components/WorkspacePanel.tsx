@@ -23,6 +23,7 @@ import { api, onReconnect, onServerEvent } from '../api.ts';
 import { dataRel, filesRoute, formatBytes } from '../files.ts';
 import { FileView, entryIcon } from '../pages/FilesPage.tsx';
 import { ago, cx, dateTime, loadPref, savePref } from '../util.ts';
+import { useAppViewport } from '../viewport.ts';
 
 /** 会話に残す最小の幅（左右に並べるとき） */
 const CONV_MIN_W = 360;
@@ -95,32 +96,19 @@ export function WorkspaceToggle({ panel }: { panel: WorkspacePanelState }) {
   );
 }
 
-/** 画面の大きさ（キーボードが出たときに縮む visualViewport の高さ）とトップバーの高さ */
+/** 画面の幅・見えている範囲の高さ（viewport.ts。キーボードが出ると縮む。アプリ全体の --app-h と同じ値）と、トップバーの高さ */
 function useViewport() {
-  const read = () => ({
-    w: window.innerWidth,
-    h: Math.round(window.visualViewport?.height ?? window.innerHeight),
-    top: document.querySelector('.topbar')?.getBoundingClientRect().height ?? 53,
-  });
-  const [vp, setVp] = useState(read);
+  const { w, h } = useAppViewport();
+  const readTop = () => document.querySelector('.topbar')?.getBoundingClientRect().height ?? 53;
+  const [top, setTop] = useState(readTop);
   useEffect(() => {
-    const on = () =>
-      setVp((prev) => {
-        const next = read();
-        return prev.w === next.w && prev.h === next.h && prev.top === next.top ? prev : next;
-      });
-    window.addEventListener('resize', on);
-    window.visualViewport?.addEventListener('resize', on);
     const bar = document.querySelector('.topbar');
-    const ro = bar ? new ResizeObserver(on) : undefined;
-    if (bar) ro?.observe(bar);
-    return () => {
-      window.removeEventListener('resize', on);
-      window.visualViewport?.removeEventListener('resize', on);
-      ro?.disconnect();
-    };
+    if (!bar) return;
+    const ro = new ResizeObserver(() => setTop(readTop()));
+    ro.observe(bar);
+    return () => ro.disconnect();
   }, []);
-  return vp;
+  return { w, h, top };
 }
 
 const clamp = (v: number, lo: number, hi: number): number => Math.min(Math.max(v, lo), Math.max(lo, hi));
