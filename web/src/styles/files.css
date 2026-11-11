@@ -300,16 +300,28 @@ a.crumb:focus-visible {
  * ================================================================ */
 
 :root {
-  --ws-w: clamp(320px, 34vw, 480px);
+  --ws-w: 360px;
+  --ws-h: 40vh;
 }
 
-/* 並べて開いている間は、会話（main）をパネルの分だけ左に寄せる。余りは左右に分ける */
-@media (min-width: 1024px) {
-  html.ws-docked main {
-    --ws-gap: max(0px, calc((100% - var(--ws-w) - var(--content-max)) / 2));
-    margin-left: var(--ws-gap);
-    margin-right: calc(var(--ws-w) + var(--ws-gap));
-  }
+/* 左右に並べている間は、会話（main）をパネルの分だけ左に寄せる。余りは左右に分ける（幅は JS が --ws-w に入れる） */
+html.ws-docked main {
+  --ws-gap: max(0px, calc((100% - var(--ws-w) - var(--content-max)) / 2));
+  margin-left: var(--ws-gap);
+  margin-right: calc(var(--ws-w) + var(--ws-gap));
+}
+
+/* 上下に分けている間は、会話をパネルの下から始め、題名の行もパネルの下に固定する（高さは JS が --ws-h に入れる） */
+html.ws-split main {
+  padding-top: calc(var(--ws-h) + var(--space-4));
+}
+
+html.ws-split .session-bar {
+  top: calc(var(--topbar-h) + var(--ws-h));
+}
+
+html.ws-split .session-page {
+  min-height: calc(100dvh - var(--topbar-h) - var(--ws-h) - var(--space-4));
 }
 
 .ws-toggle {
@@ -334,42 +346,120 @@ a.crumb:focus-visible {
   background: var(--bg);
 }
 
-.ws-panel.is-overlay {
-  z-index: 30;
-  width: min(440px, 100vw);
-  box-shadow: var(--shadow-pop);
-  animation: ws-slide-in 160ms ease;
-}
-
-.ws-backdrop {
-  position: fixed;
-  top: var(--topbar-h);
-  right: 0;
-  bottom: 0;
+.ws-panel.is-split {
   left: 0;
-  z-index: 29;
-  background: var(--overlay);
-  animation: ws-fade-in 160ms ease;
+  bottom: auto;
+  width: auto;
+  height: var(--ws-h);
+  border-left: 0;
+  border-bottom: 1px solid var(--border);
 }
 
-@keyframes ws-slide-in {
-  from {
-    transform: translateX(24px);
-    opacity: 0;
-  }
+/* キーボードが出て狭いときは、見出しだけ残す */
+.ws-panel.is-squeezed .ws-nav,
+.ws-panel.is-squeezed .ws-info,
+.ws-panel.is-squeezed .ws-body,
+.ws-panel.is-squeezed .ws-resizer {
+  display: none;
 }
 
-@keyframes ws-fade-in {
-  from {
-    opacity: 0;
-  }
+/* ---- 境目（ドラッグ・矢印キーで大きさを変える） ---- */
+.ws-resizer {
+  position: absolute;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .ws-panel.is-overlay,
-  .ws-backdrop {
-    animation: none;
-  }
+.ws-resizer-x {
+  top: 0;
+  bottom: 0;
+  left: -6px;
+  width: 12px;
+  cursor: col-resize;
+}
+
+.ws-resizer-y {
+  left: 0;
+  right: 0;
+  bottom: -12px;
+  height: 24px;
+  cursor: row-resize;
+}
+
+/* 線（ふだんはパネルの枠線。触れている間・動かしている間は虹） */
+.ws-resizer::before {
+  content: '';
+  position: absolute;
+  background: transparent;
+  transition: background-color var(--ease);
+}
+
+.ws-resizer-x::before {
+  top: 0;
+  bottom: 0;
+  left: 5px;
+  width: 2px;
+}
+
+.ws-resizer-y::before {
+  left: 0;
+  right: 0;
+  top: 11px;
+  height: 2px;
+}
+
+.ws-resizer:hover::before {
+  background: var(--border-strong);
+}
+
+.ws-resizer.is-active::before,
+.ws-resizer:focus-visible::before {
+  background: var(--rainbow-v) 0 0 / var(--rainbow-v-size);
+  animation: var(--rainbow-anim-v);
+}
+
+.ws-resizer-y.is-active::before,
+.ws-resizer-y:focus-visible::before {
+  background: var(--rainbow) 0 0 / var(--rainbow-size);
+  animation: var(--rainbow-anim);
+}
+
+.ws-resizer:focus-visible {
+  outline: none;
+}
+
+/* つまみ（タッチでも境目と分かるように） */
+.ws-resizer-grip {
+  position: relative;
+  border-radius: var(--radius-full);
+  background: var(--border-strong);
+  transition: background-color var(--ease);
+}
+
+.ws-resizer-x .ws-resizer-grip {
+  width: 4px;
+  height: 32px;
+}
+
+.ws-resizer-y .ws-resizer-grip {
+  width: 36px;
+  height: 4px;
+}
+
+.ws-resizer:hover .ws-resizer-grip,
+.ws-resizer.is-active .ws-resizer-grip {
+  background: var(--muted);
+}
+
+html.ws-resizing,
+html.ws-resizing * {
+  -webkit-user-select: none;
+  user-select: none;
 }
 
 .ws-head {
