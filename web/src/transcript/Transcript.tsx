@@ -16,13 +16,24 @@ export function Transcript({ turns, running, lookup, sessionId }: { turns: TurnD
   const items = useMemo(() => buildItems(turns), [turns]);
   // 動いているのは最後のターンだけ。それより前の「結果待ち」は中断されたもの
   const lastInput = items.map((it) => it.kind).lastIndexOf('input');
-  // key は全体の中の番号（項目は後ろに足されるだけなので変わらない）。ターンの区切りで分けて番号を振り直すと、
-  // 新しいターンが始まったときに開いていたツールなどが閉じたり、別の項目に開閉が移ったりする
+  // key は「ターンの番号-そのターンの中の番号」。そのターンの項目は後ろに足されるだけなので変わらず、
+  // 古いターンを前に読み足しても変わらない（全体の中の番号にすると、読み足したときに開いていたツールなどの開閉が別の項目に移る）
+  const keys = useMemo(() => {
+    let turn = 0;
+    let n = 0;
+    return items.map((it) => {
+      if (it.kind === 'input') {
+        turn = it.turn;
+        n = 0;
+      }
+      return `${turn}-${n++}`;
+    });
+  }, [items]);
   return (
     <ImageScope.Provider value={sessionId}>
       <div className="transcript">
         {items.map((it, k) => (
-          <ItemView key={k} item={it} prev={items[k - 1]} live={running && k >= lastInput} lookup={lookup} />
+          <ItemView key={keys[k]} item={it} prev={items[k - 1]} live={running && k >= lastInput} lookup={lookup} />
         ))}
       </div>
     </ImageScope.Provider>

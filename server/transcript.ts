@@ -52,6 +52,75 @@ export function readTurns(dataDir: string, meta: SessionMeta, fromTurn = 1): Tur
   return turns;
 }
 
+// ---- 画面に送る形（新しい方から少しずつ・画像は別の URL で） ----
+
+/** 道具の結果に入っている画像（base64）を、出てくる順に1つずつ渡す（n は、そのターンの中の何番目か） */
+function forEachToolImage(events: HeadEvent[], fn: (block: { type: 'image'; source: any }, n: number) => void): void {
+  let n = 0;
+  for (const ev of events) {
+    if (ev.type !== 'user') continue;
+    const content = contentOf(ev);
+    if (!Array.isArray(content)) continue;
+    for (const b of content) {
+      if (b?.type !== 'tool_result' || !Array.isArray(b.content)) continue;
+      for (const x of b.content as any[]) {
+        if (x?.type === 'image' && x.source?.type === 'base64' && typeof x.source.data === 'string') fn(x, n++);
+      }
+    }
+  }
+}
+
+/** 画面で読むターンの画像の URL（トークンは画面が添える） */
+export const turnImagePath = (id: string, turn: number, n: number): string =>
+  `/api/sessions/${encodeURIComponent(id)}/turn-image?turn=${turn}&n=${n}`;
+
+/**
+ * 画面に送るために軽くする（読み直したばかりのものを書き換える）。
+ * ・道具の結果の画像（base64）は、その画像を返す URL（source.type: 'url'）に置き換える
+ * ・Read の tool_use_result に重ねて入っている画像（file.base64）は、画面で使わないので外す
+ * ・返答の message.input_transformations は、画面で使わないので外す
+ */
+export function slimTurn(id: string, t: TurnData): TurnData {
+  forEachToolImage(t.events, (block, n) => {
+    block.source = { type: 'url', media_type: block.source.media_type, url: turnImagePath(id, t.turn, n) };
+  });
+  for (const ev of t.events) {
+    // 返答ごとに付く、送る前に手直しした箇所の一覧（長い会話では1件で数十 KB になる。画面では使わない）
+    const msg = ev.message as { input_transformations?: unknown } | undefined;
+    if (msg && typeof msg === 'object' && msg.input_transformations !== undefined) ev.message = { ...msg, input_transformations: undefined };
+    const r = ev.tool_use_result as { file?: { base64?: unknown } } | undefined;
+    if (r && typeof r === 'object' && r.file && typeof r.file === 'object' && typeof r.file.base64 === 'string') {
+      ev.tool_use_result = { ...r, file: { ...r.file, base64: undefined } };
+    }
+  }
+  return t;
+}
+
+/** ターンの n 番目の道具の結果の画像。無ければ undefined */
+export function turnImage(dataDir: string, id: string, turn: number, n: number): { type: string; data: Buffer } | undefined {
+  let found: { type: string; data: Buffer } | undefined;
+  forEachToolImage(readTurn(dataDir, id, turn).events, (block, k) => {
+    if (k === n) found = { type: String(block.source.media_type ?? ''), data: Buffer.from(block.source.data, 'base64') };
+  });
+  return found;
+}
+
+/**
+ * before より前のターンを、新しい方から limit 件（中身が maxChars を超えたら、そこまで。少なくとも1件）読んで、古い順に返す。
+ * 開いたときに全部を読まないため（長く続くメインやエージェントは、全部で数十 MB になる）
+ */
+export function readTurnPage(dataDir: string, meta: SessionMeta, before: number, limit: number, maxChars: number): TurnData[] {
+  const out: TurnData[] = [];
+  let chars = 0;
+  for (let t = Math.min(before, meta.turns + 1) - 1; t >= 1 && out.length < limit; t--) {
+    const turn = slimTurn(meta.id, readTurn(dataDir, meta.id, t));
+    chars += JSON.stringify(turn).length;
+    if (out.length && chars > maxChars) break;
+    out.push(turn);
+  }
+  return out.reverse();
+}
+
 // ---- テキストへの変換（読みやすい記録 transcript.md のため） ----
 
 export interface Piece {

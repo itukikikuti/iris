@@ -2095,3 +2095,21 @@ pre.json {
   outline: none;
   box-shadow: var(--focus-ring);
 }
+
+/* ---- 以前のやり取りの読み足し（会話の上端） ---- */
+
+.transcript-older {
+  display: flex;
+  justify-content: center;
+  margin-top: var(--space-3);
+}
+
+.transcript-older .loading-inline {
+  padding: 6px 16px;
+  font-size: var(--fs-sm);
+}
+
+.transcript-older .callout {
+  width: 100%;
+  align-items: center;
+}

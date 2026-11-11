@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Code } from './Markdown.tsx';
+import { withToken } from '../files.ts';
 
 /** 長い出力は途中まで見せて、残りはボタンで開く */
 export function Output({ text, lang, maxLines = 24 }: { text: string; lang?: string; maxLines?: number }) {
@@ -30,14 +31,26 @@ export function contentText(content: unknown): string {
   return content == null ? '' : JSON.stringify(content, null, 2);
 }
 
+/**
+ * 道具の結果の中身のかたまりが画像なら、その src。
+ * 動いている間に届くものは base64、記録から読んだものはサーバーが画像の URL（source.type: 'url'。/api/ の下）に置き換えている
+ */
+export function contentImageSrc(c: any): string | undefined {
+  if (c?.type !== 'image') return undefined;
+  const src = c.source;
+  if (src?.type === 'base64' && typeof src.data === 'string') return `data:${src.media_type};base64,${src.data}`;
+  if (src?.type === 'url' && typeof src.url === 'string' && src.url.startsWith('/api/')) return withToken(src.url);
+  return undefined;
+}
+
 export function ContentImages({ content }: { content: unknown }) {
   if (!Array.isArray(content)) return null;
-  const images = content.filter((c) => c?.type === 'image' && c.source?.type === 'base64');
+  const images = content.map(contentImageSrc).filter((s): s is string => !!s);
   if (!images.length) return null;
   return (
     <div className="images">
-      {images.map((img, i) => (
-        <img key={i} src={`data:${img.source.media_type};base64,${img.source.data}`} alt="" />
+      {images.map((src, i) => (
+        <img key={i} src={src} alt="" loading="lazy" />
       ))}
     </div>
   );

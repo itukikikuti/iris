@@ -13,7 +13,7 @@ import type { App } from './app.ts';
 import { APP_DIR, getSettings, saveCallConfig, saveSettings, saveWorkDefault } from './config.ts';
 import fs from 'node:fs';
 import { DEVICE_ID, checkConnection, ensureKey } from './devices.ts';
-import { contentOf, readTurns, type ContentBlock } from './transcript.ts';
+import { contentOf, readTurnPage, readTurns, slimTurn, turnImage, type ContentBlock } from './transcript.ts';
 import { callSettings, createRealtimeSession, loadAsr, setOpenAiKey, speakable, synthesize, transcribe } from './call.ts';
 import { answerResult, finishTodo } from './tools.ts';
 import { checkBody } from './self.ts';
@@ -28,6 +28,11 @@ function sameSecret(given: string | undefined, secret: string): boolean {
   const b = crypto.createHash('sha256').update(secret).digest();
   return crypto.timingSafeEqual(a, b);
 }
+
+/** 記録を少しずつ送るときの、1回の中身の上限（文字数。画像は URL にしてから数える） */
+const TRANSCRIPT_PAGE_CHARS = 2_000_000;
+/** 記録の画像として返す種類（SVG は返さない） */
+const RASTER_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
 
 const WEB_DIST = path.relative(process.cwd(), path.join(APP_DIR, 'web', 'dist')) || '.';
 
@@ -365,7 +370,27 @@ export function startHttp(app: App): void {
   api.get('/sessions/:id/transcript', (c) => {
     const s = app.store.session(c.req.param('id'));
     if (!s) return c.json({ error: 'セッションが見つかりません' }, 404);
-    return c.json({ session: s, turns: readTurns(app.config.dataDir, s, Number(c.req.query('from')) || 1) });
+    const dataDir = app.config.dataDir;
+    // limit があれば、before（無ければ最後）より前を新しい方から少しずつ。from なら、そこから最後まで（繋ぎ直したときの取り直し）
+    const limit = Number(c.req.query('limit'));
+    if (limit > 0) {
+      const before = Number(c.req.query('before')) || s.turns + 1;
+      return c.json({ session: s, turns: readTurnPage(dataDir, s, before, Math.min(limit, 200), TRANSCRIPT_PAGE_CHARS) });
+    }
+    return c.json({ session: s, turns: readTurns(dataDir, s, Number(c.req.query('from')) || 1).map((t) => slimTurn(s.id, t)) });
+  });
+
+  // 記録の中の画像（Read で読んだ画像など）。記録を送るときは base64 の代わりに、ここを指す URL を入れる
+  api.get('/sessions/:id/turn-image', (c) => {
+    const s = app.store.session(c.req.param('id'));
+    if (!s) return c.json({ error: 'セッションが見つかりません' }, 404);
+    const turn = Number(c.req.query('turn'));
+    const n = Number(c.req.query('n'));
+    if (!Number.isInteger(turn) || turn < 1 || turn > s.turns || !Number.isInteger(n) || n < 0) return c.json({ error: '画像が見つかりません' }, 404);
+    const img = turnImage(app.config.dataDir, s.id, turn, n);
+    if (!img || !RASTER_TYPES.has(img.type)) return c.json({ error: '画像が見つかりません' }, 404);
+    // 書き終えたターンの画像は変わらない
+    return c.body(new Uint8Array(img.data), 200, { ...imageHeaders(img.type), 'Cache-Control': 'private, max-age=604800' });
   });
 
   // セッション画面からの返信。作業中なら区切りがついたときに届く

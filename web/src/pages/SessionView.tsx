@@ -14,6 +14,7 @@ import {
   ArrowUp,
   ChevronDown,
   ChevronRight,
+  ChevronUp,
   CircleAlert,
   Clock,
   Folder,
@@ -23,6 +24,7 @@ import {
   Monitor,
   Pencil,
   Plus,
+  RotateCw,
   SearchX,
   Sparkles,
   Square,
@@ -48,6 +50,11 @@ import { Transcript, type SessionLookup } from "../transcript/Transcript.tsx";
 import { cx, dateTime, leadOf, shortPath, useScrolledPast } from "../util.ts";
 
 type LiveEvent = Extract<ServerEvent, { type: "turn-start" | "session-event" }>;
+
+/** 1回に読むターンの数（開いたときは新しい方から。上へスクロールしたら、古い方を同じ数ずつ読み足す） */
+const PAGE_TURNS = 20;
+/** 上端からこの距離（px）より近づいたら、古いやり取りを読み足す */
+const OLDER_MARGIN = 1200;
 
 function applyEvent(list: TurnData[], ev: LiveEvent): TurnData[] {
   if (ev.type === "turn-start") {
@@ -223,6 +230,16 @@ export function SessionView({
   const [thinking, setThinking] = useState<number | null>(null);
   const nearBottom = useRef(true);
   const firstPaint = useRef(true);
+  // 古いやり取りの読み足し（読み込み中・失敗・もう無い）
+  const [older, setOlder] = useState<"idle" | "busy" | "error" | "done">("idle");
+  const [olderErr, setOlderErr] = useState("");
+  const olderBusy = useRef(false);
+  const olderRef = useRef(older);
+  olderRef.current = older;
+  // 読み足す前に見えていた項目と、その画面上の位置（読み足した後、同じ位置に戻す）
+  const anchor = useRef<{ el: Element; top: number } | null>(null);
+  const turnsRef = useRef<TurnData[] | null>(null);
+  turnsRef.current = turns;
 
   // 知らせの流れが切れていた間の動きは届かないので、繋ぎ直したら記録を取り直す
   const [epoch, setEpoch] = useState(0);
@@ -234,9 +251,16 @@ export function SessionView({
     let buffer: LiveEvent[] | null = [];
     // 前の読み込み（別のセッション・取り直し前）の返事が後から来ても使わない
     let cancelled = false;
-    // 取り直しのときは、読み込み終わるまで今の記録を出したままにする
+    // 取り直しのときは、読み込み終わるまで今の記録を出したままにし、最後に読んだターンから後ろだけを読み直す
+    const refetchFrom =
+      loadedId.current === id ? turnsRef.current?.[turnsRef.current.length - 1]?.turn : undefined;
     if (loadedId.current !== id) {
       setTurns(null);
+      setOlder("idle");
+      setOlderErr("");
+      olderBusy.current = false;
+      anchor.current = null;
+      document.documentElement.style.overflowAnchor = "";
       firstPaint.current = true;
     }
     loadedId.current = id;
@@ -261,13 +285,17 @@ export function SessionView({
       else setTurns((prev) => (prev ? applyEvent(prev, ev) : prev));
     });
     api
-      .transcript(id)
+      .transcript(id, refetchFrom ? { from: refetchFrom } : { limit: PAGE_TURNS })
       .then((d) => {
         if (cancelled) return;
-        let list = d.turns;
-        for (const ev of buffer ?? []) list = applyEvent(list, ev);
+        const pending = buffer ?? [];
         buffer = null;
-        setTurns(list);
+        setTurns((prev) => {
+          // 読み直したターンより前（読み足した古い分を含む）はそのまま残す
+          let list = refetchFrom && prev ? [...prev.filter((t) => t.turn < refetchFrom), ...d.turns] : d.turns;
+          for (const ev of pending) list = applyEvent(list, ev);
+          return list;
+        });
       })
       .catch((e) => {
         if (cancelled) return;
@@ -280,24 +308,83 @@ export function SessionView({
     };
   }, [id, epoch]);
 
+  // 古いやり取りを読み足す（いちばん古いターンより前を、新しい方から PAGE_TURNS 件）。
+  // 失敗した後や、もう無いときは、ボタンから（retry）だけ読み直す
+  const loadOlder = (retry = false) => {
+    const cur = turnsRef.current;
+    if (!cur?.length || cur[0].turn <= 1 || olderBusy.current) return;
+    if (!retry && (olderRef.current === "error" || olderRef.current === "done")) return;
+    const forId = id;
+    const before = cur[0].turn;
+    olderBusy.current = true;
+    setOlder("busy");
+    setOlderErr("");
+    api
+      .transcript(forId, { before, limit: PAGE_TURNS })
+      .then((d) => {
+        if (loadedId.current !== forId) return;
+        // 今いちばん上にある項目の位置を覚えておき、読み足した後に同じ位置へ戻す。
+        // ブラウザのスクロールの位置合わせと二重にならないよう、戻すまでは止めておく
+        const first = document.querySelector(".session-page .transcript > *");
+        if (first && d.turns.some((t) => t.turn < before)) {
+          anchor.current = { el: first, top: first.getBoundingClientRect().top };
+          document.documentElement.style.overflowAnchor = "none";
+        }
+        setTurns((prev) => {
+          if (!prev) return prev;
+          const head = prev[0]?.turn ?? Infinity;
+          const add = d.turns.filter((t) => t.turn < head);
+          return add.length ? [...add, ...prev] : prev;
+        });
+        olderBusy.current = false;
+        // 前が1件も読めなかったときは、それ以上は読まない（同じ読み込みを繰り返さないため）
+        setOlder(d.turns.some((t) => t.turn < before) ? "idle" : "done");
+      })
+      .catch((e) => {
+        if (loadedId.current !== forId) return;
+        olderBusy.current = false;
+        setOlder("error");
+        setOlderErr((e as Error).message);
+      });
+  };
+  const loadOlderRef = useRef(loadOlder);
+  loadOlderRef.current = loadOlder;
+  const hasOlder = !!turns?.length && turns[0].turn > 1 && older !== "done";
+
   useEffect(() => {
     const onScroll = () => {
       nearBottom.current =
         window.innerHeight + window.scrollY >=
         document.documentElement.scrollHeight - 160;
+      if (window.scrollY < OLDER_MARGIN && !firstPaint.current) loadOlderRef.current();
     };
     window.addEventListener("scroll", onScroll, { passive: true });
     return () => window.removeEventListener("scroll", onScroll);
   }, []);
 
-  // 下の方を見ているときは、新しい動きに合わせて追いかける
+  // 下の方を見ているときは、新しい動きに合わせて追いかける。古いやり取りを読み足したときは、見ていた位置に戻す
   useLayoutEffect(() => {
     if (!turns) return;
+    const a = anchor.current;
+    if (a) {
+      anchor.current = null;
+      const connected = a.el.isConnected;
+      if (connected) window.scrollBy(0, a.el.getBoundingClientRect().top - a.top);
+      requestAnimationFrame(() => {
+        document.documentElement.style.overflowAnchor = "";
+      });
+      if (connected) return;
+    }
     if (firstPaint.current || nearBottom.current) {
       window.scrollTo(0, document.documentElement.scrollHeight);
       firstPaint.current = false;
     }
   }, [turns, thinking]);
+
+  // 開いた直後や読み足した後も上端の近くにいる（画面が埋まらない）なら、続けて読み足す
+  useEffect(() => {
+    if (turns && older === "idle" && !firstPaint.current && window.scrollY < OLDER_MARGIN) loadOlderRef.current();
+  }, [turns, older]);
 
   if (!meta) {
     return (
@@ -488,6 +575,32 @@ export function SessionView({
       )}
       {turns && turns.length === 0 && meta.queue.length === 0 && !running && (
         <ConversationEmpty lead={lead ? (isMain ? "メイン" : meta.title) : undefined} />
+      )}
+      {turns && (hasOlder || older === "error") && (
+        <div className="transcript-older">
+          {older === "busy" ? (
+            <div className="loading-inline" role="status">
+              <Loader2 className="spin" size={16} aria-hidden="true" />
+              読み込み中…
+            </div>
+          ) : older === "error" ? (
+            <div className="callout callout-err" role="alert">
+              <CircleAlert size={16} aria-hidden="true" />
+              <div className="callout-body">
+                以前のやり取りを読み込めませんでした: {olderErr}
+              </div>
+              <button type="button" className="btn btn-secondary btn-sm" onClick={() => loadOlder(true)}>
+                <RotateCw size={14} aria-hidden="true" />
+                再試行
+              </button>
+            </div>
+          ) : (
+            <button type="button" className="btn btn-ghost btn-sm" onClick={() => loadOlder(true)}>
+              <ChevronUp size={16} aria-hidden="true" />
+              以前のやり取りを表示
+            </button>
+          )}
+        </div>
       )}
       {turns && (
         <Transcript turns={turns} running={running} lookup={lookup} sessionId={meta.id} />

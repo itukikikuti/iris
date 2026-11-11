@@ -58,7 +58,11 @@ export const api = {
   state: () => req<AppState>('GET', '/api/state'),
   fsRead: (path: string) => req<FileContent>('GET', `/api/fs/read?path=${encodeURIComponent(path)}`),
   fsList: (path: string) => req<FileListing>('GET', `/api/fs/list?path=${encodeURIComponent(path)}`),
-  transcript: (id: string) => req<{ session: SessionMeta; turns: TurnData[] }>('GET', `/api/sessions/${id}/transcript`),
+  /** limit: before（無ければ最後）より前を新しい方から最大 limit ターン。from: そのターンから最後まで */
+  transcript: (id: string, q: { limit?: number; before?: number; from?: number } = {}) => {
+    const qs = new URLSearchParams(Object.entries(q).filter(([, v]) => v).map(([k, v]) => [k, String(v)])).toString();
+    return req<{ session: SessionMeta; turns: TurnData[] }>('GET', `/api/sessions/${id}/transcript${qs ? `?${qs}` : ''}`);
+  },
   sendMain: (text: string, files?: string[]) =>
     req<{ result: 'started' | 'queued' }>('POST', '/api/main/message', { text, files }),
   setMainClaudeModel: (m: { kind: string; name: string; label: string }) => req<SessionMeta>('POST', '/api/main/claude-model', m),

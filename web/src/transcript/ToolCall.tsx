@@ -29,7 +29,7 @@ import {
 import { RESULT_LABEL, type ResultKind } from '../../../shared/types.ts';
 import type { Item, ToolCall, ToolInput } from './build.ts';
 import { Diff } from '../components/Diff.tsx';
-import { ContentImages, Output, contentText } from '../components/Output.tsx';
+import { ContentImages, Output, contentImageSrc, contentText } from '../components/Output.tsx';
 import { Markdown } from '../components/Markdown.tsx';
 import { ZoomImage, sessionImageUrl, useImageScope } from '../components/Images.tsx';
 import { cx, dateTime, langFromPath, shortPath } from '../util.ts';
@@ -196,12 +196,10 @@ function InlineImages({ call }: { call: ToolCall }) {
   );
 }
 
-/** 道具の結果に入っている画像（base64） */
+/** 道具の結果に入っている画像（base64。記録から読んだものは、サーバーが画像の URL に置き換えている） */
 function base64Images(content: unknown): string[] {
   if (!Array.isArray(content)) return [];
-  return content
-    .filter((c) => c?.type === 'image' && c.source?.type === 'base64' && typeof c.source.data === 'string')
-    .map((c) => `data:${c.source.media_type};base64,${c.source.data}`);
+  return content.map(contentImageSrc).filter((s): s is string => !!s);
 }
 
 function Detail({ call, live, renderItems }: { call: ToolCall; live: boolean; renderItems: (items: Item[], live: boolean) => ReactNode }) {
