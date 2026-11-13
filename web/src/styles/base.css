@@ -2171,7 +2171,7 @@ button.list-row:hover,
 
 /* プロバイダーごとの色。知らないプロバイダーは単色のアクセント */
 .usage,
-.usage-detail {
+.usage-popover {
   --usage-color: var(--accent);
 }
 
@@ -2195,12 +2195,6 @@ button.list-row:hover,
   width: 30px;
   height: 30px;
   flex: 0 0 30px;
-}
-
-.usage-rings.large {
-  width: 64px;
-  height: 64px;
-  flex-basis: 64px;
 }
 
 .usage-rings svg {
@@ -2253,68 +2247,25 @@ button.list-row:hover,
   letter-spacing: -0.03em;
 }
 
-.usage-rings.large .usage-num {
-  font-size: var(--fs-md);
-}
-
-.usage-rings.large .usage-num::after {
-  content: '%';
-  font-size: var(--fs-xs);
-  font-weight: 500;
-  color: var(--muted);
-}
-
-/* 詳細: 見出しの下に押し出して開く帯（本文を下へずらす。.conn-banner と同じ置き方） */
-.usage-detail {
-  border-top: 1px solid var(--border);
-  background: var(--bg);
-}
-
-.usage-detail-inner {
-  max-width: var(--content-max);
-  margin: 0 auto;
-  display: flex;
-  align-items: center;
-  gap: var(--space-4);
-  padding: var(--space-3) var(--space-4);
-}
-
-.usage-detail-main {
-  flex: 1;
-  min-width: 0;
-}
-
-.usage-detail-close {
-  align-self: flex-start;
-  flex: 0 0 auto;
-}
-
-/* 上の帯と同じ幅にそろえる（files.css の .topbar-inner） */
-@media (min-width: 1100px) {
-  .usage-detail-inner {
-    max-width: 1040px;
-  }
+.usage-popover {
+  width: 248px;
 }
 
 .usage-pop-head {
   display: flex;
   align-items: baseline;
-  flex-wrap: wrap;
-  column-gap: var(--space-3);
-  row-gap: 2px;
-  margin-bottom: var(--space-2);
+  justify-content: space-between;
+  gap: var(--space-2);
+  margin-bottom: 10px;
 }
 
 .usage-pop-head strong {
-  min-width: 0;
-  overflow-wrap: anywhere;
   font-size: var(--fs-md);
   font-weight: 600;
   color: var(--text);
 }
 
 .usage-pop-head span {
-  flex: 0 0 auto;
   font-size: var(--fs-xs);
   color: var(--faint);
 }
@@ -2324,48 +2275,25 @@ button.list-row:hover,
   opacity: 0.7;
 }
 
-.usage-pop-wins {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
-  gap: var(--space-2) var(--space-6);
-  max-width: 440px;
+/* 横棒はプロバイダーの色（warn / hot は .meter の単色のまま） */
+.usage-popover .meter:not(.warn):not(.hot) > span {
+  background: var(--usage-color);
+  animation: none;
 }
 
-/* 凡例: 輪と同じ色の小さな印 */
-.usage-key {
-  flex: 0 0 auto;
-  width: 10px;
-  height: 10px;
-  border-radius: 50%;
-  border: 3px solid var(--usage-color);
-}
-
-.usage-key.week {
-  width: 8px;
-  height: 8px;
-  margin: 0 1px;
-  border-width: 2.5px;
-  border-color: color-mix(in srgb, var(--usage-color) 60%, transparent);
-}
-
-.usage-key.warn {
-  border-color: var(--warn);
-}
-
-.usage-key.hot {
-  border-color: var(--err);
+.usage-pop-win + .usage-pop-win {
+  margin-top: 12px;
 }
 
 .usage-pop-line {
   display: flex;
-  align-items: center;
+  justify-content: space-between;
   gap: var(--space-2);
   margin-bottom: 4px;
   font-variant-numeric: tabular-nums;
 }
 
 .usage-pop-line strong {
-  margin-left: auto;
   font-weight: 600;
 }
 
@@ -2374,8 +2302,7 @@ button.list-row:hover,
 }
 
 .usage-pop-reset {
-  margin-top: 2px;
-  padding-left: 18px;
+  margin-top: 4px;
   font-size: var(--fs-xs);
   color: var(--muted);
 }
@@ -2403,17 +2330,6 @@ button.list-row:hover,
 @media (max-width: 640px) {
   .usage-trigger {
     padding: 0 4px;
-  }
-
-  .usage-detail-inner {
-    gap: var(--space-3);
-    padding: var(--space-3);
-  }
-
-  .usage-rings.large {
-    width: 56px;
-    height: 56px;
-    flex-basis: 56px;
   }
 }
 
