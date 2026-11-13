@@ -9,7 +9,7 @@
 // メインとエージェントは、使ってよい道具を絞る（Web の検索と取得、専用フォルダの中のファイルの道具、iris の道具）。
 // 添付の預かり所（uploads）の中のファイルだけは、Read で見てよい（判定は folder.ts の isUploadFile）。
 
-export const RESULT_NUDGE =
+const RESULT_NUDGE =
   'まだ submit_result で結果を出していない（前に出していても、そのあと作業を続けたなら出し直す）。このターンの結果を submit_result で1回だけ出してから終えて' +
   '（済んだなら done、返事が無いと進めないなら question、途中なら progress）。';
 

@@ -1,12 +1,8 @@
 import crypto from 'node:crypto';
-import { readJsonFile, writeJsonFile } from '../shared/jsonfile.ts';
 
 export const nowIso = (): string => new Date().toISOString();
 export const newId = (): string => crypto.randomUUID();
 export const shortId = (): string => crypto.randomBytes(4).toString('hex');
-
-export const readJson = readJsonFile;
-export const writeJsonAtomic = writeJsonFile;
 
 /** 例: 2026-09-25 */
 export function localDate(d: Date, tz: string): string {

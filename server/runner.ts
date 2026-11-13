@@ -13,9 +13,8 @@ import { checkTeamName, isUploadFile, leadDir, resolveInside } from './folder.ts
 import { mainToolReason, stopReason } from './hooks.ts';
 import { mainAppend, mainCompactInstructions, workAppend } from './prompts.ts';
 import { mediaDir } from './images.ts';
-import { createMainTools, createWorkTools } from './tools.ts';
-import { resultMessage } from './tools.ts';
-import { readTurn, readTurns, sessionDir, turnFile, turnPieces, turnsToText } from './transcript.ts';
+import { createMainTools, createWorkTools, resultMessage } from './tools.ts';
+import { readTurn, readTurns, sessionDir, turnFile, turnPieces, turnsToText, type TurnFileKind } from './transcript.ts';
 import { firstLine, newId, nowIso, truncate } from './util.ts';
 
 /** メインとエージェントを受け持つ頭（プラグイン） */
@@ -129,8 +128,6 @@ async function* untilStopped<T>(events: AsyncIterable<T>, signal: AbortSignal, g
 export class Runner {
   app: App;
   private active = new Map<string, AbortController>();
-  /** 動いているターンの頭への窓口。エフォートの切り替えなど、途中で指示を送るのに使う */
-  private live = new Map<string, { setEffort: (e: EffortLevel | null) => void }>();
   /** このターンに submit_result で出された結果（最後の1件。出したときに届けてある）と、それを出した区切り */
   private submitted = new Map<string, { kind: ResultKind; round: number }>();
   /**
@@ -380,14 +377,12 @@ export class Runner {
     this.active.get(sessionId)?.abort();
   }
 
-  /** 考える量を変える。動いている最中なら、そのターンの途中から切り替える（次のターンにも持ち越す） */
+  /** 考える量を変える。次のターンから効く */
   setEffort(sessionId: string, effort: EffortLevel | null): SessionMeta {
     const { store } = this.app;
     const s = store.session(sessionId);
     if (!s) throw new Error(`セッションが見つかりません: ${sessionId}`);
-    const updated = store.updateSession(s.id, { effort: effort ?? undefined }, false);
-    this.live.get(s.id)?.setEffort(effort);
-    return updated;
+    return store.updateSession(s.id, { effort: effort ?? undefined }, false);
   }
 
   /** 作ったセッションが submit_result を呼んだ。ターンの終わりを待たずに、その場で届ける（呼ぶたびに1回ずつ。タスク画面には最後の1件が残る） */
@@ -457,7 +452,6 @@ export class Runner {
       // ここに来るのは、ターンの後始末（記録・結果・次のターン）で投げたとき。プロセスごと落とさず、記録して区切りにする
       console.error(`[iris] ${meta.id} のターン ${turn} の後始末で失敗した: ${e.stack ?? e.message}`);
       this.active.delete(meta.id);
-      this.live.delete(meta.id);
       try {
         const s = store.session(meta.id);
         if (s?.status === 'running') store.updateSession(meta.id, { status: 'error', lastError: e.message });
@@ -473,7 +467,7 @@ export class Runner {
 
   private async runTurn(meta: SessionMeta, input: TurnInput, turn: number, abort: AbortController, early?: Error): Promise<void> {
     const { config, store } = this.app;
-    const f = (kind: Parameters<typeof turnFile>[3]) => turnFile(config.dataDir, meta.id, turn, kind);
+    const f = (kind: TurnFileKind) => turnFile(config.dataDir, meta.id, turn, kind);
     let result: HeadEvent | undefined;
     let lastRetry: HeadEvent | undefined;
     let error: string | undefined;
@@ -500,7 +494,6 @@ export class Runner {
         }
       };
       if (isMain && plugin.id !== MAIN_HEAD) throw new Error('メインとエージェントは Claude のモデルのみ使用できます');
-      const tools = () => (isMain ? createMainTools(this.app, meta.id) : createWorkTools(this.app, meta.id));
       const hooks = {
         stop: (active: boolean) => stopReason(cur.role, hasResult(), active),
         // 添付（uploads の中のファイル）は、Read で見ることだけできる
@@ -508,7 +501,7 @@ export class Runner {
           isMain ? mainToolReason(cur.cwd, (p) => inside(p) || (tool === 'Read' && isUploadFile(config, cur.cwd, p)), tool, args) : undefined,
       };
       const ends = this.app.mcpHttp.open({
-        tools,
+        tools: () => (isMain ? createMainTools(this.app, meta.id) : createWorkTools(this.app, meta.id)),
         hooks: {
           stop: (b) => ({ reason: hooks.stop(!!b?.stopHookActive) }),
           toolUse: (b) => ({ reason: hooks.toolUse(String(b?.tool ?? ''), b?.input) }),
@@ -521,17 +514,16 @@ export class Runner {
           session: { id: cur.id, role: cur.role, cwd: cur.cwd, effort: cur.effort, device },
           model: { id: model.id, kind: model.kind, name: model.name },
           prompt: input.text,
-          instructions: isMain ? mainAppend(this.app, cur) : workAppend(this.app, device, cur.parentId ? store.session(cur.parentId) : undefined),
+          instructions: isMain ? mainAppend(this.app, cur) : workAppend(this.app, device, store.creator(cur)),
           mediaDir: mediaDir(config.dataDir, cur.id),
           ...(isMain ? { compactInstructions: mainCompactInstructions(this.app) } : {}),
-          tools: { server: tools, url: ends.mcpUrl },
+          tools: { url: ends.mcpUrl },
           hooks: { ...hooks, url: (name) => ends.hookUrl(name) },
           abort,
           log: (text) => fs.appendFileSync(f('err.txt'), text),
           resumeId: cur.headSessionId,
           newSessionId: turn === 1 ? cur.id : newId(),
           onSessionId: (id) => store.updateSession(meta.id, { head: plugin.id, headSessionId: id }, false),
-          onLive: (ctl) => this.live.set(meta.id, ctl),
         },
         host,
       );
@@ -556,7 +548,6 @@ export class Runner {
         console.error(`[iris] ${meta.id} のターンの片づけで失敗した: ${(e as Error).message}`);
       }
       this.active.delete(meta.id);
-      this.live.delete(meta.id);
     }
 
     let status: SessionStatus = 'idle';
@@ -639,8 +630,7 @@ export class Runner {
    */
   private deliverResult(s: SessionMeta, r: SessionResult, flush = true): void {
     const { store } = this.app;
-    const found = s.parentId ? store.session(s.parentId) : undefined;
-    const parent = found && found.id === s.parentId && found.role === 'main' ? found : undefined;
+    const parent = store.creator(s);
     // 印を消すのは、作ったセッションの待ち行列に積むのと同じ1回の保存で（間で落ちても、届かない・2回届くが起きないように）。
     // タスク画面に残すのはそのあと（間で落ちたら、タスク画面に載らないだけで、2回は届かない）
     s.undelivered = undefined;

@@ -12,7 +12,7 @@ import http from 'node:http';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 
-export interface TurnEndpoints {
+interface TurnEndpoints {
   /** そのターンの道具（呼ばれるたびに作る） */
   tools: () => McpServer;
   /** hook の名前 → 答え（reason があれば止める・断る。頭の形に直すのはコマンドの側） */
@@ -20,10 +20,10 @@ export interface TurnEndpoints {
 }
 
 /** hook に届く中身（stop は { stopHookActive }、toolUse は { tool, input }）。届いたままなので、どの欄も確かめてから使う */
-export type HookBody = Record<string, unknown> | null;
+type HookBody = Record<string, unknown> | null;
 
 /** hook の答え */
-export interface HookAnswer {
+interface HookAnswer {
   reason?: string;
 }
 
@@ -107,12 +107,11 @@ export class McpHttp {
   }
 
   /** ターンの入り口を作る。戻り値の鍵で URL を作り、終わったら close で捨てる */
-  open(e: TurnEndpoints): { key: string; mcpUrl: string; hookUrl: (name: string) => string; close: () => void } {
+  open(e: TurnEndpoints): { mcpUrl: string; hookUrl: (name: string) => string; close: () => void } {
     const key = crypto.randomBytes(16).toString('hex');
     this.turns.set(key, e);
     const base = `http://127.0.0.1:${this.port}`;
     return {
-      key,
       mcpUrl: `${base}/mcp/${key}`,
       hookUrl: (name) => `${base}/hook/${key}/${name}`,
       close: () => this.turns.delete(key),

@@ -41,7 +41,7 @@ ${others}${showRule(app, false)}`;
 }
 
 /** メインとエージェントの会話を圧縮（要約）するときの指示を置く場所（どれも同じファイル）。人ごとの中身（呼び名・人格・機器など）なので、ソースではなくデータの側に置く */
-export const mainCompactFile = (app: App): string => path.join(app.config.dataDir, 'prompts', 'main-compact.md');
+const mainCompactFile = (app: App): string => path.join(app.config.dataDir, 'prompts', 'main-compact.md');
 
 /** メインとエージェントの会話を圧縮（要約）するときの指示。ファイルが無い・空なら渡さない（Claude Code の標準の要約のまま） */
 export function mainCompactInstructions(app: App): string | undefined {

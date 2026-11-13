@@ -83,8 +83,3 @@ export function withAttachments(text: string, files: string[]): string {
   const block = `【添付ファイル】\n${files.map((f) => `- ${f}`).join('\n')}`;
   return text ? `${text}\n\n${block}` : block;
 }
-
-/** 添付だけを送ったときの題名に使う */
-export function attachmentNames(files: string[]): string {
-  return files.map((f) => path.basename(f).replace(/^[0-9a-f]{8}-/, '')).join('、');
-}

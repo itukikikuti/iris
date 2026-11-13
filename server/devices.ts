@@ -108,7 +108,7 @@ const ps = (script: string) => `powershell -NoProfile -NonInteractive -EncodedCo
 // ---- 引用 ----
 
 /** sh の一重引用 */
-export const sq = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
+const sq = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
 
 /** Windows の引数1つ（CommandLineToArgvW の決まり） */
 function winArg(a: string): string {
@@ -202,9 +202,7 @@ function windowsScript(l: Launch): string {
 class RemoteProcess extends EventEmitter {
   stdin = new PassThrough();
   stdout = new PassThrough();
-  killed = false;
-  exitCode: number | null = null;
-  signalCode: NodeJS.Signals | null = null;
+  private killed = false;
   private child: ChildProcess | undefined;
 
   constructor(start: () => Promise<ChildProcess>, signal?: AbortSignal) {
@@ -220,14 +218,9 @@ class RemoteProcess extends EventEmitter {
         this.stdin.pipe(child.stdin!);
         child.stdout!.pipe(this.stdout);
         child.on('error', (e) => this.emitError(e));
-        child.on('exit', (code, sig) => {
-          this.exitCode = code;
-          this.signalCode = sig;
-          this.emit('exit', code, sig);
-        });
+        child.on('exit', (code, sig) => this.emit('exit', code, sig));
       },
       (e: Error) => {
-        this.exitCode = 1;
         this.stdout.end();
         this.emitError(e);
         this.emit('exit', 1, null);
@@ -320,6 +313,3 @@ export async function checkConnection(dataDir: string, d: Device): Promise<Devic
   const os = r.stdout.match(/^os=(.*)$/m)?.[1]?.trim() ?? '';
   return { at, ok: true, message: `接続できました（${os}）` };
 }
-
-/** テスト用に、スクリプトの中身を外から見られるようにしておく */
-export const __test = { linuxScript, windowsScript, winArg, cmdEscape };

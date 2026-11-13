@@ -1,4 +1,4 @@
-// セッションに渡す、この仕組みの道具（サーバーの中に置く MCP サーバー）と、タスク画面からの返事の処理。
+// セッションに渡す、この仕組みの道具（MCP サーバー。mcp-http.ts が HTTP で出す）と、タスク画面からの返事の処理。
 //   メイン・エージェント … 専用フォルダのファイルを消す・セッションを作る/送る/一覧・タスク画面（ToDo と結果）を見る/片づける
 //            （読む・書く・探すは標準の道具。専用フォルダの外は hook で断る）
 //   作ったセッション … 結果を出す・あなたのToDo（標準の道具はすべて使える）
@@ -30,7 +30,7 @@ const tool = <S extends z.ZodRawShape>(name: string, description: string, shape:
   handler,
 });
 
-/** iris の道具の MCP サーバー。どの頭にも同じものを渡す（SDK の中に入れるか、HTTP で出すかは頭の側が決める） */
+/** iris の道具の MCP サーバー。どの頭にも同じものを渡す */
 function irisServer(tools: ToolDef[]): McpServer {
   const server = new McpServer({ name: 'iris', version: '0.5.0' });
   for (const t of tools) server.registerTool(t.name, { description: t.description, inputSchema: t.shape }, t.handler);
@@ -64,8 +64,8 @@ function parseTime(s: string | undefined): string | undefined {
 
 /** そのセッションを作ったメインかエージェントの呼び名（画面や外から作られたもの・消したエージェントの分は無し） */
 const creatorName = (app: App, s: SessionMeta): string | undefined => {
-  const p = s.parentId ? app.store.session(s.parentId) : undefined;
-  return p && p.id === s.parentId && p.role === 'main' ? leadName(p) : undefined;
+  const p = app.store.creator(s);
+  return p && leadName(p);
 };
 
 /**

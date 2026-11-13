@@ -7,6 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import type { FileEntry, FileListing, FileContent } from '../shared/types.ts';
 import { configFile, type Config } from './config.ts';
+import { inside } from './folder.ts';
 
 /**
  * データの置き場所の直下で、見せないもの（設定・秘密・鍵・ログイン情報・内部の状態）。
@@ -30,7 +31,7 @@ export const IMAGE_TYPES: Record<string, string> = {
 export const MAX_IMAGE_BYTES = 32 * 1024 * 1024;
 
 /** これより大きいテキストは中身を返さない（画面には「表示できません」とサイズだけ出す） */
-export const MAX_TEXT_BYTES = 1024 * 1024;
+const MAX_TEXT_BYTES = 1024 * 1024;
 
 /** 一覧に出す数の上限 */
 const MAX_ENTRIES = 2000;
@@ -42,11 +43,6 @@ export class FileError extends Error {
     this.status = status;
   }
 }
-
-const inside = (root: string, p: string): boolean => {
-  const rel = path.relative(root, p);
-  return rel === '' || (rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel));
-};
 
 const realOf = (p: string): string | undefined => {
   try {
@@ -63,13 +59,13 @@ const forms = (p: string): string[] => {
 };
 
 /** 見てよい範囲。roots: データの置き場所（書き方と実体）/ deny: 見せない場所（書き方と実体）/ homeDots: ホーム直下の隠しファイルを外す場所 */
-export interface FileArea {
+interface FileArea {
   roots: string[];
   deny: string[];
   homeDots: string[];
 }
 
-export function fileArea(config: Config): FileArea {
+function fileArea(config: Config): FileArea {
   const roots = forms(path.resolve(config.dataDir));
   const deny = new Set([...roots.flatMap((r) => HIDDEN_ENTRIES.flatMap((n) => forms(path.join(r, n)))), ...forms(path.resolve(configFile()))]);
   // データの置き場所をホーム（やその上）にしているときは、ホーム直下の隠しファイル・隠しフォルダ（~/.ssh ~/.config など）も出さない
@@ -78,7 +74,7 @@ export function fileArea(config: Config): FileArea {
 }
 
 /** その場所を見てよいか。だめなら理由を返す（p は .. を畳んだ絶対パス。リンクはたどらずに見るので、実体でも呼ぶ） */
-export function fileRefusal(a: FileArea, p: string): string | undefined {
+function fileRefusal(a: FileArea, p: string): string | undefined {
   if (!a.roots.some((r) => inside(r, p))) return 'iris のデータの外は表示できません';
   if (a.deny.some((d) => inside(d, p))) return 'この場所は表示できません';
   for (const h of a.homeDots) {
@@ -87,7 +83,7 @@ export function fileRefusal(a: FileArea, p: string): string | undefined {
   return undefined;
 }
 
-export interface Located {
+interface Located {
   area: FileArea;
   /** 書き方のパス（.. を畳んだ絶対パス） */
   path: string;
@@ -108,7 +104,7 @@ const relOf = (a: FileArea, p: string): string => {
  * パス（絶対パスか、データの置き場所からの相対パス）を確かめて、実体を返す。見てはいけないものは FileError を投げる。
  * 見てはいけない場所は、あるかどうかも教えない（存在を調べる前に、書き方で断る）
  */
-export function locate(config: Config, raw: string): Located {
+function locate(config: Config, raw: string): Located {
   if (raw.includes('\0')) throw new FileError(400, 'パスが正しくありません');
   const area = fileArea(config);
   const p = path.resolve(area.roots[0], raw);

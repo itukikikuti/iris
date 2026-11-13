@@ -79,16 +79,16 @@ export function transcribe(audio: Float32Array, dataDir: string): Promise<string
 // ---- OpenAI Realtime（声の窓口） ----
 
 /** Realtime で選べるモデル。mini を既定にして、料金を抑える */
-export const REALTIME_MODELS = [
+const REALTIME_MODELS = [
   { id: 'gpt-realtime-2.1-mini', label: 'gpt-realtime-2.1-mini（低コスト）' },
   { id: 'gpt-realtime-2.1', label: 'gpt-realtime-2.1（高性能）' },
 ] as const;
 
 /** Realtime で選べる声。marin と cedar は日本語も自然 */
-export const REALTIME_VOICES = ['marin', 'cedar', 'alloy', 'ash', 'ballad', 'coral', 'echo', 'sage', 'shimmer', 'verse'] as const;
+const REALTIME_VOICES = ['marin', 'cedar', 'alloy', 'ash', 'ballad', 'coral', 'echo', 'sage', 'shimmer', 'verse'] as const;
 
-export const REALTIME_DEFAULT_MODEL = REALTIME_MODELS[0].id;
-export const REALTIME_DEFAULT_VOICE = 'marin';
+const REALTIME_DEFAULT_MODEL = REALTIME_MODELS[0].id;
+const REALTIME_DEFAULT_VOICE = 'marin';
 
 export interface CallConfig {
   model: string;
@@ -111,12 +111,7 @@ function readSecrets(dataDir: string): Record<string, unknown> {
   return readJsonFile<Record<string, unknown>>(secretsFile(dataDir), {});
 }
 
-export function hasOpenAiKey(dataDir: string): boolean {
-  const value = readSecrets(dataDir)[OPENAI_KEY];
-  return typeof value === 'string' && value.trim().length > 0;
-}
-
-export function openAiKey(dataDir: string): string {
+function openAiKey(dataDir: string): string {
   const value = readSecrets(dataDir)[OPENAI_KEY];
   return typeof value === 'string' ? value.trim() : '';
 }
@@ -133,7 +128,7 @@ export function setOpenAiKey(dataDir: string, value: string): void {
 
 export function callSettings(dataDir: string, config: CallConfig): CallSettings {
   return {
-    configured: hasOpenAiKey(dataDir),
+    configured: openAiKey(dataDir).length > 0,
     model: config.model,
     voice: config.voice,
     models: REALTIME_MODELS.map((m) => ({ id: m.id, label: m.label })),
@@ -167,7 +162,7 @@ const REALTIME_TOOLS = [
   },
 ];
 
-export interface RealtimeSession {
+interface RealtimeSession {
   /** ブラウザにだけ渡す、短時間で切れるトークン */
   value: string;
   expiresAt: number;

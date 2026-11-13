@@ -2,14 +2,15 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { EventEmitter } from 'node:events';
 import type { Device, SessionMeta, SessionResult, Todo, UsageSnapshot } from '../shared/types.ts';
-import { nowIso, readJson, writeJsonAtomic } from './util.ts';
+import { readJsonFile, writeJsonFile } from '../shared/jsonfile.ts';
+import { nowIso } from './util.ts';
 
 /** この版の保存の形。作り直す前（記憶の仕組みがあった頃）のセッション・タスク・目覚ましは、脇へ退けて使わない */
 const STATE_VERSION = 2;
 
 /** 今の形（v2）のセッション一覧か。v2 のセッションは必ず role と queue を持つ */
 function isCurrentSessions(file: string): boolean {
-  const list = readJson<unknown>(file, undefined);
+  const list = readJsonFile<unknown>(file, undefined);
   return Array.isArray(list) && list.every((s) => s && typeof s === 'object' && ['main', 'work'].includes((s as SessionMeta).role) && Array.isArray((s as SessionMeta).queue));
 }
 
@@ -20,7 +21,7 @@ function isCurrentSessions(file: string): boolean {
  */
 function retireLegacy(dir: string): void {
   const marker = path.join(dir, 'version.json');
-  if (readJson<{ version?: number }>(marker, {}).version === STATE_VERSION) return;
+  if (readJsonFile<{ version?: number }>(marker, {}).version === STATE_VERSION) return;
   const has = (name: string) => fs.existsSync(path.join(dir, `${name}.json`));
   const sessions = path.join(dir, 'sessions.json');
   const legacy = has('tasks') || has('wakeups') || (has('sessions') && !isCurrentSessions(sessions));
@@ -33,7 +34,7 @@ function retireLegacy(dir: string): void {
       fs.renameSync(file, to);
     }
   }
-  writeJsonAtomic(marker, { version: STATE_VERSION });
+  writeJsonFile(marker, { version: STATE_VERSION });
 }
 
 /** セッション・結果・ToDo の保存場所。変更があると 'change' を出す */
@@ -53,24 +54,24 @@ export class Store extends EventEmitter {
     this.dir = path.join(dataDir, 'state');
     fs.mkdirSync(this.dir, { recursive: true });
     retireLegacy(this.dir);
-    this.sessions = readJson(path.join(this.dir, 'sessions.json'), []);
-    this.results = readJson(path.join(this.dir, 'results.json'), []);
-    this.todos = readJson(path.join(this.dir, 'todos.json'), []);
-    this.devices = readJson(path.join(this.dir, 'devices.json'), []);
-    const saved = readJson<Record<string, UsageSnapshot> | UsageSnapshot | null>(path.join(this.dir, 'usage.json'), {});
+    this.sessions = readJsonFile(path.join(this.dir, 'sessions.json'), []);
+    this.results = readJsonFile(path.join(this.dir, 'results.json'), []);
+    this.todos = readJsonFile(path.join(this.dir, 'todos.json'), []);
+    this.devices = readJsonFile(path.join(this.dir, 'devices.json'), []);
+    const saved = readJsonFile<Record<string, UsageSnapshot> | UsageSnapshot | null>(path.join(this.dir, 'usage.json'), {});
     // 古い形（Claude だけの1件）は claude の分として引き継ぐ
     this.usage = typeof saved?.at === 'string' ? { claude: saved as UsageSnapshot } : ((saved as Record<string, UsageSnapshot> | null) ?? {});
   }
 
   private save(name: 'sessions' | 'results' | 'todos' | 'devices'): void {
-    writeJsonAtomic(path.join(this.dir, `${name}.json`), this[name]);
+    writeJsonFile(path.join(this.dir, `${name}.json`), this[name]);
     this.emit('change');
   }
 
   /** その頭の利用枠を、覗けた最新のものに置き換える */
   setUsage(head: string, u: UsageSnapshot): void {
     this.usage = { ...this.usage, [head]: u };
-    writeJsonAtomic(path.join(this.dir, 'usage.json'), this.usage);
+    writeJsonFile(path.join(this.dir, 'usage.json'), this.usage);
     this.emit('change');
   }
 
@@ -79,7 +80,7 @@ export class Store extends EventEmitter {
     if (!(head in this.usage)) return;
     const { [head]: _, ...rest } = this.usage;
     this.usage = rest;
-    writeJsonAtomic(path.join(this.dir, 'usage.json'), this.usage);
+    writeJsonFile(path.join(this.dir, 'usage.json'), this.usage);
     this.emit('change');
   }
 
@@ -124,6 +125,12 @@ export class Store extends EventEmitter {
   /** 記憶役のセッションすべて（メインとエージェント） */
   leads(): SessionMeta[] {
     return this.sessions.filter((s) => s.role === 'main');
+  }
+
+  /** そのセッションを作ったメインかエージェント（画面や外から作られたもの・作ったエージェントを消したものは無し） */
+  creator(s: SessionMeta): SessionMeta | undefined {
+    const p = s.parentId ? this.session(s.parentId) : undefined;
+    return p && p.id === s.parentId && p.role === 'main' ? p : undefined;
   }
 
   /** その名前のエージェント */

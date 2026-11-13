@@ -6,11 +6,9 @@ import os from 'node:os';
 import path from 'node:path';
 import type { SessionMeta } from '../shared/types.ts';
 import type { App } from './app.ts';
-import { FileError, IMAGE_TYPES, MAX_IMAGE_BYTES, imageType, rawImage } from './files.ts';
+import { FileError, imageType, rawImage } from './files.ts';
 import { leadDir } from './folder.ts';
 import { sessionDir } from './transcript.ts';
-
-export { IMAGE_TYPES, MAX_IMAGE_BYTES, imageType };
 
 /**
  * 画像を返すときのヘッダー。
@@ -31,9 +29,6 @@ export function imageHeaders(type: string, name?: string): Record<string, string
 
 /** プロバイダーが作った画像などを写して、画面に出す場所（セッションの記録の隣。データの置き場所の中なので、そのまま出せる） */
 export const mediaDir = (dataDir: string, id: string): string => path.join(sessionDir(dataDir, id), 'media');
-
-/** 画像の API の失敗（ファイル画面と同じ形） */
-export { FileError as ImageError };
 
 /** そのセッションの作業ディレクトリ（iris 自身の上で動くときだけ。デバイスの上のパスは、ここからは読めない） */
 const localCwd = (app: App, s: SessionMeta): string | undefined => (s.role === 'main' ? leadDir(app.config, s) : s.deviceId || !s.cwd ? undefined : s.cwd);

@@ -3,7 +3,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { HeadEvent, SessionMeta, TurnData, TurnInput } from '../shared/types.ts';
-import { readJson, truncate } from './util.ts';
+import { readJsonFile } from '../shared/jsonfile.ts';
+import { truncate } from './util.ts';
 
 export type TurnFileKind = 'in.json' | 'out.jsonl' | 'err.txt';
 
@@ -15,7 +16,7 @@ export function turnFile(dataDir: string, id: string, turn: number, kind: TurnFi
   return path.join(sessionDir(dataDir, id), `turn-${String(turn).padStart(4, '0')}.${kind}`);
 }
 
-export function parseJsonLines<T = unknown>(text: string): T[] {
+function parseJsonLines<T = unknown>(text: string): T[] {
   const out: T[] = [];
   for (const line of text.split('\n')) {
     if (!line.trim()) continue;
@@ -29,7 +30,7 @@ export function parseJsonLines<T = unknown>(text: string): T[] {
 }
 
 export function readTurn(dataDir: string, id: string, turn: number): TurnData {
-  const input = readJson<TurnInput>(turnFile(dataDir, id, turn, 'in.json'), {
+  const input = readJsonFile<TurnInput>(turnFile(dataDir, id, turn, 'in.json'), {
     text: '',
     source: 'user',
     at: '',
@@ -70,7 +71,7 @@ function forEachToolImage(events: HeadEvent[], fn: (block: { type: 'image'; sour
 }
 
 /** 画面で読むターンの画像の URL（トークンは画面が添える） */
-export const turnImagePath = (id: string, turn: number, n: number): string =>
+const turnImagePath = (id: string, turn: number, n: number): string =>
   `/api/sessions/${encodeURIComponent(id)}/turn-image?turn=${turn}&n=${n}`;
 
 /**
@@ -122,7 +123,7 @@ export function readTurnPage(dataDir: string, meta: SessionMeta, before: number,
 
 // ---- テキストへの変換（読みやすい記録 transcript.md のため） ----
 
-export interface Piece {
+interface Piece {
   role: string;
   text: string;
   depth: number;
@@ -141,7 +142,7 @@ export interface ContentBlock {
 /** assistant・user の出来事の中身（文か、かたまりの並び）。記録をそのまま読むので、形は確かめていない */
 export const contentOf = (ev: HeadEvent) => (ev.message as { content?: string | ContentBlock[] } | null | undefined)?.content;
 
-export function toolResultText(block: ContentBlock | undefined): string {
+function toolResultText(block: ContentBlock | undefined): string {
   const c = block?.content;
   if (typeof c === 'string') return c;
   if (Array.isArray(c)) {
@@ -154,7 +155,7 @@ export function toolResultText(block: ContentBlock | undefined): string {
 }
 
 /** ツールの呼び出しを、あとで正確に思い出せるだけの中身つきでテキストにする */
-export function toolText(name: string | undefined, input: any, max: number): string {
+function toolText(name: string | undefined, input: any, max: number): string {
   if (!input || typeof input !== 'object') return '';
   const edit = (o: string, n: string) => `--- 変更前\n${o}\n+++ 変更後\n${n}`;
   switch (name) {
@@ -177,9 +178,11 @@ export function toolText(name: string | undefined, input: any, max: number): str
   }
 }
 
+/** 記録の中の、道具の呼び出しと結果を切り詰める長さ（字数） */
+const RESULT_CHARS = 1500;
+
 /** 1ターン分を、人が読めるテキストの断片に分ける */
-export function turnPieces(turn: TurnData, opts: { resultChars?: number } = {}): Piece[] {
-  const resultChars = opts.resultChars ?? 1500;
+export function turnPieces(turn: TurnData): Piece[] {
   const pieces: Piece[] = [];
   const src: Record<string, string> = {
     user: 'ユーザー',
@@ -196,7 +199,7 @@ export function turnPieces(turn: TurnData, opts: { resultChars?: number } = {}):
     if (ev.type === 'assistant') {
       for (const b of (contentOf(ev) ?? []) as ContentBlock[]) {
         if (b.type === 'text' && b.text?.trim()) pieces.push({ role: 'あなた', text: b.text, depth });
-        else if (b.type === 'tool_use') pieces.push({ role: `ツール ${b.name}`, text: toolText(b.name, b.input, resultChars), depth });
+        else if (b.type === 'tool_use') pieces.push({ role: `ツール ${b.name}`, text: toolText(b.name, b.input, RESULT_CHARS), depth });
       }
     } else if (ev.type === 'user') {
       const content = contentOf(ev);
@@ -206,7 +209,7 @@ export function turnPieces(turn: TurnData, opts: { resultChars?: number } = {}):
         for (const b of content) {
           if (b.type === 'tool_result') {
             const t = toolResultText(b);
-            if (t) pieces.push({ role: b.is_error ? '結果（エラー）' : '結果', text: truncate(t, resultChars), depth });
+            if (t) pieces.push({ role: b.is_error ? '結果（エラー）' : '結果', text: truncate(t, RESULT_CHARS), depth });
           } else if (b.type === 'text' && b.text) {
             pieces.push({ role: 'システム', text: b.text, depth });
           }
@@ -219,11 +222,11 @@ export function turnPieces(turn: TurnData, opts: { resultChars?: number } = {}):
   return pieces;
 }
 
-export function turnsToText(turns: TurnData[], opts: { resultChars?: number } = {}): string {
+export function turnsToText(turns: TurnData[]): string {
   const lines: string[] = [];
   for (const t of turns) {
     lines.push(`\n===== ターン${t.turn}（${t.input.at}） =====`);
-    for (const p of turnPieces(t, opts)) {
+    for (const p of turnPieces(t)) {
       const indent = p.depth ? '    ' : '';
       lines.push(`${indent}【${p.role}】${p.text.replace(/\n/g, `\n${indent}`)}`);
     }

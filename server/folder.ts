@@ -5,11 +5,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { SessionMeta } from '../shared/types.ts';
 import type { Config } from './config.ts';
+import { uploadsDir } from './uploads.ts';
 
 export const mainDir = (cfg: Config): string => path.join(cfg.dataDir, 'main');
 
 /** エージェントの専用フォルダ（名前がそのままフォルダ名） */
-export const teamDir = (cfg: Config, name: string): string => path.join(cfg.dataDir, 'teams', name);
+const teamDir = (cfg: Config, name: string): string => path.join(cfg.dataDir, 'teams', name);
 
 /** メインかエージェントの専用フォルダ */
 export const leadDir = (cfg: Config, s: Pick<SessionMeta, 'team'>): string => (s.team ? teamDir(cfg, s.team) : mainDir(cfg));
@@ -25,7 +26,8 @@ export function checkTeamName(raw: unknown): string {
   return name;
 }
 
-const inside = (root: string, p: string): boolean => {
+/** p が root の中（root そのものも含む）か。どちらも絶対パスで、リンクはたどらずに比べる */
+export const inside = (root: string, p: string): boolean => {
   const rel = path.relative(root, p);
   return rel === '' || (rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel));
 };
@@ -72,7 +74,7 @@ export function isUploadFile(cfg: Config, root: string, p: string): boolean {
   if (raw === '~' || raw.startsWith('~/') || raw.startsWith('~\\')) return false;
   try {
     const real = fs.realpathSync(path.resolve(root, raw));
-    const realUploads = fs.realpathSync(path.join(cfg.dataDir, 'uploads'));
+    const realUploads = fs.realpathSync(uploadsDir(cfg));
     return real !== realUploads && inside(realUploads, real) && fs.statSync(real).isFile();
   } catch {
     return false;

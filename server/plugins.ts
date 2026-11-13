@@ -16,7 +16,6 @@ import { sshTools } from './devices.ts';
 
 interface Loaded {
   plugin: IrisPlugin;
-  dir: string;
   host: IrisHost;
 }
 
@@ -61,7 +60,7 @@ export class Plugins {
           if (this.loaded.has(plugin.id)) throw new Error(`同じ名前のプラグインがもうある: ${plugin.id}`);
           const host = this.hostFor(plugin.id);
           await plugin.setup?.(host);
-          this.loaded.set(plugin.id, { plugin, dir, host });
+          this.loaded.set(plugin.id, { plugin, host });
           if (plugin.checkUsage && plugin.usagePollMs) {
             setTimeout(() => void this.refreshUsage(plugin.id), 3000).unref();
             setInterval(() => void this.refreshUsage(plugin.id), plugin.usagePollMs).unref();

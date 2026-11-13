@@ -8,7 +8,7 @@ import { bodyLimit } from 'hono/body-limit';
 import { streamSSE } from 'hono/streaming';
 import { serve } from '@hono/node-server';
 import { serveStatic } from '@hono/node-server/serve-static';
-import { EFFORT_LEVELS, IRIS_DEVICE_ID, type Device, type DeviceCheck, type EffortLevel } from '../shared/types.ts';
+import { EFFORT_LEVELS, IRIS_DEVICE_ID, type Device, type DeviceCheck, type EffortLevel, type TurnInput } from '../shared/types.ts';
 import type { App } from './app.ts';
 import { APP_DIR, getSettings, saveCallConfig, saveSettings, saveWorkDefault } from './config.ts';
 import fs from 'node:fs';
@@ -18,8 +18,8 @@ import { callSettings, createRealtimeSession, loadAsr, setOpenAiKey, speakable, 
 import { answerResult, finishTodo } from './tools.ts';
 import { checkBody } from './self.ts';
 import { MAX_UPLOAD_BYTES, checkFiles, saveUpload, withAttachments } from './uploads.ts';
-import { IMAGE_TYPES, imageHeaders, resolveImage } from './images.ts';
-import { FileError, listDir, rawImage, readFileContent } from './files.ts';
+import { imageHeaders, resolveImage } from './images.ts';
+import { FileError, IMAGE_TYPES, listDir, rawImage, readFileContent } from './files.ts';
 
 /** 合言葉を、かかる時間で中身が漏れない形で比べる */
 function sameSecret(given: string | undefined, secret: string): boolean {
@@ -86,6 +86,13 @@ export function startHttp(app: App): void {
     const d = app.store.device(id);
     if (!d) throw new Error('デバイスが見つかりません');
     return d;
+  };
+  /** 画面から送られたメッセージ（本文と添付）を、セッションに渡す形にする */
+  const userInput = (b: { text?: unknown; files?: unknown }): TurnInput => {
+    const files = checkFiles(app.config, b.files);
+    const text = String(b.text ?? '').trim();
+    if (!text && !files.length) throw new Error('メッセージを入力してください');
+    return { text: withAttachments(text, files), source: 'user', at: new Date().toISOString() };
   };
   const pluginOf = (id: string) => {
     const p = app.plugins.get(id);
@@ -164,12 +171,9 @@ export function startHttp(app: App): void {
   // ---- メイン ----
   // メインへのメッセージ。メインがまだ無ければ作る。作業中なら区切りがついたときに届く
   api.post('/main/message', async (c) => {
-    const b = await c.req.json();
-    const files = checkFiles(app.config, b.files);
-    const text = String(b.text ?? '').trim();
-    if (!text && !files.length) throw new Error('メッセージを入力してください');
+    const input = userInput(await c.req.json());
     const main = app.runner.ensureMain();
-    return c.json({ result: app.runner.send(main.id, { text: withAttachments(text, files), source: 'user', at: new Date().toISOString() }) });
+    return c.json({ result: app.runner.send(main.id, input) });
   });
 
   // ---- 通話 ----
@@ -395,17 +399,8 @@ export function startHttp(app: App): void {
 
   // セッション画面からの返信。作業中なら区切りがついたときに届く
   api.post('/sessions/:id/message', async (c) => {
-    const b = await c.req.json();
-    const files = checkFiles(app.config, b.files);
-    const text = String(b.text ?? '').trim();
-    if (!text && !files.length) throw new Error('メッセージを入力してください');
-    return c.json({
-      result: app.runner.send(c.req.param('id'), {
-        text: withAttachments(text, files),
-        source: 'user',
-        at: new Date().toISOString(),
-      }),
-    });
+    const input = userInput(await c.req.json());
+    return c.json({ result: app.runner.send(c.req.param('id'), input) });
   });
 
   api.post('/sessions/:id/stop', (c) => {

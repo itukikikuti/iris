@@ -9,7 +9,6 @@
 // プラグインは本体の中身には触らず、本体が渡すもの（IrisHost・PluginTurn）だけを使う。
 
 import type { Readable, Writable } from 'node:stream';
-import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { AccountInfo, CheckResult, Device, EffortLevel, HeadEvent, LoginState, ModelChoice, ModelKind, PluginSettingField, UsageSnapshot } from './types.ts';
 
 // ログインの様子・モデルの種類・出来事は画面でも使うので、types.ts に置いている
@@ -48,16 +47,9 @@ export interface SshTools {
 export interface SpawnedProgram {
   stdin: Writable;
   stdout: Readable;
-  readonly killed: boolean;
-  readonly exitCode: number | null;
-  readonly signalCode?: NodeJS.Signals | null;
   kill(signal: NodeJS.Signals): boolean;
   on(event: 'exit', listener: (code: number | null, signal: NodeJS.Signals | null) => void): void;
   on(event: 'error', listener: (error: Error) => void): void;
-  once(event: 'exit', listener: (code: number | null, signal: NodeJS.Signals | null) => void): void;
-  once(event: 'error', listener: (error: Error) => void): void;
-  off(event: 'exit', listener: (code: number | null, signal: NodeJS.Signals | null) => void): void;
-  off(event: 'error', listener: (error: Error) => void): void;
 }
 
 export interface RemoteProgram {
@@ -104,8 +96,8 @@ export interface PluginTurn {
   mediaDir: string;
   /** 会話を圧縮（要約）するときの指示。何を残し、何を忘れるか（頭が対応していれば使う） */
   compactInstructions?: string;
-  /** iris の道具。SDK の中に渡せる頭は server()、URL で渡す頭は url を使う */
-  tools: { server: () => McpServer; url: string };
+  /** iris の道具（MCP の URL） */
+  tools: { url: string };
   /** hook。頭はターンの終わりと道具を使う前に、これに聞く */
   hooks: {
     /** 結果を出さずに終えようとしたら、止めて渡す理由（無ければ止めない） */
@@ -124,8 +116,6 @@ export interface PluginTurn {
   newSessionId: string;
   /** 頭が会話の ID を決めた・分かったら知らせる */
   onSessionId(id: string): void;
-  /** ターンの途中で考える量を変える窓口（できる頭だけ） */
-  onLive?(ctl: { setEffort(e: EffortLevel | null): void }): void;
 }
 
 /** 機器ごとの、このプラグインの様子（機器の画面に出す） */

@@ -17,7 +17,7 @@ export class App {
   config: Config;
   store: Store;
   runner: Runner;
-  /** iris の道具と hook を HTTP で出す入り口（Codex の頭が使う） */
+  /** iris の道具と hook を HTTP で出す入り口（頭が使う） */
   mcpHttp = new McpHttp();
   /** プラグイン（頭） */
   plugins: Plugins;

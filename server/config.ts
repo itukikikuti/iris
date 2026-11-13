@@ -66,7 +66,7 @@ let home: string | undefined;
 const homeDir = (): string => (home ??= moveLegacyHome());
 
 /** 設定の置き場所。版のフォルダの外（データと同じ ~/.iris）に置く。新しい版に入れ替えても残るように */
-export const defaultConfigFile = (): string => path.join(homeDir(), 'config.json');
+const defaultConfigFile = (): string => path.join(homeDir(), 'config.json');
 
 /** 人が場所を決めているとき（以前の名前の ALLAMA_CONFIG も受ける） */
 const configOverride = (): string | undefined => process.env.IRIS_CONFIG ?? process.env.ALLAMA_CONFIG;
