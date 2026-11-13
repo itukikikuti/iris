@@ -25,11 +25,9 @@ import type { FileContent, FileEntry } from '../../../shared/types.ts';
 import { api } from '../api.ts';
 import { Markdown, copyText, highlight } from '../components/Markdown.tsx';
 import { ZoomImage, isImagePath } from '../components/Images.tsx';
-import { dataAbs, fileRawUrl, fileRoot, filesRoute, formatBytes, routeRel } from '../files.ts';
+import { childRel, dataAbs, fileRawUrl, fileRoot, filesRoute, formatBytes, parentRel, routeRel } from '../files.ts';
 import { ago, cx, dateTime, langFromPath, useScrolledPast } from '../util.ts';
 
-const parentOf = (rel: string): string => rel.split('/').slice(0, -1).join('/');
-const childOf = (rel: string, name: string): string => (rel ? `${rel}/${name}` : name);
 const baseName = (p: string): string => p.split('/').filter(Boolean).pop() ?? p;
 
 export function FilesPage() {
@@ -58,7 +56,7 @@ export function FilesPage() {
       <Breadcrumbs rel={rel} rootName={rootName} />
       <div className={cx('files-head', stuck && 'is-stuck')}>
         {rel && (
-          <Link href={filesRoute(parentOf(rel))} className="btn btn-ghost btn-icon files-up" aria-label="上のフォルダ" title="上のフォルダ">
+          <Link href={filesRoute(parentRel(rel))} className="btn btn-ghost btn-icon files-up" aria-label="上のフォルダ" title="上のフォルダ">
             <ArrowUp size={18} />
           </Link>
         )}
@@ -168,13 +166,33 @@ function LoadError({ message }: { message: string }) {
   );
 }
 
-export const entryIcon = (e: FileEntry) => {
+const entryIcon = (e: FileEntry) => {
   if (e.dir) return <Folder size={18} />;
   if (isImagePath(e.name)) return <ImageIcon size={18} />;
   if (/\.(md|markdown|mdx|txt|log)$/i.test(e.name)) return <FileText size={18} />;
   if (langFromPath(e.name)) return <FileCode size={18} />;
   return <File size={18} />;
 };
+
+/** 一覧の 1 行の中身（アイコン・名前・大きさと更新日時）。ワークスペースのパネルでも使う */
+export function EntryCells({ e }: { e: FileEntry }) {
+  return (
+    <>
+      <span className="list-row-icon" aria-hidden="true">
+        {entryIcon(e)}
+      </span>
+      <span className="list-row-main">
+        <span className="list-row-title">{e.name}</span>
+      </span>
+      <span className="files-row-side">
+        {!e.dir && <span className="num">{formatBytes(e.size)}</span>}
+        <time dateTime={e.mtime} title={dateTime(e.mtime)}>
+          {ago(e.mtime)}
+        </time>
+      </span>
+    </>
+  );
+}
 
 function DirView({ rel }: { rel: string }) {
   const list = useQuery({ queryKey: ['fs-list', rel], queryFn: () => api.fsList(rel), retry: false, staleTime: 5_000 });
@@ -200,19 +218,8 @@ function DirView({ rel }: { rel: string }) {
     <>
       <div className="card card-flush files-list">
         {entries.map((e) => (
-          <Link key={e.name} href={filesRoute(childOf(rel, e.name))} className={cx('list-row', 'files-row', e.dir && 'is-dir')}>
-            <span className="list-row-icon" aria-hidden="true">
-              {entryIcon(e)}
-            </span>
-            <span className="list-row-main">
-              <span className="list-row-title">{e.name}</span>
-            </span>
-            <span className="files-row-side">
-              {!e.dir && <span className="num">{formatBytes(e.size)}</span>}
-              <time dateTime={e.mtime} title={dateTime(e.mtime)}>
-                {ago(e.mtime)}
-              </time>
-            </span>
+          <Link key={e.name} href={filesRoute(childRel(rel, e.name))} className={cx('list-row', 'files-row', e.dir && 'is-dir')}>
+            <EntryCells e={e} />
           </Link>
         ))}
       </div>
@@ -223,7 +230,7 @@ function DirView({ rel }: { rel: string }) {
 
 /** ファイルの中身（.md・画像・テキスト・表示できないもの）。エージェントのワークスペースのパネルでも使う */
 export function FileView({ file }: { file: FileContent }) {
-  const dir = dataAbs(parentOf(file.path));
+  const dir = dataAbs(parentRel(file.path));
   switch (file.kind) {
     case 'markdown':
       return (

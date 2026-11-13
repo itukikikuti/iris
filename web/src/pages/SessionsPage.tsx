@@ -1,6 +1,6 @@
 import { ChevronRight, CircleAlert, Layers, MessageCircleQuestion } from 'lucide-react';
 import { RESULT_LABEL, type AppState, type SessionMeta, type SessionResult } from '../../../shared/types.ts';
-import { ago, cx, dateTime, leadOf } from '../util.ts';
+import { ago, cx, dateTime, leadOf, plainFirstLine } from '../util.ts';
 
 /** メインかエージェントが作ったセッションの一覧 */
 export function SessionsPage({ state }: { state: AppState }) {
@@ -69,43 +69,54 @@ export function SessionsPage({ state }: { state: AppState }) {
   );
 }
 
+type SessionState = 'running' | 'error' | 'waiting' | 'idle';
+
+/** セッションの状態（waiting は返信待ちの質問があるか） */
+export const sessionState = (s: SessionMeta, waiting: boolean): SessionState =>
+  s.status === 'running' ? 'running' : s.status === 'error' ? 'error' : waiting ? 'waiting' : 'idle';
+
+/** セッションの状態のバッジ（会話の見出しとセッション一覧） */
+export function StatusBadge({ state }: { state: SessionState }) {
+  if (state === 'running')
+    return (
+      <span className="badge badge-ok">
+        <span className="pulse-dot" aria-hidden="true" />
+        実行中
+      </span>
+    );
+  if (state === 'error')
+    return (
+      <span className="badge badge-err">
+        <CircleAlert size={12} aria-hidden="true" />
+        エラー
+      </span>
+    );
+  if (state === 'waiting')
+    return (
+      <span className="badge badge-accent">
+        <MessageCircleQuestion size={12} aria-hidden="true" />
+        返信待ち
+      </span>
+    );
+  return <span className="badge badge-neutral">待機中</span>;
+}
+
 function SessionRow({ s, result, model, device, creator }: { s: SessionMeta; result?: SessionResult; model: string; device?: string; creator?: string }) {
   const waiting = s.status !== 'running' && result?.kind === 'question' && !result.seen;
-  const firstLine = (t: string) =>
-    (t.split('\n').find((l) => l.trim()) ?? '')
-      .replace(/^\s*(#+|[-*>]|\d+\.)\s+/, '')
-      .replace(/[`*_]/g, '');
   const sub =
     s.status === 'error'
       ? s.lastError
       : waiting
-        ? firstLine(result!.body)
-        : s.summary ?? (result ? `${RESULT_LABEL[result.kind]}: ${firstLine(result.body)}` : undefined);
-  const state = s.status === 'running' ? 'running' : s.status === 'error' ? 'error' : waiting ? 'waiting' : 'idle';
+        ? plainFirstLine(result!.body)
+        : s.summary ?? (result ? `${RESULT_LABEL[result.kind]}: ${plainFirstLine(result.body)}` : undefined);
+  const state = sessionState(s, waiting);
   return (
     <a className={cx('list-row session-row', `is-${state}`)} href={`#/sessions/${s.id}`}>
       <span className="session-dot" aria-hidden="true" />
       <span className="list-row-main">
         <span className="session-row-head">
           <span className="session-row-title">{s.title}</span>
-          {state === 'running' && (
-            <span className="badge badge-ok">
-              <span className="pulse-dot" aria-hidden="true" />
-              実行中
-            </span>
-          )}
-          {state === 'error' && (
-            <span className="badge badge-err">
-              <CircleAlert size={12} aria-hidden="true" />
-              エラー
-            </span>
-          )}
-          {state === 'waiting' && (
-            <span className="badge badge-accent">
-              <MessageCircleQuestion size={12} aria-hidden="true" />
-              返信待ち
-            </span>
-          )}
+          {state !== 'idle' && <StatusBadge state={state} />}
         </span>
         {sub && <span className={cx('session-row-sub', state === 'error' && 'is-error')}>{sub}</span>}
         <span className="session-row-meta">

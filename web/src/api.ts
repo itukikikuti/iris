@@ -25,33 +25,33 @@ export class UnauthorizedError extends Error {}
 export const getToken = () => loadPref('token');
 export const setToken = (t: string) => savePref('token', t);
 
-async function req<T>(method: string, url: string, body?: unknown): Promise<T> {
+/** 合言葉のヘッダー（無ければ空） */
+export function authHeaders(): Record<string, string> {
   const token = getToken();
-  const res = await fetch(url, {
-    method,
-    headers: { 'content-type': 'application/json', ...(token ? { 'x-iris-token': token } : {}) },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
+  return token ? { 'x-iris-token': token } : {};
+}
+
+async function parse<T>(res: Response): Promise<T> {
   if (res.status === 401) throw new UnauthorizedError('アクセストークンが必要です');
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error ?? `サーバーエラーが発生しました（${res.status}）`);
   return data as T;
 }
 
+async function req<T>(method: string, url: string, body?: unknown): Promise<T> {
+  const res = await fetch(url, {
+    method,
+    headers: { 'content-type': 'application/json', ...authHeaders() },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  return parse<T>(res);
+}
+
 /** ファイルは JSON ではなく、そのままの形で送る */
 export async function uploadFile(file: File): Promise<UploadedFile> {
-  const token = getToken();
   const body = new FormData();
   body.append('file', file, file.name);
-  const res = await fetch('/api/uploads', {
-    method: 'POST',
-    headers: token ? { 'x-iris-token': token } : {},
-    body,
-  });
-  if (res.status === 401) throw new UnauthorizedError('アクセストークンが必要です');
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error ?? `サーバーエラーが発生しました（${res.status}）`);
-  return data as UploadedFile;
+  return parse<UploadedFile>(await fetch('/api/uploads', { method: 'POST', headers: authHeaders(), body }));
 }
 
 export const api = {
@@ -190,11 +190,6 @@ export function connectEvents(onStatus: (online: boolean) => void): () => void {
 }
 
 // ---- 通話 ----
-function authHeaders(): Record<string, string> {
-  const token = getToken();
-  return token ? { 'x-iris-token': token } : {};
-}
-
 export const callApi = {
   warm: () => req<{ ok: boolean }>('POST', '/api/call/warm', {}).catch(() => {}),
   stt: async (pcm: Float32Array, signal: AbortSignal): Promise<string> => {

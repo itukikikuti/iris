@@ -7,8 +7,7 @@ import { Markdown } from '../components/Markdown.tsx';
 import { ImageScope, ZoomImage, isImagePath, markdownImages, scopedImageSrc, withoutMarkdownImages, sessionImageUrl, useImageScope } from '../components/Images.tsx';
 import { cx, dateTime, duration } from '../util.ts';
 
-/** セッション ID からタイトルを引く（入力の出どころを見せるため） */
-/** main はメインかエージェント（href はその会話。メインは #/） */
+/** セッション ID からタイトルを引く（入力の出どころを見せるため）。main はメインかエージェント（href はその会話。メインは #/） */
 export type SessionLookup = (id: string) => { title: string; main?: boolean; href?: string } | undefined;
 
 /** sessionId はこのやり取りのセッション（Markdown の画像のパスを、このセッションの画像として読む） */
@@ -147,7 +146,7 @@ function InputView({ input, lookup }: { input: TurnInput; lookup?: SessionLookup
 const ATTACH_HEAD = '【添付ファイル】\n';
 
 /** 本文と添付ファイルに分ける */
-export function splitAttachments(text: string): { body: string; files: string[] } {
+function splitAttachments(text: string): { body: string; files: string[] } {
   const at = text.lastIndexOf(ATTACH_HEAD);
   if (at < 0 || (at > 0 && !text.slice(0, at).endsWith('\n\n'))) return { body: text, files: [] };
   const lines = text.slice(at + ATTACH_HEAD.length).split('\n');

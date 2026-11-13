@@ -52,6 +52,21 @@ interface Rig {
   remote?: MediaStreamAudioSourceNode;
 }
 
+const MIC: MediaStreamConstraints = { audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } };
+
+/** 発信の準備の途中で開いたもの（rig に入れる前に失敗したら、これを片づける） */
+interface Opened {
+  mic?: MediaStream | null;
+  contexts: AudioContext[];
+  pcs: RTCPeerConnection[];
+}
+
+function closeOpened(o: Opened) {
+  o.mic?.getTracks().forEach((t) => t.stop());
+  o.contexts.forEach((c) => void c.close().catch(() => {}));
+  o.pcs.forEach((pc) => pc.close());
+}
+
 const mmss = (s: number) => `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
 
 /** 記録に残す前に、鍵らしき文字を伏せる（一時トークンも残さない） */
@@ -208,11 +223,9 @@ function CallInner({ sessionId }: { sessionId?: string }) {
     void callApi.warm();
     clog('発信');
     // 準備の途中で失敗したときに片づけるもの（rig に入れる前は hangUp では片づかない）
-    const opened: { mic?: MediaStream | null; contexts: AudioContext[]; pcs: RTCPeerConnection[] } = { contexts: [], pcs: [] };
+    const opened: Opened = { contexts: [], pcs: [] };
     try {
-      const mic = engineRef.current === 'chrome' ? null : await navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-      });
+      const mic = engineRef.current === 'chrome' ? null : await navigator.mediaDevices.getUserMedia(MIC);
       clog(`マイク取得OK: ${mic?.getAudioTracks().map((t) => t.label + '/' + t.readyState).join(',')}`);
       opened.mic = mic;
       const rec = new AudioContext({ sampleRate: 16000 });
@@ -266,11 +279,7 @@ function CallInner({ sessionId }: { sessionId?: string }) {
       listen(r);
     } catch (e) {
       clog(`発信失敗: ${e instanceof Error ? e.stack : e}`);
-      if (!rig.current) {
-        opened.mic?.getTracks().forEach((t) => t.stop());
-        opened.contexts.forEach((c) => void c.close().catch(() => {}));
-        opened.pcs.forEach((pc) => pc.close());
-      }
+      if (!rig.current) closeOpened(opened);
       end();
       setError(e instanceof Error ? `${e.name}: ${e.message}` : String(e));
     }
@@ -419,14 +428,12 @@ function CallInner({ sessionId }: { sessionId?: string }) {
   const dialRealtime = async () => {
     setError('');
     clog('発信（OpenAI Realtime）');
-    const opened: { mic?: MediaStream | null; contexts: AudioContext[]; pcs: RTCPeerConnection[] } = { contexts: [], pcs: [] };
+    const opened: Opened = { contexts: [], pcs: [] };
     try {
       // キーが無ければ、マイクを開く前に止める
       const sess = await callApi.realtimeSession();
       clog(`Realtime の一時トークンを取得 model=${sess.model}`);
-      const mic = await navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-      });
+      const mic = await navigator.mediaDevices.getUserMedia(MIC);
       opened.mic = mic;
       clog(`マイク取得OK: ${mic.getAudioTracks().map((t) => t.label + '/' + t.readyState).join(',')}`);
       const play = new AudioContext();
@@ -511,11 +518,7 @@ function CallInner({ sessionId }: { sessionId?: string }) {
       clog('Realtime の音声接続を開始');
     } catch (e) {
       clog(`Realtime 発信失敗: ${e instanceof Error ? e.stack : e}`);
-      if (!rig.current) {
-        opened.mic?.getTracks().forEach((t) => t.stop());
-        opened.contexts.forEach((c) => void c.close().catch(() => {}));
-        opened.pcs.forEach((pc) => pc.close());
-      }
+      if (!rig.current) closeOpened(opened);
       end();
       setError(e instanceof Error ? e.message : String(e));
     }

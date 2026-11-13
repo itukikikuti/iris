@@ -20,7 +20,7 @@ export function WorkDefaultSection({ state }: { state: AppState }) {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [saved, flash] = useFlash();
-  const ids = { head: useId(), model: useId(), effort: useId() };
+  const ids = { head: useId(), effort: useId() };
 
   const wd = settings.data?.workDefault ?? {};
   const current = state.models.find((m) => m.id === wd.modelId);
@@ -115,7 +115,7 @@ export function WorkDefaultSection({ state }: { state: AppState }) {
             </div>
             <div className="form-row">
               <div className="form-row-label">
-                <span id={ids.model}>モデル</span>
+                <span>モデル</span>
               </div>
               <div className="form-row-control">
                 {loading ? (

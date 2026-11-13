@@ -47,8 +47,9 @@ import {
 import { alertDialog, confirmDialog } from "../components/Dialog.tsx";
 import { EffortPicker } from "../components/EffortPicker.tsx";
 import { useSendKey } from "../components/sendKey.ts";
+import { StatusBadge, sessionState } from "./SessionsPage.tsx";
 import { Transcript, type SessionLookup } from "../transcript/Transcript.tsx";
-import { cx, dateTime, leadOf, shortPath, useScrolledPast } from "../util.ts";
+import { cx, dateTime, leadOf, plainFirstLine, shortPath, useScrolledPast } from "../util.ts";
 
 type LiveEvent = Extract<ServerEvent, { type: "turn-start" | "session-event" }>;
 
@@ -176,37 +177,6 @@ function ConversationEmpty({ lead }: { lead?: string }) {
       </p>
     </div>
   );
-}
-
-function StatusBadge({
-  meta,
-  waiting,
-}: {
-  meta: SessionMeta;
-  waiting: boolean;
-}) {
-  if (meta.status === "running")
-    return (
-      <span className="badge badge-ok">
-        <span className="pulse-dot" aria-hidden="true" />
-        実行中
-      </span>
-    );
-  if (meta.status === "error")
-    return (
-      <span className="badge badge-err">
-        <CircleAlert size={12} aria-hidden="true" />
-        エラー
-      </span>
-    );
-  if (waiting)
-    return (
-      <span className="badge badge-accent">
-        <MessageCircleQuestion size={12} aria-hidden="true" />
-        返信待ち
-      </span>
-    );
-  return <span className="badge badge-neutral">待機中</span>;
 }
 
 /** セッションの会話。lead ならメインかエージェント（/ と /agents/:id）、そうでなければ作ったセッション（/sessions/:id） */
@@ -485,7 +455,7 @@ export function SessionView({
               <span className="truncate">{meta.title}</span>
             </h1>
           )}
-          <StatusBadge meta={meta} waiting={!!waiting} />
+          <StatusBadge state={sessionState(meta, !!waiting)} />
         </div>
         {meta.team && <WorkspaceToggle panel={wsPanel} />}
         {meta.team && (
@@ -551,9 +521,7 @@ export function SessionView({
           <span className="waiting-main">
             <span className="waiting-title">返信待ちの質問があります</span>
             <span className="waiting-body">
-              {(waiting.body.split("\n").find((l) => l.trim()) ?? "")
-                .replace(/^\s*(#+|[-*>]|\d+\.)\s+/, "")
-                .replace(/[`*_]/g, "")}
+              {plainFirstLine(waiting.body)}
             </span>
           </span>
           <span className="waiting-action">

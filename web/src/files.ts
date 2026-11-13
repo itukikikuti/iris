@@ -27,7 +27,7 @@ export function setFileRoots(state: AppState): void {
 export const fileRoot = (): string => roots?.root ?? '';
 
 /** / 区切りの絶対パスにして、. と .. を畳む */
-export function normalizePath(p: string): string {
+function normalizePath(p: string): string {
   const out: string[] = [];
   for (const part of p.split('/')) {
     if (!part || part === '.') continue;
@@ -38,7 +38,7 @@ export function normalizePath(p: string): string {
 }
 
 /** base（絶対パス）から p を数えた絶対パス */
-export const joinPath = (base: string, p: string): string => normalizePath(p.startsWith('/') ? p : `${base}/${p}`);
+const joinPath = (base: string, p: string): string => normalizePath(p.startsWith('/') ? p : `${base}/${p}`);
 
 /** データの置き場所からの相対パス。範囲の外・見せない場所なら undefined */
 export function dataRel(abs: string): string | undefined {
@@ -52,6 +52,12 @@ export function dataRel(abs: string): string | undefined {
   if (roots!.hidden.includes(rel.split('/')[0])) return undefined;
   return rel;
 }
+
+/** 相対パスの親（'' はデータの置き場所そのもの） */
+export const parentRel = (rel: string): string => rel.split('/').slice(0, -1).join('/');
+
+/** 相対パスの中の name */
+export const childRel = (rel: string, name: string): string => (rel ? `${rel}/${name}` : name);
 
 /** 相対パス → 絶対パス */
 export const dataAbs = (rel: string): string => (rel ? joinPath(fileRoot(), rel) : normalizePath(fileRoot()));
@@ -87,8 +93,8 @@ export const fileRawUrl = (rel: string): string => withToken(`/api/fs/raw?path=$
 /** そのセッションの相対パスを数える場所（作業ディレクトリ。メインとエージェントはワークスペース） */
 export const sessionBase = (sessionId: string | undefined): string | undefined => (sessionId ? roots?.bases.get(sessionId) : undefined);
 
-/** marked が %xx にした書き方を、元のパスに戻す */
-const decoded = (s: string): string => {
+/** marked が %xx にした書き方を、元のパスに戻す（日本語や空白は %xx になる） */
+export const decoded = (s: string): string => {
   try {
     return decodeURI(s);
   } catch {
@@ -97,7 +103,7 @@ const decoded = (s: string): string => {
 };
 
 /** リンク・画像の書き方を、ファイルの絶対パスに直す。URL（http: など）・ページ内リンクは undefined */
-export function hrefPath(href: string, base: string | undefined): string | undefined {
+function hrefPath(href: string, base: string | undefined): string | undefined {
   const h = href.trim();
   if (!h || h.startsWith('#') || h.startsWith('?') || h.startsWith('//')) return undefined;
   let p: string;

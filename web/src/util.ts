@@ -115,6 +115,16 @@ export function usageLevel(percent: number): '' | 'warn' | 'hot' {
   return percent >= 90 ? 'hot' : percent >= 75 ? 'warn' : '';
 }
 
+/** 結果の種類のバッジの色 */
+export function resultBadge(kind: string): string {
+  return kind === 'question' ? 'badge-accent' : kind === 'done' ? 'badge-ok' : 'badge-info';
+}
+
+/** Markdown の文の、中身のある最初の行（見出し・箇条書きの印と強調の記号を外す）。一覧の1行に出すため */
+export function plainFirstLine(text: string): string {
+  return (text.split('\n').find((l) => l.trim()) ?? '').replace(/^\s*(#+|[-*>]|\d+\.)\s+/, '').replace(/[`*_]/g, '');
+}
+
 /** メインかエージェントの画面での名前と行き先（メインは #/、エージェントは #/agents/<ID>）。どちらでもなければ undefined */
 export function leadOf(state: AppState, id: string | undefined): { name: string; href: string; main: boolean } | undefined {
   if (!id) return undefined;

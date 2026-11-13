@@ -4,13 +4,11 @@ import { EFFORT_LABEL, EFFORT_LEVELS, type EffortLevel } from '../../../shared/t
 export function EffortPicker({
   value,
   onChange,
-  disabled,
   className = 'tool-select',
   id,
 }: {
   value?: EffortLevel;
   onChange: (v: EffortLevel | null) => void;
-  disabled?: boolean;
   /** 入力欄のツールバー以外（フォーム）に置くときは select など */
   className?: string;
   id?: string;
@@ -20,7 +18,6 @@ export function EffortPicker({
       id={id}
       className={className}
       value={value ?? ''}
-      disabled={disabled}
       onChange={(e) => onChange((e.target.value || null) as EffortLevel | null)}
       aria-label="エフォート"
       title="エフォート（Claude のみ有効）"

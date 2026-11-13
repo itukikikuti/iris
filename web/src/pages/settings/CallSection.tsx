@@ -136,7 +136,7 @@ export function CallSection() {
                     削除
                   </button>
                 )}
-                <SavedNote show={keySaved}>保存しました</SavedNote>
+                <SavedNote show={keySaved} />
               </div>
             </div>
           </div>

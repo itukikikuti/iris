@@ -66,7 +66,8 @@ export type Item =
   | { kind: 'note'; text: string; tone?: 'divider' | 'warn' }
   | { kind: 'result'; turn: number; ev: StreamEvent; model?: string };
 
-const AGENT_TOOLS = new Set(['Agent', 'Task']);
+/** サブエージェントを動かす道具 */
+export const AGENT_TOOLS = new Set(['Agent', 'Task']);
 
 function blockText(content: unknown): string {
   if (typeof content === 'string') return content;

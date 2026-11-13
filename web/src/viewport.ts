@@ -8,7 +8,7 @@
 
 import { useSyncExternalStore } from 'react';
 
-export interface AppViewport {
+interface AppViewport {
   /** 画面の幅 */
   w: number;
   /** 見えている範囲の高さ */

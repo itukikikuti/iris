@@ -35,7 +35,7 @@ export function contentText(content: unknown): string {
  * 道具の結果の中身のかたまりが画像なら、その src。
  * 動いている間に届くものは base64、記録から読んだものはサーバーが画像の URL（source.type: 'url'。/api/ の下）に置き換えている
  */
-export function contentImageSrc(c: any): string | undefined {
+function contentImageSrc(c: any): string | undefined {
   if (c?.type !== 'image') return undefined;
   const src = c.source;
   if (src?.type === 'base64' && typeof src.data === 'string') return `data:${src.media_type};base64,${src.data}`;
@@ -43,9 +43,14 @@ export function contentImageSrc(c: any): string | undefined {
   return undefined;
 }
 
+/** 道具の結果に入っている画像の src */
+export function contentImages(content: unknown): string[] {
+  if (!Array.isArray(content)) return [];
+  return content.map(contentImageSrc).filter((s): s is string => !!s);
+}
+
 export function ContentImages({ content }: { content: unknown }) {
-  if (!Array.isArray(content)) return null;
-  const images = content.map(contentImageSrc).filter((s): s is string => !!s);
+  const images = contentImages(content);
   if (!images.length) return null;
   return (
     <div className="images">

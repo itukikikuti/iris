@@ -3,15 +3,13 @@
 
 import { useEffect, useId, useRef, useSyncExternalStore, type ReactNode } from 'react';
 
-export interface ConfirmOptions {
+interface ConfirmOptions {
   /** 例: 「デバイス「pc」を削除しますか？」 */
   title: string;
   /** 1 文の補足。例: 「この操作は取り消せません。」 */
   body?: ReactNode;
   /** 実行ボタン。例: 「削除」。省略時は「OK」 */
   confirmLabel?: string;
-  /** 省略時は「キャンセル」 */
-  cancelLabel?: string;
   /** 削除など取り消せない操作なら true（実行ボタンが赤くなる） */
   danger?: boolean;
   /** お知らせだけ（ボタンは 1 つ）。alertDialog が使う */
@@ -35,8 +33,8 @@ export function confirmDialog(options: ConfirmOptions): Promise<boolean> {
 }
 
 /** window.alert の代わり（失敗のお知らせなど）。閉じるボタンだけ */
-export function alertDialog(options: { title: string; body?: ReactNode; closeLabel?: string }): Promise<void> {
-  return confirmDialog({ title: options.title, body: options.body, confirmLabel: options.closeLabel ?? '閉じる', notice: true }).then(() => undefined);
+export function alertDialog(options: { title: string; body?: ReactNode }): Promise<void> {
+  return confirmDialog({ ...options, confirmLabel: '閉じる', notice: true }).then(() => undefined);
 }
 
 function settle(ok: boolean) {
@@ -106,7 +104,7 @@ function ConfirmModal({ dialog }: { dialog: Pending }) {
         <div className="modal-actions">
           {!dialog.notice && (
             <button ref={cancelRef} type="button" className="btn btn-secondary" onClick={() => settle(false)}>
-              {dialog.cancelLabel ?? 'キャンセル'}
+              キャンセル
             </button>
           )}
           <button

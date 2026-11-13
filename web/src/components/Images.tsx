@@ -4,7 +4,7 @@
 
 import { createContext, useContext, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { ExternalLink, X } from 'lucide-react';
-import { withToken } from '../files.ts';
+import { decoded, withToken } from '../files.ts';
 
 /** いま表示しているメッセージのセッション（画像の相対パス・絶対パスを、このセッションの画像として読む） */
 export const ImageScope = createContext<string | undefined>(undefined);
@@ -26,14 +26,7 @@ const isDirectSrc = (src: string): boolean => /^(?:https?:|data:|blob:|\/\/|\/ap
 /** Markdown の画像の src を、セッションの画像の URL に直す。直せない・直す必要が無ければそのまま */
 export function scopedImageSrc(src: string, scope: string | undefined): string {
   if (!scope || !src || isDirectSrc(src)) return src;
-  let p = src;
-  try {
-    // marked は URL として書き直す（日本語や空白は %xx になる）ので、元のパスに戻す
-    p = decodeURI(src);
-  } catch {
-    // そのまま
-  }
-  return sessionImageUrl(scope, p);
+  return sessionImageUrl(scope, decoded(src));
 }
 
 const MD_IMAGE = /!\[([^\]]*)\]\(\s*(?:<([^>\n]+)>|([^)\s]+))(?:\s+"[^"\n]*")?\s*\)/g;

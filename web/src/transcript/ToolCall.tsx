@@ -27,12 +27,12 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import { RESULT_LABEL, type ResultKind } from '../../../shared/types.ts';
-import type { Item, ToolCall, ToolInput } from './build.ts';
+import { AGENT_TOOLS, type Item, type ToolCall, type ToolInput } from './build.ts';
 import { Diff } from '../components/Diff.tsx';
-import { ContentImages, Output, contentImageSrc, contentText } from '../components/Output.tsx';
+import { ContentImages, Output, contentImages, contentText } from '../components/Output.tsx';
 import { Markdown } from '../components/Markdown.tsx';
 import { ZoomImage, sessionImageUrl, useImageScope } from '../components/Images.tsx';
-import { cx, dateTime, langFromPath, shortPath } from '../util.ts';
+import { cx, dateTime, langFromPath, resultBadge, shortPath } from '../util.ts';
 
 interface Desc {
   icon: LucideIcon;
@@ -72,9 +72,9 @@ const firstString = (i: ToolInput | null | undefined): string | undefined => {
   return v as string | undefined;
 };
 
-const isAgent = (c: ToolCall) => c.name === 'Agent' || c.name === 'Task';
+const isAgent = (c: ToolCall) => AGENT_TOOLS.has(c.name);
 
-export function describe(call: ToolCall): Desc {
+function describe(call: ToolCall): Desc {
   const i = call.input ?? {};
   const mcp = call.name.match(/^mcp__(.+?)__(.+)$/);
   if (mcp) {
@@ -184,7 +184,7 @@ function InlineImages({ call }: { call: ToolCall }) {
   const scope = useImageScope();
   let srcs: string[] = [];
   if (call.name === 'image_gen' && typeof call.input?.path === 'string' && scope) srcs = [sessionImageUrl(scope, call.input.path)];
-  else if (call.name === 'Read' && call.result && !call.result.isError) srcs = base64Images(call.result.content);
+  else if (call.name === 'Read' && call.result && !call.result.isError) srcs = contentImages(call.result.content);
   if (!srcs.length) return null;
   const alt = call.name === 'image_gen' ? String(call.input?.prompt ?? '生成した画像') : String(call.input?.file_path ?? '').split('/').pop() ?? '';
   return (
@@ -194,12 +194,6 @@ function InlineImages({ call }: { call: ToolCall }) {
       ))}
     </div>
   );
-}
-
-/** 道具の結果に入っている画像（base64。記録から読んだものは、サーバーが画像の URL に置き換えている） */
-function base64Images(content: unknown): string[] {
-  if (!Array.isArray(content)) return [];
-  return content.map(contentImageSrc).filter((s): s is string => !!s);
 }
 
 function Detail({ call, live, renderItems }: { call: ToolCall; live: boolean; renderItems: (items: Item[], live: boolean) => ReactNode }) {
@@ -338,10 +332,6 @@ function HeadDetail({ name, input, resultText, isError }: { name: string; input:
       {resultText && <div className={cx('head-result', isError && 'is-error')}>{resultText}</div>}
     </div>
   );
-}
-
-export function resultBadge(kind: string): string {
-  return kind === 'question' ? 'badge-accent' : kind === 'done' ? 'badge-ok' : 'badge-info';
 }
 
 function TodoCard({ todos }: { todos: { content: string; status: string; activeForm?: string }[] }) {

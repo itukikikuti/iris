@@ -1,7 +1,7 @@
 import { useMemo } from 'react';
 import { diffLines } from 'diff';
 
-export interface Hunk {
+interface Hunk {
   oldStart: number;
   newStart: number;
   lines: string[];

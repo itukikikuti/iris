@@ -7,7 +7,7 @@ import { UnauthorizedError, uploadFile } from '../api.ts';
 import { openLightbox } from './Images.tsx';
 
 /** 添付したファイル。画像なら、手元のファイルから作ったサムネイルの URL を持つ */
-export interface Attached extends UploadedFile {
+interface Attached extends UploadedFile {
   preview?: string;
 }
 

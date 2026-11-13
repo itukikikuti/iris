@@ -17,13 +17,13 @@ export function useFlash(ms = 2400): [boolean, () => void] {
   return [on, flash];
 }
 
-export function SavedNote({ show, children = '保存しました' }: { show: boolean; children?: ReactNode }) {
+export function SavedNote({ show }: { show: boolean }) {
   return (
     <span className={cx('saved-note', show && 'show')} role="status" aria-live="polite">
       {show && (
         <>
           <Check size={14} />
-          {children}
+          保存しました
         </>
       )}
     </span>
@@ -86,5 +86,3 @@ export function Disclosure({ summary, children, defaultOpen, className }: { summ
   );
 }
 
-
-export { MoreMenu, type MenuItem } from '../../components/Menu.tsx';

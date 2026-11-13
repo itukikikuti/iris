@@ -5,7 +5,8 @@ import type { AppState, Device, DeviceOs, PluginInfo } from '../../../shared/typ
 import { api } from '../api.ts';
 import { confirmDialog } from '../components/Dialog.tsx';
 import { ago, cx } from '../util.ts';
-import { CodeBlock, Disclosure, ErrorCallout, MoreMenu, type MenuItem } from './settings/common.tsx';
+import { MoreMenu, type MenuItem } from '../components/Menu.tsx';
+import { CodeBlock, Disclosure, ErrorCallout } from './settings/common.tsx';
 
 /** 追加したデバイス。メインが作るセッションを、そのデバイスの上で動かせる */
 export function DevicesSection({ state }: { state: AppState }) {

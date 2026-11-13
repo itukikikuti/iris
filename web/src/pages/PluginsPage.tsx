@@ -89,12 +89,9 @@ function statusOf(p: PluginInfo): { cls: string; label: string } {
     return p.loggedIn ? { cls: 'badge-ok', label: 'ログイン済み' } : { cls: 'badge-err', label: '再ログインが必要' };
   }
   // 画面からログインできないもの（キーを貼るだけ）は「設定済み / 未設定」
-  if (!p.login.start) {
-    if (p.loggedIn) return { cls: 'badge-ok', label: '設定済み' };
-    return p.login.optional ? { cls: 'badge-ok', label: '利用可能' } : { cls: 'badge-warn', label: '未設定' };
-  }
-  if (p.loggedIn) return { cls: 'badge-ok', label: 'ログイン済み' };
-  return p.login.optional ? { cls: 'badge-ok', label: '利用可能' } : { cls: 'badge-warn', label: '未ログイン' };
+  if (p.loggedIn) return { cls: 'badge-ok', label: p.login.start ? 'ログイン済み' : '設定済み' };
+  if (p.login.optional) return { cls: 'badge-ok', label: '利用可能' };
+  return { cls: 'badge-warn', label: p.login.start ? '未ログイン' : '未設定' };
 }
 
 function useToggle(p: PluginInfo) {

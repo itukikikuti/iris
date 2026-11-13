@@ -20,8 +20,8 @@ import {
   RotateCw,
 } from 'lucide-react';
 import { api, onReconnect, onServerEvent } from '../api.ts';
-import { dataRel, filesRoute, formatBytes } from '../files.ts';
-import { FileView, entryIcon } from '../pages/FilesPage.tsx';
+import { childRel, dataRel, filesRoute, formatBytes, parentRel } from '../files.ts';
+import { EntryCells, FileView } from '../pages/FilesPage.tsx';
 import { ago, cx, dateTime, loadPref, savePref } from '../util.ts';
 import { useAppViewport } from '../viewport.ts';
 
@@ -75,7 +75,7 @@ export function useWorkspacePanel() {
   return { docked, open, setOpen, toggle: () => setOpen(!open) };
 }
 
-export type WorkspacePanelState = ReturnType<typeof useWorkspacePanel>;
+type WorkspacePanelState = ReturnType<typeof useWorkspacePanel>;
 
 /** 見出しの開閉ボタン */
 export function WorkspaceToggle({ panel }: { panel: WorkspacePanelState }) {
@@ -208,9 +208,6 @@ function Resizer({ docked, size, min, max, set }: { docked: boolean; size: numbe
   );
 }
 
-const join = (a: string, b: string): string => (a ? `${a}/${b}` : b);
-const parentOf = (rel: string): string => rel.split('/').slice(0, -1).join('/');
-
 export function WorkspacePanel({
   panel,
   sessionId,
@@ -231,7 +228,7 @@ export function WorkspacePanel({
   const root = cwd ? dataRel(cwd) : undefined;
   // ワークスペースの中の場所（'' がワークスペースそのもの）
   const [sub, setSub] = useState('');
-  const rel = root === undefined ? undefined : join(root, sub);
+  const rel = root === undefined ? undefined : childRel(root, sub);
   const { docked, open, setOpen } = panel;
   const size = usePanelSize(docked);
 
@@ -352,19 +349,8 @@ export function WorkspacePanel({
       <>
         <div className="card card-flush files-list ws-list">
           {entries.map((e) => (
-            <button type="button" key={e.name} className={cx('list-row', 'files-row', e.dir && 'is-dir')} onClick={() => setSub(join(sub, e.name))}>
-              <span className="list-row-icon" aria-hidden="true">
-                {entryIcon(e)}
-              </span>
-              <span className="list-row-main">
-                <span className="list-row-title">{e.name}</span>
-              </span>
-              <span className="files-row-side">
-                {!e.dir && <span className="num">{formatBytes(e.size)}</span>}
-                <time dateTime={e.mtime} title={dateTime(e.mtime)}>
-                  {ago(e.mtime)}
-                </time>
-              </span>
+            <button type="button" key={e.name} className={cx('list-row', 'files-row', e.dir && 'is-dir')} onClick={() => setSub(childRel(sub, e.name))}>
+              <EntryCells e={e} />
             </button>
           ))}
         </div>
@@ -417,7 +403,7 @@ export function WorkspacePanel({
             className="btn btn-ghost btn-icon btn-sm ws-up"
             aria-label="上のフォルダ"
             title="上のフォルダ"
-            onClick={() => setSub(parentOf(sub))}
+            onClick={() => setSub(parentRel(sub))}
           >
             <ArrowUp size={16} />
           </button>

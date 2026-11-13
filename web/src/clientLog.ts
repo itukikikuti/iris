@@ -1,6 +1,6 @@
 // 通話の調査用：画面で起きたことをサーバーの記録（call-debug.log）にも送る
 
-import { getToken } from './api.ts';
+import { authHeaders } from './api.ts';
 
 type Listener = (line: string) => void;
 const listeners = new Set<Listener>();
@@ -13,10 +13,9 @@ export function onClientLog(fn: Listener): () => void {
 export function clog(msg: string): void {
   const line = `${new Date().toLocaleTimeString('ja-JP')} ${msg}`;
   listeners.forEach((fn) => fn(line));
-  const token = getToken();
   void fetch('/api/call/log', {
     method: 'POST',
-    headers: { 'content-type': 'application/json', ...(token ? { 'x-iris-token': token } : {}) },
+    headers: { 'content-type': 'application/json', ...authHeaders() },
     body: JSON.stringify({ line: `${line} | ${navigator.userAgent}` }),
     keepalive: true,
   }).catch(() => {});

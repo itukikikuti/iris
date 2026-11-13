@@ -17,18 +17,12 @@ import { api } from '../api.ts';
 import { AttachButton, AttachChips, useAttachments } from '../components/Attachments.tsx';
 import { Markdown } from '../components/Markdown.tsx';
 import { useSendKey } from '../components/sendKey.ts';
-import { ago, cx, dateTime } from '../util.ts';
+import { ago, cx, dateTime, resultBadge } from '../util.ts';
 
 const KIND_ICON: Record<ResultKind, typeof ListTodo> = {
   question: MessageCircleQuestion,
   done: CircleCheck,
   progress: Hourglass,
-};
-
-const KIND_BADGE: Record<ResultKind, string> = {
-  question: 'badge-accent',
-  done: 'badge-ok',
-  progress: 'badge-info',
 };
 
 /** テキスト欄を中身に合わせて伸ばす（幅が変わったときも測り直す） */
@@ -282,7 +276,7 @@ function ResultCard({ result, session }: { result: SessionResult; session: Sessi
   return (
     <article className={cx('task-card', `kind-${result.kind}`, needsReply && 'needs-action', result.seen && 'seen')}>
       <div className="task-head">
-        <span className={cx('badge', KIND_BADGE[result.kind])}>
+        <span className={cx('badge', resultBadge(result.kind))}>
           <Icon size={12} aria-hidden="true" />
           {RESULT_LABEL[result.kind]}
         </span>
