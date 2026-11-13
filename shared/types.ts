@@ -97,7 +97,7 @@ export interface Todo {
 }
 
 /** start_session と、作業セッションへの send_to_session で、人へ許可を求める文（request）の上限（字数。コードポイントで数える）。超えたら・空なら許可待ちにせず、自動で拒否する */
-export const APPROVAL_REQUEST_MAX = 140;
+export const APPROVAL_REQUEST_MAX = 300;
 
 /** pending=許可待ち / approved=許可して作った・送った / rejected=拒否 / auto-rejected=許可を求める文が長すぎる・空で自動で拒否 / failed=許可したが作れなかった・送れなかった */
 export type ApprovalStatus = 'pending' | 'approved' | 'rejected' | 'auto-rejected' | 'failed';

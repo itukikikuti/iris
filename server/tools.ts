@@ -91,7 +91,7 @@ export function createMainTools(app: App, sessionId: string) {
     const now = nowIso();
     const ap = store.addApproval({ ...a, id: shortId(), sessionId, status: bad ? 'auto-rejected' : 'pending', createdAt: now, ...(bad ? { closedAt: now } : {}) });
     if (bad) {
-      const why = len ? `許可を求める文が長すぎます（${len}字。上限${APPROVAL_REQUEST_MAX}字）。要点を簡潔にまとめて出し直してください` : '許可を求める文が空です。何を、なぜ頼むかを書いて出し直してください';
+      const why = len ? `許可を求める文が長すぎます（${len}字。上限${APPROVAL_REQUEST_MAX}字）。${APPROVAL_REQUEST_MAX}字以内にして出し直してください` : '許可を求める文が空です。何を、なぜ頼むかを書いて出し直してください';
       return fail(`${why}（approval_id=${ap.id}）`);
     }
     return text(`許可待ちにした（approval_id=${ap.id}、${okText}`);
@@ -120,7 +120,7 @@ export function createMainTools(app: App, sessionId: string) {
           `セッションは device で指した機器の上で動き、その機器を操作する。使える機器:\n${devices}`,
         {
           prompt: z.string().describe('そのセッションに渡す指示'),
-          request: z.string().describe('人へ許可を求める文（何を、なぜ頼むか）'),
+          request: z.string().describe(`人へ許可を求める文（何を、なぜ頼むか。${APPROVAL_REQUEST_MAX}字以内）`),
           title: z.string().optional().describe('題名'),
           device: z.string().optional().describe(`動かす機器の名前（省略すると ${IRIS_DEVICE_ID}）`),
           cwd: z.string().optional().describe(`作業フォルダ（絶対パス。機器を指したときはその機器の上のパス。省略時は機器の既定、iris 自身なら ${config.defaultCwd}）`),
@@ -140,7 +140,7 @@ export function createMainTools(app: App, sessionId: string) {
         '別のセッションにメッセージを送る。自分が作ったセッションのほか、ほかのメインやエージェント、それらが作ったセッションにも送れる（最近のセッションは list_sessions で分かる）。相手が作業中なら、区切りがついたときに届く。\n\n' +
           `作業セッション宛ては、すぐには送られず、人の許可を待つ。「許可待ち」が返ったら、そのままターンを終える（同じ依頼で呼び直さない）。\n\n` +
           `メインとエージェント:\n${leadLines(app, sessionId)}`,
-        { session_id: z.string().describe('セッションID'), message: z.string().describe('メッセージ'), request: z.string().optional().describe('人へ許可を求める文（何を、なぜ頼むか）。作業セッション宛てでは必須') },
+        { session_id: z.string().describe('セッションID'), message: z.string().describe('メッセージ'), request: z.string().optional().describe(`人へ許可を求める文（何を、なぜ頼むか。${APPROVAL_REQUEST_MAX}字以内）。作業セッション宛てでは必須`) },
         guard(async (a) => {
           const target = store.session(a.session_id);
           if (!target) return fail(`セッションが見つからない: ${a.session_id}`);
