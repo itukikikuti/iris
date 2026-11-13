@@ -963,6 +963,11 @@ pre.json {
   margin-left: auto;
 }
 
+.approval-to {
+  min-width: 0;
+  color: var(--text);
+}
+
 .approval-title {
   font-weight: 600;
 }

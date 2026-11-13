@@ -353,7 +353,7 @@ export function settleApproval(app: App, id: string, approve: boolean): Approval
   if (!requester) throw new Error('依頼したセッションが見つかりません');
   const send = a.kind === 'send';
   const what = send ? `「${a.title}」への送信` : `セッション「${a.title}」の作成`;
-  const tell = (t: string) => runner.send(requester.id, { text: `【${what}】${t}（approval_id=${a.id}）`, source: 'approval', at: nowIso() });
+  const tell = (t: string) => runner.send(requester.id, { text: `【${what}】${t}`, source: 'approval', at: nowIso() });
   // 届けてから決着にする（届けられなかったときに、許可待ちのまま残るように）
   if (!approve) {
     tell('拒否された。');
@@ -368,7 +368,7 @@ export function settleApproval(app: App, id: string, approve: boolean): Approval
     return store.updateApproval(id, { status: 'approved', closedAt: nowIso(), createdSessionId: s.id });
   } catch (e) {
     const error = (e as Error).message;
-    tell(`失敗した: ${error}`);
+    tell(error);
     return store.updateApproval(id, { status: 'failed', closedAt: nowIso(), error });
   }
 }

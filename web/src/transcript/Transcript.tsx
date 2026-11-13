@@ -190,7 +190,6 @@ function ApprovalCard({ approval: a, device, model, prompt }: { approval: Omit<A
   const [err, setErr] = useState('');
   const [badge, label] = APPROVAL_BADGE[a.status];
   const send = a.kind === 'send';
-  const link = send ? a.targetId : a.createdSessionId;
   const settle = async (approve: boolean) => {
     setBusy(approve ? 'approve' : 'reject');
     setErr('');
@@ -206,10 +205,16 @@ function ApprovalCard({ approval: a, device, model, prompt }: { approval: Omit<A
     <div className={cx('approval-card', a.status === 'pending' && 'is-pending')}>
       <div className="approval-head">
         {send ? <Send size={15} aria-hidden="true" /> : <MessageSquarePlus size={15} aria-hidden="true" />}
-        <span>{send ? '送信' : 'セッション作成'}</span>
+        {send ? (
+          <span className="approval-to">
+            「<a href={`#/sessions/${a.targetId}`}>{a.title}</a>」へ送信
+          </span>
+        ) : (
+          <span>セッション作成</span>
+        )}
         <span className={cx('badge', badge)}>{label}</span>
       </div>
-      <div className="approval-title">{link ? <a href={`#/sessions/${link}`}>{a.title}</a> : a.title}</div>
+      {!send && <div className="approval-title">{a.createdSessionId ? <a href={`#/sessions/${a.createdSessionId}`}>{a.title}</a> : a.title}</div>}
       {!send && (
         <div className="approval-meta">
           <span title="デバイス">
