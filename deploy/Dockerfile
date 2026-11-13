@@ -4,12 +4,13 @@
 #
 # 入っているもの:
 #   node（本体）・git（セッションの作業とコミット）・gh（GitHub への push や PR）・openssh-client（機器の上でセッションを動かす）・tini（子の後始末）
-#   Claude Code は本体の依存（@anthropic-ai/claude-agent-sdk）に同梱されている
+#   procps（Claude Code が、止めるときに自分の起こしたシェルを ps で探して片づける）
+#   Claude Code は本体の依存（@anthropic-ai/claude-code）に同梱されている
 
 FROM node:24-bookworm-slim
 
 RUN apt-get update \
-  && apt-get install -y --no-install-recommends git openssh-client ca-certificates curl ripgrep tini \
+  && apt-get install -y --no-install-recommends git openssh-client ca-certificates curl ripgrep tini procps \
   && rm -rf /var/lib/apt/lists/*
 
 # GitHub CLI（公式の apt の置き場所から）。ログインは入れ物の外に残す（GH_CONFIG_DIR。docker-compose.yml）

@@ -1,9 +1,10 @@
 // iris の道具と hook を、HTTP で出す入り口（127.0.0.1 だけで待つ）。
-// Claude Code には道具を SDK の中で直接渡せるが、Codex には MCP の設定（URL）で渡すしかないので、ここで出す。
-// Codex の hook は「外のコマンド」なので、そのコマンド（codex-hook.mjs）がここへ問い合わせて答えをもらう。
+// 頭（Claude Code・Codex など）には、道具を MCP の設定（URL）で渡すので、ここで出す。
+// Codex の hook は「外のコマンド」なので、そのコマンド（hook.mjs）がここへ問い合わせて答えをもらう。
+// Claude Code の hook は HTTP の hook で、hook の入力をそのまま送ってきて、Claude Code の形の答えを待つ（ここで直す）。
 //
 //   POST /mcp/<鍵>        … そのターンの iris の道具（MCP、状態を持たない形）
-//   POST /hook/<鍵>/<名>  … そのターンの hook（stop・toolUse）。中身は頭によらない形（HookBody）
+//   POST /hook/<鍵>/<名>  … そのターンの hook（stop・toolUse）。中身は頭によらない形（HookBody）か、Claude Code の hook の入力
 // 鍵はターンごとに作り、ターンが終わったら捨てる。鍵を知らないものは何もできない。
 
 import crypto from 'node:crypto';
@@ -24,6 +25,24 @@ export type HookBody = Record<string, unknown> | null;
 /** hook の答え */
 export interface HookAnswer {
   reason?: string;
+}
+
+/**
+ * Claude Code の HTTP の hook（入力に hook_event_name がある）なら、頭によらない形に直したものと、答えを Claude Code の形に直す手を返す。
+ * 止めない・断らないときは空の答え（Claude Code はそのまま続ける）
+ */
+function claudeHook(body: unknown): { body: HookBody; answer: (a: HookAnswer) => object } | undefined {
+  const b = body && typeof body === 'object' ? (body as Record<string, unknown>) : undefined;
+  if (b?.hook_event_name === 'Stop') {
+    return { body: { stopHookActive: !!b.stop_hook_active }, answer: (a) => (a.reason ? { decision: 'block', reason: a.reason } : {}) };
+  }
+  if (b?.hook_event_name === 'PreToolUse') {
+    return {
+      body: { tool: String(b.tool_name ?? ''), input: b.tool_input },
+      answer: (a) => (a.reason ? { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: a.reason } } : {}),
+    };
+  }
+  return undefined;
 }
 
 /** 本文の上限（道具の引数は大きめになることがあるので、ゆとりをもたせる） */
@@ -127,13 +146,14 @@ export class McpHttp {
 
     if (m[1] === 'hook') {
       const fn = e.hooks?.[m[3] ?? ''];
+      const claude = claudeHook(body);
       const out = fn
-        ? await Promise.resolve(fn(body as HookBody)).catch((err: Error) => {
+        ? await Promise.resolve(fn(claude ? claude.body : (body as HookBody))).catch((err: Error) => {
             console.error(`[iris] hook「${m[3]}」で失敗した: ${err.message}`);
             return {};
           })
         : {};
-      res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(out ?? {}));
+      res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(claude ? claude.answer(out ?? {}) : (out ?? {})));
       return;
     }
 

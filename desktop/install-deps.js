@@ -10,7 +10,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 /** これが入っていなければ「まだ」とみなす */
-export const NEEDED = ['hono', '@anthropic-ai/claude-agent-sdk', 'zod'];
+export const NEEDED = ['hono', '@anthropic-ai/claude-code', 'zod'];
 
 /** 入っていない依存の名前を返す（空なら入っている） */
 export function missingDeps(appRoot) {

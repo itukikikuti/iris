@@ -1,29 +1,33 @@
-// iris のプラグイン：Claude（Claude Code・Claude Agent SDK）。
+// iris のプラグイン：Claude（Claude Code）。
 // Claude のモデルを動かす。メインはいつもこのプラグインが受け持つ。
 //   メイン … 標準の道具は Web とファイル（専用フォルダの中だけ。iris の hook が見る）。利用者の設定は読ませない
 //   作ったセッション … 制限なし。Stop hook で結果を必ず1件出させる。機器の上でも動かせる（SSH 越しに Claude Code を起こす）
+// 1ターンごとに `claude -p` を1つ起こし、頼みを標準入力で渡す。出来事（stream-json）を1行ずつ読んでそのまま返し、
+// 区切り（result）が来たらターンを終える（Claude Code が自分で終わらなければ止める。バックグラウンドの作業も一緒に止まる）。
+//   - iris の道具は MCP の設定（HTTP の URL）で渡す
+//   - hook（メインの PreToolUse・作ったセッションの Stop）は HTTP の hook で、iris の hook の入り口に聞かせる。
+//     圧縮の指示（PreCompact）は、指示を書いたファイルをそのまま出すコマンドの hook
+//   - 機器の上では、iris の入り口へ SSH の逆向きの転送で届かせる（機器の側のポートは先に決めて、URL を引数に書く）
 // Ollama のモデル（種類 ollama）は、そのターンだけ、Claude Code を Ollama の Anthropic 互換の口へ向けて起こす
 //   （ANTHROPIC_BASE_URL と ANTHROPIC_AUTH_TOKEN=ollama）
 // アカウントは複数持てる（Orca と同じ形。accounts.ts）。使うアカウントのフォルダに CLAUDE_CONFIG_DIR を向けて起こす。
 //   ログインは画面から `claude auth login`（login.ts）か、`claude setup-token` で作ったトークンを貼る（機器に配れるのはトークンだけ）
 
+import { spawn } from 'node:child_process';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
+import { createInterface } from 'node:readline';
 import { createRequire } from 'node:module';
-import { query, type Options, type PreToolUseHookInput, type SDKMessage, type SDKResultMessage, type SDKUserMessage, type StopHookInput } from '@anthropic-ai/claude-agent-sdk';
-import type { IrisHost, IrisPlugin, PluginTurn } from '../../shared/plugin.ts';
+import type { HeadEvent, IrisHost, IrisPlugin, PluginTurn, SpawnedProgram } from '../../shared/plugin.ts';
 import type { Device } from '../../shared/types.ts';
 import { accountEnv, addTokenAccount, configDir, migrateLegacyToken, prepareProfile, readToken, refreshAccountUsage, store } from './accounts.ts';
 import { ClaudeLogin, bundledClaude } from './login.ts';
 
-/** SDK が同梱している Claude Code の版。機器の上もこれに揃える（やり取りの形が版で変わることがあるため） */
+/** 同梱の Claude Code の版。機器の上もこれに揃える（やり取りの形が版で変わることがあるため） */
 const BUNDLED_VERSION: string = (() => {
   try {
-    // package.json は exports に無いので、本体の場所から上へたどって読む
-    let dir = path.dirname(createRequire(import.meta.url).resolve('@anthropic-ai/claude-agent-sdk'));
-    while (!fs.existsSync(path.join(dir, 'package.json')) && path.dirname(dir) !== dir) dir = path.dirname(dir);
-    return JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8')).claudeCodeVersion ?? '';
+    return createRequire(import.meta.url)('@anthropic-ai/claude-code/package.json').version ?? '';
   } catch {
     return '';
   }
@@ -35,13 +39,20 @@ const MAIN_TOOLS = ['WebSearch', 'WebFetch', 'Read', 'Write', 'Edit', 'Grep', 'G
 /** 画面の無い実行では使えない（またはこの仕組みの道具と役割が重なる）標準の道具 */
 const DISALLOWED_TOOLS = ['AskUserQuestion', 'EnterPlanMode', 'ExitPlanMode', 'CronCreate', 'CronDelete', 'CronList', 'ScheduleWakeup', 'PushNotification', 'RemoteTrigger'];
 
+/** 作ったセッションに足す約束（区切りのあとで止めるので、バックグラウンドの作業を残したまま終えないように） */
+const WORK_NOTE = '- ターンを終えると、そのターンにバックグラウンドで動かしていた作業（Bash・サブエージェントなど）は止まる。その結果が要るなら、終わるのを待ってからターンを終える。\n';
+
 /**
- * 区切りのあと、バックグラウンドの作業が残ったまま何も起きないときに、入力を開けて待つ長さ（安全弁）。
- * 入力を閉じたあとは iris の道具と hook が届かなくなるので、Bash のバックグラウンドの上限（2時間）より長くする
+ * 区切り（result）のあと、Claude Code が自分で終わるのを待つ長さ。
+ * 過ぎても動いているのは、バックグラウンドの作業の終わりを待っているときなので、止める
  */
-const BG_IDLE_MS = 150 * 60_000;
-/** バックグラウンドの作業が終わってから、その知らせで次の区切りが始まるのを待つ長さ */
-const NEXT_ROUND_MS = 60_000;
+const EXIT_GRACE_MS = 5_000;
+/** 止めて（SIGTERM）から、まだ終わらなければ強く止める（SIGKILL）までの長さ */
+const KILL_AFTER_MS = 5_000;
+/** 出力が閉じないとき（孫のプロセスが握っているなど）に、終わってから待つ長さ */
+const DRAIN_MS = 2_000;
+/** エラーの結果に添える stderr の長さ */
+const STDERR_TAIL = 4096;
 
 const DEFAULT_OLLAMA = process.env.OLLAMA_HOST || 'http://127.0.0.1:11434';
 
@@ -69,6 +80,14 @@ const DEVICE_TOKEN = '.config/iris/token';
 /** 使うアカウントで Claude Code を起こすときの環境変数 */
 const activeEnv = (host: IrisHost) => accountEnv(host, handEnv(process.env), store(host).active());
 
+/** Ollama のモデルで起こすときの環境変数（Ollama の口へ直接向ける。Anthropic のログインは渡さない） */
+const ollamaEnv = (host: IrisHost) => ({
+  ...accountEnv(host, handEnv(process.env), undefined),
+  ANTHROPIC_BASE_URL: ollamaBase(host),
+  ANTHROPIC_AUTH_TOKEN: 'ollama',
+  ANTHROPIC_API_KEY: '',
+});
+
 /** 利用者が自分で設定しうる CLAUDE_* は残す */
 const KEEP_ENV = new Set([
   'CLAUDE_CONFIG_DIR',
@@ -84,13 +103,14 @@ const KEEP_ENV = new Set([
 function handEnv(base: NodeJS.ProcessEnv): Record<string, string> {
   const env: Record<string, string> = {};
   for (const [k, v] of Object.entries(base)) {
-    const inherited = k === 'CLAUDECODE' || k === 'AI_AGENT' || (k.startsWith('CLAUDE_') && !KEEP_ENV.has(k));
+    // NODE_OPTIONS と DEBUG は Claude Code の動きを変えてしまうので渡さない
+    const inherited = k === 'CLAUDECODE' || k === 'AI_AGENT' || k === 'NODE_OPTIONS' || k === 'DEBUG' || (k.startsWith('CLAUDE_') && !KEEP_ENV.has(k));
     if (!inherited && v !== undefined) env[k] = v;
   }
   return env;
 }
 
-/** 機器へ送る環境変数。SDK や iris が足したもの（CLAUDE_・ANTHROPIC_ など）だけを送り、この機械に固有のものは送らない */
+/** 機器へ送る環境変数。iris が足したもの（CLAUDE_・ANTHROPIC_ など）だけを送り、この機械に固有のものは送らない */
 function forwardEnv(env: Record<string, string | undefined>): Record<string, string> {
   const out: Record<string, string> = {};
   const skip = new Set(['CLAUDE_CONFIG_DIR', 'CLAUDE_CODE_GIT_BASH_PATH', 'CLAUDE_CODE_EXECPATH', 'CLAUDE_CODE_OAUTH_TOKEN']);
@@ -103,97 +123,302 @@ function forwardEnv(env: Record<string, string | undefined>): Record<string, str
 
 const fallbacks = (d: Device) => [d.os === 'windows' ? '.local/bin/claude.exe' : '.local/bin/claude'];
 
-function options(t: PluginTurn, host: IrisHost): Options {
+/** 同梱の Claude Code（無ければ投げる） */
+function claudeBin(host: IrisHost): string {
+  const claude = bundledClaude(host.appDir);
+  if (!claude) throw new Error('同梱の Claude Code が見つかりません（npm ci で依存を入れ直してください）');
+  return claude;
+}
+
+/**
+ * この機械の上で Claude Code を起こす。
+ * group なら、Claude Code を新しいプロセスグループの頭にする（止めるときに、Claude Code が起こしたシェルなどもまとめて止められるように）
+ */
+const spawnLocal = (claude: string, args: string[], env: Record<string, string>, cwd?: string, group = false) =>
+  spawn(claude, args, { cwd, env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, detached: group && process.platform !== 'win32' });
+
+/** Linux で、そのプロセスの子孫（孫より先も）を /proc から集める。ほかの OS では空 */
+function descendants(root: number): number[] {
+  if (process.platform !== 'linux') return [];
+  const children = new Map<number, number[]>();
+  try {
+    for (const name of fs.readdirSync('/proc')) {
+      if (!/^\d+$/.test(name)) continue;
+      try {
+        // 「pid (名前) 状態 親 …」。名前に空白や括弧が入ることがあるので、最後の ) から読む
+        const stat = fs.readFileSync(`/proc/${name}/stat`, 'utf8');
+        const ppid = Number(stat.slice(stat.lastIndexOf(')') + 2).split(' ')[1]);
+        children.set(ppid, [...(children.get(ppid) ?? []), Number(name)]);
+      } catch {
+        // 読む間に終わったもの
+      }
+    }
+  } catch {
+    return [];
+  }
+  const out: number[] = [];
+  const queue = [root];
+  while (queue.length) for (const c of children.get(queue.shift()!) ?? []) out.push(c), queue.push(c);
+  return out;
+}
+
+/**
+ * 起こした Claude Code を、起こしたものごと止める手を作る。
+ * Claude Code は止められるとき、自分が起こしたシェルを片づけようとするが、ps が無い環境（docker の slim の入れ物など）では
+ * 片づけきれず、バックグラウンドの作業が残る。なので、プロセスグループと、止める前に集めた子孫にも送る
+ */
+function treeKiller(child: ReturnType<typeof spawnLocal>): (signal: NodeJS.Signals) => void {
+  let tree: number[] = [];
+  return (signal) => {
+    if (!child.pid || process.platform === 'win32') {
+      child.kill(signal);
+      return;
+    }
+    if (!tree.length) tree = descendants(child.pid);
+    try {
+      process.kill(-child.pid, signal);
+    } catch {
+      child.kill(signal);
+    }
+    for (const pid of tree) {
+      try {
+        process.kill(pid, signal);
+      } catch {
+        // もう終わっている
+      }
+    }
+  };
+}
+
+/**
+ * 圧縮の指示を書いたファイル（中身ごとに1つ。同じ中身なら使い回す）。
+ * 圧縮の前の hook（コマンド）が、これをそのまま出す（Claude Code は、その出力を圧縮の指示に足す）
+ */
+function compactFile(host: IrisHost, text: string): string {
+  const file = path.join(host.home, 'compact', `${crypto.createHash('sha256').update(text).digest('hex').slice(0, 16)}.md`);
+  if (!fs.existsSync(file)) {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    const tmp = `${file}.${process.pid}.tmp`;
+    fs.writeFileSync(tmp, text);
+    fs.renameSync(tmp, file);
+  }
+  return file;
+}
+
+/** ファイルの中身をそのまま出すコマンド（hook 用。node は iris を動かしているもの） */
+const catCommand = (file: string) => `'${process.execPath}' -e "process.stdout.write(require('fs').readFileSync(process.argv[1], 'utf8'))" '${file}'`;
+
+/**
+ * 1ターン分の Claude Code の引数（-p で1回だけ動いて終わる。頼みは標準入力で渡す）。
+ * base は、Claude Code から見た iris の道具と hook の入り口（機器の上なら、逆向きの転送の先）。
+ * instructions は、この仕組みの約束を渡す引数（この機械なら文そのもの、機器の上なら置いたファイル）
+ */
+function turnArgs(t: PluginTurn, host: IrisHost, base: string, instructions: string[]): string[] {
   const { session, model } = t;
   const ollama = model.kind === 'ollama';
-  const common: Options = {
-    cwd: session.cwd,
-    model: model.name || undefined,
-    ...(session.effort && !ollama ? { effort: session.effort } : {}),
-    ...(t.resumeId ? { resume: t.resumeId } : { sessionId: t.newSessionId }),
-    permissionMode: 'bypassPermissions',
-    allowDangerouslySkipPermissions: true,
-    // Claude Code 自身の自動メモリ（Markdown のメモ）とその整理は使わない
-    settings: { autoMemoryEnabled: false, autoDreamEnabled: false },
-    forwardSubagentText: true,
-    abortController: t.abort,
-    stderr: (d) => t.log(d),
-    mcpServers: { iris: { type: 'sdk', name: 'iris', instance: t.tools.server() } },
-    systemPrompt: { type: 'preset', preset: 'claude_code', append: t.instructions },
-  };
-  // Claude のモデルは使うアカウントで。Ollama のモデルは、Ollama の口へ直接向ける（Anthropic のログインは渡さない）
-  const env = ollama
-    ? { ...accountEnv(host, handEnv(process.env), undefined), ANTHROPIC_BASE_URL: ollamaBase(host), ANTHROPIC_AUTH_TOKEN: 'ollama', ANTHROPIC_API_KEY: '' }
-    : activeEnv(host);
-
-  if (session.role === 'main') {
-    fs.mkdirSync(session.cwd, { recursive: true });
-    return {
-      ...common,
-      tools: MAIN_TOOLS,
-      allowedTools: MAIN_TOOLS,
-      hooks: {
-        // 圧縮（自動・手動）のとき、要約に残すこと・忘れることを伝える（systemMessage が圧縮の指示になる）
-        ...(t.compactInstructions ? { PreCompact: [{ hooks: [async () => ({ continue: true, systemMessage: t.compactInstructions })] }] } : {}),
+  const main = session.role === 'main';
+  const at = (url: string) => `${base}${new URL(url).pathname}`;
+  const hooks = main
+    ? {
         // 専用フォルダの外を指すファイルの道具などは、iris が断る
-        PreToolUse: [
-          {
-            hooks: [
-              async (input) => {
-                // PreToolUse にだけ付けているので、届くのは PreToolUse の入力
-                const { tool_name, tool_input } = input as PreToolUseHookInput;
-                const reason = t.hooks.toolUse(String(tool_name), tool_input);
-                return reason
-                  ? { hookSpecificOutput: { hookEventName: 'PreToolUse' as const, permissionDecision: 'deny' as const, permissionDecisionReason: reason } }
-                  : { continue: true };
-              },
-            ],
-          },
-        ],
-      },
-      strictMcpConfig: true,
-      // 利用者の設定（CLAUDE.md・プラグイン・hook）は何も読ませない
-      settingSources: [],
-      env,
-    };
-  }
-  const work: Options = {
-    ...common,
-    disallowedTools: DISALLOWED_TOOLS,
-    // 1ターンに必ず1件、結果を出させる（出したかは iris が知っている）
-    hooks: {
-      Stop: [
-        {
-          hooks: [
-            async (input) => {
-              const reason = t.hooks.stop(!!(input as StopHookInput).stop_hook_active);
-              return reason ? { decision: 'block' as const, reason } : { continue: true };
-            },
-          ],
-        },
-      ],
-    },
-    settingSources: ['user', 'project', 'local'],
-    env,
+        PreToolUse: [{ hooks: [{ type: 'http', url: at(t.hooks.url('toolUse')), timeout: 30 }] }],
+        // 圧縮（自動・手動）のとき、要約に残すこと・忘れることを伝える
+        ...(t.compactInstructions ? { PreCompact: [{ hooks: [{ type: 'command', command: catCommand(compactFile(host, t.compactInstructions)), timeout: 30 }] }] } : {}),
+      }
+    : {
+        // 1ターンに必ず1件、結果を出させる（出したかは iris が知っている）
+        Stop: [{ hooks: [{ type: 'http', url: at(t.hooks.url('stop')), timeout: 30 }] }],
+      };
+  const args = [
+    '-p',
+    '--output-format', 'stream-json',
+    '--verbose',
+    // サブエージェントの中の返答も出来事として出させる（画面に出す）
+    '--forward-subagent-text',
+    ...(model.name ? ['--model', model.name] : []),
+    ...(session.effort && !ollama ? ['--effort', session.effort] : []),
+    // 新しく始めるときは、渡した ID がそのまま会話の ID になる
+    ...(t.resumeId ? ['--resume', t.resumeId] : ['--session-id', t.newSessionId]),
+    '--permission-mode', 'bypassPermissions',
+    '--allow-dangerously-skip-permissions',
+    // Claude Code 自身の自動メモリ（Markdown のメモ）とその整理は使わない。hook は利用者の設定のものに足される
+    '--settings', JSON.stringify({ autoMemoryEnabled: false, autoDreamEnabled: false, hooks }),
+    '--mcp-config', JSON.stringify({ mcpServers: { iris: { type: 'http', url: at(t.tools.url) } } }),
+    ...instructions,
+  ];
+  // 利用者の設定（CLAUDE.md・プラグイン・hook・MCP）は、メインには何も読ませない
+  if (main) args.push('--tools', MAIN_TOOLS.join(','), '--allowedTools', MAIN_TOOLS.join(','), '--strict-mcp-config', '--setting-sources', '');
+  else args.push('--disallowedTools', DISALLOWED_TOOLS.join(','), '--setting-sources', 'user,project,local');
+  return args;
+}
+
+/** この仕組みの約束（作ったセッションには、区切りで止めることも添える） */
+const instructionsOf = (t: PluginTurn) => (t.session.role === 'main' ? t.instructions : `${t.instructions.replace(/\n*$/, '\n')}${WORK_NOTE}`);
+
+/**
+ * 機器の上に、この仕組みの約束を書いたファイルを置き、その場所を返す。
+ * 約束は複数行で、Windows の起こすためのスクリプト（バッチファイル）は改行を含む引数を渡せないので、ファイルで渡す
+ */
+async function placeInstructions(host: IrisHost, d: Device, text: string): Promise<string> {
+  const name = `${crypto.randomBytes(8).toString('hex')}.md`;
+  const b64 = Buffer.from(text, 'utf8').toString('base64');
+  const r =
+    d.os === 'windows'
+      ? await host.ssh.run(
+          d,
+          host.ssh.ps(
+            `$d=Join-Path $env:USERPROFILE '.iris-run'; New-Item -ItemType Directory -Force $d | Out-Null; $f=Join-Path $d '${name}'; ` +
+              `[IO.File]::WriteAllBytes($f, [Convert]::FromBase64String([Console]::In.ReadToEnd().Trim())); "path=$f"`,
+          ),
+          b64,
+          30_000,
+        )
+      : await host.ssh.run(d, `umask 077 && mkdir -p "$HOME/.iris-run" && f="$HOME/.iris-run/${name}" && base64 -d > "$f" && echo "path=$f"`, b64, 30_000);
+  const file = r.stdout.match(/^path=(.*)$/m)?.[1]?.trim();
+  if (r.code !== 0 || !file) throw new Error(`デバイス「${d.label}」に約束のファイルを配置できませんでした: ${(r.stderr || r.stdout).trim().slice(0, 300)}`);
+  return file;
+}
+
+/** 置いた約束のファイルを片づける（できなくてもよい。Linux では古いものが起こすときに消える） */
+function removeInstructions(host: IrisHost, d: Device, file: string): void {
+  const command = d.os === 'windows' ? host.ssh.ps(`Remove-Item -LiteralPath '${file.replace(/'/g, "''")}' -ErrorAction SilentlyContinue`) : `rm -f -- '${file.replace(/'/g, `'\\''`)}'`;
+  void host.ssh.run(d, command, undefined, 30_000).catch(() => {});
+}
+
+/**
+ * 起こした Claude Code に頼みを渡し、出来事を1つずつ返す。最後はいつも区切り（result）で終わる。
+ * 区切りが来たらターンを終える（自分で終わらなければ止める）。止めた（abort）ときは投げる
+ */
+async function* stream(
+  proc: SpawnedProgram,
+  prompt: string,
+  abort: AbortSignal,
+  stderrTail: () => string,
+  kill: (signal: NodeJS.Signals) => void = (signal) => proc.kill(signal),
+): AsyncGenerator<HeadEvent> {
+  const lines: string[] = [];
+  /** JSON でなかった行（Claude Code が出したエラーなど。エラーの結果に添える） */
+  let noise = '';
+  let ended = false;
+  let exit: { code: number | null; signal: NodeJS.Signals | null } | undefined;
+  let failure: Error | undefined;
+  let wake = () => {};
+  const done = () => {
+    ended = true;
+    wake();
   };
-  const device = session.device;
-  if (!device) return work;
-  // 機器の上で動かす。ここ（iris）の作業フォルダは使わないので、確かに在る場所を渡しておく
+
+  const rl = createInterface({ input: proc.stdout, crlfDelay: Infinity });
+  rl.on('line', (l) => {
+    lines.push(l);
+    wake();
+  });
+  rl.on('close', done);
+  proc.on('exit', (code, signal) => {
+    exit = { code, signal };
+    // 出力を孫のプロセスが握っていて閉じないことがあるので、少し待って打ち切る
+    setTimeout(done, DRAIN_MS).unref();
+  });
+  proc.on('error', (e) => {
+    failure = e;
+    setTimeout(done, DRAIN_MS).unref();
+  });
+
+  let killTimer: NodeJS.Timeout | undefined;
+  let stopping = false;
+  const terminate = () => {
+    if (stopping) return;
+    stopping = true;
+    kill('SIGTERM');
+    killTimer = setTimeout(() => {
+      if (!exit) kill('SIGKILL');
+    }, KILL_AFTER_MS);
+    killTimer.unref();
+  };
+  const onAbort = () => terminate();
+  abort.addEventListener('abort', onAbort, { once: true });
+  if (abort.aborted) terminate();
+
+  // 書き終える前に Claude Code が終わっても落ちないように（終わりは exit で分かる）
+  proc.stdin.on('error', () => {});
+  proc.stdin.end(prompt);
+
+  let graceTimer: NodeJS.Timeout | undefined;
+  /** 区切り（result）が来たか・いまの区切りが開いているか（init から result まで） */
+  let settled = false;
+  let open = false;
+  let sessionId: unknown;
+  try {
+    while (true) {
+      const line = lines.shift();
+      if (line === undefined) {
+        if (ended) break;
+        await new Promise<void>((r) => (wake = r));
+        continue;
+      }
+      // 止めたあとに出るもの（止まった作業の知らせなど）は、このターンには入れない
+      if (stopping) continue;
+      let ev: HeadEvent | undefined;
+      try {
+        ev = JSON.parse(line);
+      } catch {
+        // JSON でない行
+      }
+      if (!ev || typeof ev !== 'object' || typeof ev.type !== 'string') {
+        if (line.trim()) noise = `${noise}${line}\n`.slice(-STDERR_TAIL);
+        continue;
+      }
+      if (ev.session_id) sessionId = ev.session_id;
+      if (ev.type === 'system' && ev.subtype === 'init') {
+        // バックグラウンドの作業の知らせで、区切りのあとにもう一度起き直した
+        clearTimeout(graceTimer);
+        open = true;
+      } else if (ev.type === 'result') {
+        // エラーの区切りに文が無い（起きる前の失敗など）ときは、理由（errors）と stderr を文にする（画面と記録に理由が残るように）
+        if (ev.is_error && ev.result === undefined) {
+          const errors = Array.isArray(ev.errors) ? ev.errors.map(String).join('\n') : '';
+          ev = { ...ev, result: errors || stderrTail().trim() || String(ev.subtype ?? 'エラー') };
+        }
+        open = false;
+        settled = true;
+        clearTimeout(graceTimer);
+        graceTimer = setTimeout(terminate, EXIT_GRACE_MS);
+        graceTimer.unref();
+      }
+      yield ev;
+    }
+  } finally {
+    clearTimeout(graceTimer);
+    clearTimeout(killTimer);
+    abort.removeEventListener('abort', onAbort);
+    rl.close();
+    proc.stdout.destroy();
+    // 途中で抜けた（iris が読むのをやめた）ときも、残さず止める
+    if (!exit) terminate();
+  }
+  if (settled && !open) return;
+  if (abort.aborted) throw new Error('停止しました');
+  // 区切りを出さずに終わった。分かることを全部添えて、エラーの区切りにする
+  const how = failure
+    ? `起動できませんでした: ${failure.message}`
+    : exit?.signal
+      ? `シグナル ${exit.signal} で終了しました`
+      : `終了コード ${exit?.code ?? '?'} で終了しました`;
+  const detail = [`Claude Code が結果を返さずに${how}`, stderrTail().trim() && `stderr:\n${stderrTail().trim()}`, noise.trim() && `出力:\n${noise.trim()}`]
+    .filter(Boolean)
+    .join('\n\n');
+  yield { type: 'result', subtype: 'error_during_execution', is_error: true, result: detail, ...(sessionId ? { session_id: sessionId } : {}) };
+}
+
+/** stderr を記録に書き足しつつ、最後の部分を覚えておく */
+function stderrSink(log: (text: string) => void): { write: (text: string) => void; tail: () => string } {
+  let tail = '';
   return {
-    ...work,
-    cwd: os.tmpdir(),
-    spawnClaudeCodeProcess: (o) =>
-      host.ssh.spawn({
-        device,
-        program: device.claudePath || 'claude',
-        fallbacks: fallbacks(device),
-        args: o.args,
-        env: forwardEnv(o.env),
-        envFiles: { CLAUDE_CODE_OAUTH_TOKEN: DEVICE_TOKEN },
-        cwd: session.cwd || device.defaultCwd || undefined,
-        signal: o.signal,
-        onStderr: (d) => t.log(d),
-      }),
+    write: (text) => {
+      log(text);
+      tail = (tail + text).slice(-STDERR_TAIL);
+    },
+    tail: () => tail,
   };
 }
 
@@ -216,32 +441,9 @@ const plugin: IrisPlugin = {
   async listModels(kind, host) {
     // 設定画面の「Ollama」の候補は、Ollama に入っているモデルそのまま
     if (kind === 'ollama') return (await ollamaModels(host)).map((n) => ({ name: n, label: n }));
-    const abort = new AbortController();
-    const timer = setTimeout(() => abort.abort(), 60_000);
-    // 頼みを送らずに待たせておき、その間に一覧だけ聞く
-    let release = () => {};
-    const idle = new Promise<void>((r) => (release = r));
-    const q = query({
-      prompt: (async function* (): AsyncGenerator<never> {
-        await idle;
-      })(),
-      options: {
-        tools: [],
-        settingSources: [],
-        abortController: abort,
-        env: activeEnv(host),
-        stderr: () => {},
-      },
-    });
-    try {
-      const models = await q.supportedModels();
-      // 「default」は、モデルの欄を空にしたとき（Claude Code の既定）
-      return [...models.map((m) => ({ name: m.value === 'default' ? '' : m.value, label: m.displayName, description: m.description }))];
-    } finally {
-      clearTimeout(timer);
-      release();
-      q.close();
-    }
+    const models = await supportedModels(claudeBin(host), activeEnv(host));
+    // 「default」は、モデルの欄を空にしたとき（Claude Code の既定）
+    return models.map((m) => ({ name: m.value === 'default' ? '' : m.value, label: m.displayName, description: m.description }));
   },
 
   setup(host) {
@@ -345,54 +547,45 @@ const plugin: IrisPlugin = {
   },
 
   async *run(t, host) {
-    // 頼みは文字列ではなく流し込みで渡し、ターンが本当に終わるまで入力を開けておく。
-    // 文字列で渡すと、SDK は最初の区切り（result）のあとで入力を閉じてしまう。バックグラウンドの作業が終わって
-    // Claude Code が起き直した後の区切りでは、SDK の中の道具（iris の道具）と hook が届かなくなる（"interrupted"）
-    let finish = () => {};
-    const over = new Promise<void>((r) => (finish = r));
-    const input = async function* (): AsyncGenerator<SDKUserMessage> {
-      // 文字列で渡したときに SDK が送るのと同じ形
-      yield { type: 'user', session_id: '', message: { role: 'user', content: [{ type: 'text', text: t.prompt }] }, parent_tool_use_id: null };
-      await over;
-    };
-    const q = query({ prompt: input(), options: options(t, host) });
-    t.onLive?.({ setEffort: (e) => void q.applyFlagSettings({ effortLevel: e }).catch(() => {}) });
+    const { session } = t;
+    const env = t.model.kind === 'ollama' ? ollamaEnv(host) : activeEnv(host);
+    const err = stderrSink((d) => t.log(d));
     // 新しく始めたときは、渡した ID がそのまま会話の ID になる
     if (!t.resumeId) t.onSessionId(t.newSessionId);
-    // 入力を閉じるのは、区切り（result）が来て、バックグラウンドの作業が残っていないとき。
-    // 閉じたあとは SDK が Claude Code の「終わった」を待ってから標準入力を閉じ、Claude Code が終わる
-    let tasks = 0;
-    let settled = false;
-    let timer: NodeJS.Timeout | undefined;
-    const settle = (msg: SDKMessage) => {
-      clearTimeout(timer);
-      if (!settled) return;
-      if (!tasks && msg.type === 'result') return finish();
-      // 作業が残っている間は待つ。ただし、ずっと何も起きなければ閉じる（残った作業は Claude Code が片づける）。
-      // 作業が終わったのに次の区切りが始まらないときも、少し待って閉じる
-      timer = setTimeout(finish, tasks ? BG_IDLE_MS : NEXT_ROUND_MS);
-    };
-    const onAbort = () => finish();
-    t.abort.signal.addEventListener('abort', onAbort, { once: true });
+    const device = session.device;
+    if (!device) {
+      if (session.role === 'main') fs.mkdirSync(session.cwd, { recursive: true });
+      const args = turnArgs(t, host, new URL(t.tools.url).origin, ['--append-system-prompt', instructionsOf(t)]);
+      const child = spawnLocal(claudeBin(host), args, env, session.cwd, true);
+      child.stderr.on('data', (b: Buffer) => err.write(b.toString()));
+      yield* stream(child, t.prompt, t.abort.signal, err.tail, treeKiller(child));
+      return;
+    }
+    // 機器の上で動かす。iris の道具と hook の入り口へは、機器の側のポートから逆向きに転送する
+    const port = 20000 + crypto.randomInt(20000);
+    const file = await placeInstructions(host, device, instructionsOf(t));
     try {
-      for await (const msg of q) {
-        if (msg.type === 'system' && msg.subtype === 'background_tasks_changed') tasks = msg.tasks.filter((x) => !x.ambient).length;
-        if (msg.type === 'result') settled = true;
-        else if ((msg.type === 'system' && msg.subtype === 'init') || (msg.type === 'assistant' && msg.parent_tool_use_id === null)) settled = false;
-        settle(msg);
-        yield msg;
-      }
+      const proc = host.ssh.spawn({
+        device,
+        program: device.claudePath || 'claude',
+        fallbacks: fallbacks(device),
+        args: turnArgs(t, host, `http://127.0.0.1:${port}`, ['--append-system-prompt-file', file]),
+        env: forwardEnv(env),
+        envFiles: { CLAUDE_CODE_OAUTH_TOKEN: DEVICE_TOKEN },
+        cwd: session.cwd || device.defaultCwd || undefined,
+        forward: { env: 'IRIS_URL', url: new URL(t.tools.url).origin, port },
+        onStderr: (d) => err.write(d),
+      });
+      yield* stream(proc, t.prompt, t.abort.signal, err.tail);
     } finally {
-      clearTimeout(timer);
-      t.abort.signal.removeEventListener('abort', onAbort);
-      finish();
+      removeInstructions(host, device, file);
     }
   },
 
   async checkModel(model, host) {
-    if (model.kind === 'ollama')
-      return checkClaude(model.name, { ...accountEnv(host, handEnv(process.env), undefined), ANTHROPIC_BASE_URL: ollamaBase(host), ANTHROPIC_AUTH_TOKEN: 'ollama', ANTHROPIC_API_KEY: '' });
-    return checkClaude(model.name, activeEnv(host));
+    const claude = bundledClaude(host.appDir);
+    if (!claude) return { ok: false, message: '同梱の Claude Code が見つかりません' };
+    return checkClaude(claude, model.name, model.kind === 'ollama' ? ollamaEnv(host) : activeEnv(host));
   },
 
   /** 使うアカウントの使用量 */
@@ -460,34 +653,81 @@ const plugin: IrisPlugin = {
 
 export default plugin;
 
-/** Claude のモデルに短い質問をして、答えが返るか見る（セッションと同じ道を通す） */
-async function checkClaude(model: string, env: Record<string, string>): Promise<{ ok: boolean; message: string }> {
-  const abort = new AbortController();
-  const timer = setTimeout(() => abort.abort(), 90_000);
-  // 失敗の結果には result の欄が無いが、あれば出す
-  let result: (SDKResultMessage & { result?: string }) | undefined;
-  try {
-    const q = query({
-      prompt: 'Reply with exactly: ok',
-      options: {
-        ...(model ? { model } : {}),
-        maxTurns: 1,
-        tools: [],
-        settingSources: ['user', 'project', 'local'],
-        abortController: abort,
-        env,
-        stderr: () => {},
-      },
+/**
+ * Claude Code に、このアカウントで使えるモデルを聞く（モデルには何も頼まない）。
+ * 頼みを送らずに、始めの挨拶（initialize）だけを送ると、答えに使えるモデルの一覧が入っている
+ */
+function supportedModels(claude: string, env: Record<string, string>): Promise<{ value: string; displayName: string; description?: string }[]> {
+  return new Promise((resolve, reject) => {
+    const child = spawnLocal(claude, ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--tools', '', '--setting-sources', ''], env);
+    let stderr = '';
+    let settled = false;
+    const finish = (e: Error | undefined, models?: { value: string; displayName: string; description?: string }[]) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      child.kill('SIGTERM');
+      if (e) reject(e);
+      else resolve(models ?? []);
+    };
+    const timer = setTimeout(() => finish(new Error('時間内に応答がありませんでした')), 60_000);
+    child.stderr.on('data', (b: Buffer) => (stderr = (stderr + b.toString()).slice(-1000)));
+    createInterface({ input: child.stdout, crlfDelay: Infinity }).on('line', (l) => {
+      try {
+        const ev = JSON.parse(l);
+        if (ev.type !== 'control_response' || ev.response?.request_id !== 'models') return;
+        if (ev.response.subtype === 'error') finish(new Error(String(ev.response.error ?? 'エラー')));
+        else finish(undefined, ev.response.response?.models);
+      } catch {
+        // JSON でない行は読み飛ばす
+      }
     });
-    for await (const msg of q) if (msg.type === 'result') result = msg;
-  } catch (e) {
-    return { ok: false, message: abort.signal.aborted ? '時間内に応答がありませんでした（ログインしていない可能性があります）' : `利用できません: ${(e as Error).message}` };
-  } finally {
-    clearTimeout(timer);
-  }
-  if (!result) return { ok: false, message: '応答がありませんでした（ログインしていない可能性があります）' };
-  if (result.is_error) return { ok: false, message: `利用できません: ${String(result.result ?? result.subtype ?? 'エラー').slice(0, 200)}` };
-  // どのモデルが答えたかも出す（環境変数で別の所に流れていると、ここで気づける）
-  const answered = Object.keys(result.modelUsage ?? {}).map((name) => name.replace(/\[[^\]]*\]$/, ''));
-  return { ok: true, message: `応答がありました（${(answered.length ? answered.join(', ') : String(result.result ?? '').trim()).slice(0, 60)}）` };
+    child.on('error', (e) => finish(e));
+    child.on('exit', (code) => finish(new Error(`Claude Code が一覧を返さずに終了しました（終了コード ${code ?? '?'}）${stderr.trim() ? `: ${stderr.trim()}` : ''}`)));
+    child.stdin.on('error', () => {});
+    // 入力は開けたままにする（閉じると、Claude Code は答える前に終わることがある）
+    child.stdin.write(`${JSON.stringify({ type: 'control_request', request_id: 'models', request: { subtype: 'initialize' } })}\n`);
+  });
+}
+
+/** Claude のモデルに短い質問をして、答えが返るか見る（セッションと同じ道を通す） */
+function checkClaude(claude: string, model: string, env: Record<string, string>): Promise<{ ok: boolean; message: string }> {
+  return new Promise((resolve) => {
+    const args = ['-p', '--output-format', 'json', '--max-turns', '1', '--tools', '', '--setting-sources', 'user,project,local', ...(model ? ['--model', model] : [])];
+    const child = spawnLocal(claude, args, env);
+    let out = '';
+    let stderr = '';
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      child.kill('SIGKILL');
+    }, 90_000);
+    child.stdout.on('data', (b: Buffer) => (out += b.toString()));
+    child.stderr.on('data', (b: Buffer) => (stderr = (stderr + b.toString()).slice(-1000)));
+    child.on('error', (e) => {
+      clearTimeout(timer);
+      resolve({ ok: false, message: `利用できません: ${e.message}` });
+    });
+    child.on('close', (code) => {
+      clearTimeout(timer);
+      if (timedOut) return resolve({ ok: false, message: '時間内に応答がありませんでした（ログインしていない可能性があります）' });
+      // 失敗の結果には result の欄が無いこともあるが、あれば出す
+      let result: { is_error?: boolean; result?: string; subtype?: string; modelUsage?: Record<string, unknown> } | undefined;
+      try {
+        result = JSON.parse(out.slice(out.indexOf('{')));
+      } catch {
+        // 読めなければ下で扱う
+      }
+      if (!result) {
+        const why = (stderr || out).trim().slice(0, 200);
+        return resolve({ ok: false, message: `応答がありませんでした（終了コード ${code ?? '?'}${why ? `: ${why}` : '。ログインしていない可能性があります'}）` });
+      }
+      if (result.is_error) return resolve({ ok: false, message: `利用できません: ${String(result.result ?? result.subtype ?? 'エラー').slice(0, 200)}` });
+      // どのモデルが答えたかも出す（環境変数で別の所に流れていると、ここで気づける）
+      const answered = Object.keys(result.modelUsage ?? {}).map((name) => name.replace(/\[[^\]]*\]$/, ''));
+      resolve({ ok: true, message: `応答がありました（${(answered.length ? answered.join(', ') : String(result.result ?? '').trim()).slice(0, 60)}）` });
+    });
+    child.stdin.on('error', () => {});
+    child.stdin.end('Reply with exactly: ok');
+  });
 }

@@ -279,7 +279,7 @@ export function sshTools(dataDir: string): SshTools {
       const extra: string[] = [];
       if (o.forward) {
         const u = new URL(o.forward.url);
-        const port = 20000 + crypto.randomInt(20000);
+        const port = o.forward.port ?? 20000 + crypto.randomInt(20000);
         extra.push('-o', 'ExitOnForwardFailure=yes', '-R', `127.0.0.1:${port}:${u.hostname}:${u.port || (u.protocol === 'https:' ? 443 : 80)}`);
         env[o.forward.env] = `http://127.0.0.1:${port}${u.pathname.replace(/\/$/, '')}`;
       }

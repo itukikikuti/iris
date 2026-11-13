@@ -38,13 +38,13 @@ export interface SshTools {
   /** Windows では PowerShell の処理を、そのまま渡せる形にする */
   ps(script: string): string;
   /**
-   * 機器の上でプログラムを起こし、標準入出力でつなぐ（Claude Code の spawnClaudeCodeProcess の形の戻り値）。
+   * 機器の上でプログラムを起こし、標準入出力でつなぐ（戻り値は ChildProcess と同じ形）。
    * 起こす前にスクリプトを置き、作業フォルダへ移り、環境変数を置いてから起こす
    */
   spawn(o: RemoteProgram): SpawnedProgram;
 }
 
-/** 機器の上で起こしたプログラム（Claude Code の SDK の SpawnedProcess と同じ形。ChildProcess もこの形を満たす） */
+/** 機器の上で起こしたプログラム（ChildProcess もこの形を満たす） */
 export interface SpawnedProgram {
   stdin: Writable;
   stdout: Readable;
@@ -71,8 +71,11 @@ export interface RemoteProgram {
   /** 中身をそのまま環境変数にするファイル（ホームからの場所）。トークンなど、コマンドラインに載せたくないもの */
   envFiles?: Record<string, string>;
   cwd?: string;
-  /** 機器から iris 側へ届かせたい場所（ssh の逆向きの転送）。戻り値の env に、機器から見た URL が入る */
-  forward?: { env: string; url: string };
+  /**
+   * 機器から iris 側へ届かせたい場所（ssh の逆向きの転送）。env に、機器から見た URL が入る。
+   * port は機器の側で待つポート（引数に URL を書きたいときに、頭の側で先に決める。無ければ選ぶ）
+   */
+  forward?: { env: string; url: string; port?: number };
   signal?: AbortSignal;
   onStderr?: (text: string) => void;
 }

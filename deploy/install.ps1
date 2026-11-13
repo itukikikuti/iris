@@ -1,7 +1,7 @@
 # iris を Windows に入れる（管理者不要）。何度実行してもよい。
 #
 #   Node.js はアプリに同梱のものを使う（本体は Node 24 で動く）。
-#   Claude Code は本体の依存（@anthropic-ai/claude-agent-sdk）として、win32 版の claude.exe ごと入る。
+#   Claude Code は本体の依存（@anthropic-ai/claude-code）として、win32 版の claude.exe ごと入る。
 #   Ollama と Git for Windows は winget で入れる。既にあれば触らない。
 #
 # 使い方:

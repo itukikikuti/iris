@@ -16,11 +16,14 @@ import { plain, tail } from '../../shared/term.ts';
 /** 誰も貼らないまま放っておかれたら止める（別の端末で許可するのは時間がかかるので長め） */
 const TIMEOUT_MS = 10 * 60_000;
 
-/** 同梱の Claude Code の場所 */
+/**
+ * 同梱の Claude Code の場所（依存の @anthropic-ai/claude-code が、機械に合う版の本体を別のパッケージで入れる）。
+ * 入れたあとの手順（本体を bin/ へ写す）が動かなかったときも使えるよう、本体のパッケージを直接見る
+ */
 export function bundledClaude(appDir: string): string | undefined {
   const dir = path.join(appDir, 'node_modules', '@anthropic-ai');
   const arch = process.arch === 'arm64' ? 'arm64' : 'x64';
-  const names = [`claude-agent-sdk-${process.platform}-${arch}`, `claude-agent-sdk-${process.platform}-${arch}-musl`];
+  const names = [`claude-code-${process.platform}-${arch}`, `claude-code-${process.platform}-${arch}-musl`];
   for (const n of names) {
     for (const exe of ['claude', 'claude.exe']) {
       const p = path.join(dir, n, exe);

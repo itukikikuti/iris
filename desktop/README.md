@@ -26,7 +26,7 @@ iris.exe                      … Electron の窓。トレイに常駐する
 
 本体は `resources/app` のソースをそのまま動かすので、動かす前に本体の依存（Claude Code など、1GBほど）が要る。それを窓が自分でやる。
 
-- `resources/app/node_modules` に要る物（hono・claude-agent-sdk・zod）が無ければ、同梱の node と npm で `npm ci` を回す
+- `resources/app/node_modules` に要る物（hono・claude-code・zod）が無ければ、同梱の node と npm で `npm ci` を回す
 - その間は窓に「初回の準備をしています…」と、npm の出力の最後の1行を出す（失敗したら、npm のエラーの最後の6行を添えてダイアログを出す）
 - 入れる場所は `resources/app` なので、**書き込める場所に置かれている必要がある**（`%LOCALAPPDATA%\iris` や、書けるフォルダに解凍した zip なら問題ない）
 - Electron を読み込まないので、Linux の手元でも単体で試せる（実際に試した: 入る道と、失敗したときの道の両方）

@@ -31,7 +31,7 @@
    └──── 結果（submit_result）・Stop hook・ToDo は標準入出力のやり取りで戻る ───┘
 ```
 
-- Agent SDK の `spawnClaudeCodeProcess` で、Claude Code を「ssh で機器の上に起こす」に差し替えている。システムプロンプト・iris の道具・hook は標準入出力のやり取りで渡るので、SSH の上でもそのまま届く
+- ターンごとに、機器の上で `claude -p` を ssh 越しに起こす。iris の道具（MCP）と hook（HTTP）は、ssh の逆向きの転送で iris に届く。この仕組みの約束は、機器の上に置いたファイルで渡す
 - 毎ターン、起こすための小さなスクリプト（Linux は sh、Windows は cmd）を機器に置いて実行する。Windows で PowerShell を通さないのは、標準出力を書き換えて流れを壊すため
 - 機器の上で動かせるのは、今は Claude の頭だけ
 - 機器に要るもの：SSH サーバー・iris の公開鍵・Claude Code（iris と同じ版）・トークン。後ろの2つは、つながれば「機器」の画面のボタンで iris から入れられる
@@ -45,7 +45,7 @@
 
 | プラグイン | 動かすもの | モデル | ログイン |
 |---|---|---|---|
-| Claude | Claude Agent SDK（Claude Code） | Claude のモデル。メインはいつもこれ。Ollama のモデルも、Claude Code を Ollama に向けて動かす | 画面から（`claude auth login`）か、`claude setup-token` で作ったトークンを貼る。アカウントを複数持てる |
+| Claude | Claude Code（`claude -p`） | Claude のモデル。メインはいつもこれ。Ollama のモデルも、Claude Code を Ollama に向けて動かす | 画面から（`claude auth login`）か、`claude setup-token` で作ったトークンを貼る。アカウントを複数持てる |
 | Codex | Codex SDK（`codex exec`） | ChatGPT のアカウントで使えるモデル | 画面から（`codex login --device-auth`）。アカウントを複数持てる |
 | GitHub Copilot | GitHub Copilot SDK（Copilot CLI） | Copilot の契約で使えるモデル | GitHub のトークン（Copilot Requests の権限）を貼る |
 | Gemini CLI | Gemini CLI（`gemini -p … --output-format stream-json`） | Gemini のモデル | Gemini の API キーを貼る |
