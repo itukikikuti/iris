@@ -135,7 +135,7 @@ export class Runner {
   private submitted = new Map<string, { kind: ResultKind; round: number }>();
   /**
    * 動いているターンの、いまの区切りの番号（頭が system/init を出すたびに進む）。
-   * Claude Code は、バックグラウンドの作業の知らせで1ターンの中で何度も起き直す。最後の区切りで結果を出していなければ、ターンの終わりに仕組みが作って届ける
+   * 頭は1ターンの中で何度も区切りを出すことがある。最後の区切りで結果を出していなければ、ターンの終わりに仕組みが作って届ける
    * （区切りの result はまとめて後から届くことがあるので、result ではなく区切りの始まりで数える）
    */
   private rounds = new Map<string, number>();
@@ -180,7 +180,7 @@ export class Runner {
       if (interrupted) {
         const last = s.role === 'main' ? readTurn(config.dataDir, s.id, s.turns) : undefined;
         if (last && !last.events.some(isInit)) this.requeueUnread(s, last.input, false);
-        // 印の無い作ったセッションは、結果をもう渡してある（出したときに渡す。そのあとバックグラウンドの作業を待っていた）
+        // 印の無い作ったセッションは、このターンの結果をもう渡してある（submit_result は出したときに渡す）
         store.updateSession(s.id, { status: 'error', lastError: INTERRUPTED });
       }
       // 結果を作ったセッションに渡さないまま止まったターン（動いている途中・終わったあと渡す前）は、ここで渡す。
@@ -390,15 +390,12 @@ export class Runner {
     return updated;
   }
 
-  /**
-   * 作ったセッションが submit_result を呼んだ。ターンの終わりを待たずに、その場で届ける（呼ぶたびに1回ずつ。タスク画面には最後の1件が残る）。
-   * Claude Code は結果を出したあとも、バックグラウンドの作業を待って、しばらく終わらないことがあるため
-   */
+  /** 作ったセッションが submit_result を呼んだ。ターンの終わりを待たずに、その場で届ける（呼ぶたびに1回ずつ。タスク画面には最後の1件が残る） */
   submitResult(sessionId: string, kind: ResultKind, body: string): void {
     const s = this.app.store.session(sessionId);
     if (!s || !this.active.has(sessionId)) throw new Error('このセッションのターンは終わっています');
     this.submitted.set(sessionId, { kind, round: this.rounds.get(sessionId) ?? 0 });
-    this.deliverResult(s, { sessionId, turn: s.turns, kind, body: body.trim(), at: nowIso() }, true, true);
+    this.deliverResult(s, { sessionId, turn: s.turns, kind, body: body.trim(), at: nowIso() });
   }
 
   /** いまの区切りで出された結果（前の区切りで出したものは、そのあとも作業が続いたので数えない） */
@@ -541,12 +538,7 @@ export class Runner {
       for await (const ev of untilStopped(events, abort.signal)) {
         // 「考え中のトークン数」は大量に出るので、画面に流すだけで残さない
         if (!(ev.type === 'system' && ev.subtype === 'thinking_tokens')) fs.writeSync(out!, `${JSON.stringify(ev)}\n`);
-        if (isInit(ev)) {
-          this.rounds.set(meta.id, (this.rounds.get(meta.id) ?? 0) + 1);
-          // 結果を渡したあとに起き直した（バックグラウンドの作業の知らせ）。この区切りの結果はまだ渡っていないので、印を付け直す
-          const now = store.session(meta.id);
-          if (now?.role === 'work' && now.undelivered !== turn) store.updateSession(meta.id, { undelivered: turn }, false);
-        }
+        if (isInit(ev)) this.rounds.set(meta.id, (this.rounds.get(meta.id) ?? 0) + 1);
         if (ev.type === 'result') result = ev;
         if (ev.type === 'system' && ev.subtype === 'api_retry') lastRetry = ev;
         if (ev.type === 'system' && ev.subtype === 'post_turn_summary' && ev.status_detail) {
@@ -588,7 +580,7 @@ export class Runner {
     try {
       let held = false;
       if (s.role === 'work') {
-        // 最後の区切りで出した結果は、出したときに渡してある（印も消えているので、ここでは何もしない）
+        // 最後の区切りで出した結果は、出したときに渡してある。出していなければ、仕組みが作って渡す
         const r = this.endResult(s, turn, result, lastError);
         if (r) this.deliverResult(s, r);
         // 答えを出し終えたあと、そのセッションの頭の利用枠を覗く（返事そのものは待たせない）
@@ -629,8 +621,7 @@ export class Runner {
   }
 
   /**
-   * 終わり方が分からないまま残ったターン（再起動・落ちた・後始末の失敗）の、まだ渡していない区切りの結果。
-   * submit_result で出したものは出したときに渡してあるので、最後の返答から「途中」として作る
+   * 終わり方が分からないまま残ったターン（再起動・落ちた・後始末の失敗）で、まだ何も渡していないときの結果。最後の返答から「途中」として作る
    */
   private leftoverResult(s: SessionMeta, reason: string): SessionResult {
     const { config } = this.app;
@@ -641,14 +632,13 @@ export class Runner {
 
   /**
    * 結果をタスク画面に残し（セッションごとに最後の1件）、作ったセッション（メインかエージェント。もう無ければタスク画面だけ）に渡す。
-   * submit_result で出したものは出したときに（submitted）、出さずに終わった区切りは、終わり方によらず（ふつうに終わった・エラー・止めた・
-   * 始める前の失敗・後始末の失敗・再起動や落ちたあと）ここを通る。
-   * 仕組みが作る分は、そのターンの印（undelivered）があるときだけ渡し、渡したら印を消す（同じ区切りを2回渡さない）。
+   * submit_result で出したものは出したときに、最後の区切りで出さずに終わったターンは終わったときに、ここを通る。
+   * 渡したら、そのターンの印（undelivered。まだ何も渡していない）を消す。印は、ターンの終わりを見届けられなかったとき（再起動・落ちた・
+   * 後始末の失敗）に、仕組みが作った結果を渡すかどうかにだけ使う。
    * flush=false なら、作ったセッションの待ち行列に積むだけで流さない
    */
-  private deliverResult(s: SessionMeta, r: SessionResult, flush = true, submitted = false): void {
+  private deliverResult(s: SessionMeta, r: SessionResult, flush = true): void {
     const { store } = this.app;
-    if (!submitted && s.undelivered !== r.turn) return;
     const found = s.parentId ? store.session(s.parentId) : undefined;
     const parent = found && found.id === s.parentId && found.role === 'main' ? found : undefined;
     // 印を消すのは、作ったセッションの待ち行列に積むのと同じ1回の保存で（間で落ちても、届かない・2回届くが起きないように）。

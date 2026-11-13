@@ -2,10 +2,9 @@
 // Claude のモデルを動かす。メインはいつもこのプラグインが受け持つ。
 //   メイン … 標準の道具は Web とファイル（専用フォルダの中だけ。iris の hook が見る）。利用者の設定は読ませない
 //   作ったセッション … 制限なし。Stop hook で結果を必ず1件出させる。機器の上でも動かせる（SSH 越しに Claude Code を起こす）
-// 1ターンごとに `claude -p` を1つ起こし、頼みを標準入力で渡す。出来事（stream-json）を1行ずつ読んでそのまま返し、
-// Claude Code が自分で終わったらターンを終える。区切り（result）のあとも、バックグラウンドの作業が残っていれば、Claude Code はそれを待ち
-// （Bash は timeout（既定10分）、ほかの作業は待ち始めてから10分（CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS の既定）で自分で止める）、
-// 作業の知らせで起き直して、もう一度区切りを出す。iris が止めるのは、人が止めたときだけ。
+// 1ターンごとに `claude -p` を1つ起こし、頼みを標準入力で渡す。出来事（stream-json）を1行ずつ読んでそのまま返す。
+// 区切り（result）が来たらその区切りは終わり、Claude Code が終わったらターンを終える。iris が止めるのは、人が止めたときだけ
+// （Claude Code に SIGTERM を送り、しばらくしても終わらなければ SIGKILL）。
 //   - iris の道具は MCP の設定（HTTP の URL）で渡す
 //   - hook（メインの PreToolUse・作ったセッションの Stop）は HTTP の hook で、iris の hook の入り口に聞かせる。
 //     圧縮の指示（PreCompact）は、指示を書いたファイルをそのまま出すコマンドの hook
@@ -41,15 +40,8 @@ const MAIN_TOOLS = ['WebSearch', 'WebFetch', 'Read', 'Write', 'Edit', 'Grep', 'G
 /** 画面の無い実行では使えない（またはこの仕組みの道具と役割が重なる）標準の道具 */
 const DISALLOWED_TOOLS = ['AskUserQuestion', 'EnterPlanMode', 'ExitPlanMode', 'CronCreate', 'CronDelete', 'CronList', 'ScheduleWakeup', 'PushNotification', 'RemoteTrigger'];
 
-/** 作ったセッションに足す約束（ターンを終えても、バックグラウンドの作業が終わるまではセッションが空かないこと） */
-const WORK_NOTE =
-  '- ターンを終えても、バックグラウンドで動かしている作業（Bash・Monitor・サブエージェントなど）が残っていれば、それが終わるまで、このセッションは動いたままになる（その間に届いたメッセージは待たされる）。' +
-  'バックグラウンドの Bash は timeout（既定10分）で、ほかの作業はターンを終えてから10分で止められる。終わったり止められたりすると知らせが届き、続きのやり取りになる。\n';
-
-/** 止めて（SIGTERM）から、まだ終わらなければ強く止める（SIGKILL）までの長さ */
+/** 人が止めて（SIGTERM）から、まだ終わらなければ強く止める（SIGKILL）までの長さ */
 const KILL_AFTER_MS = 5_000;
-/** 出力が閉じないとき（孫のプロセスが握っているなど）に、終わってから待つ長さ */
-const DRAIN_MS = 2_000;
 /** エラーの結果に添える stderr の長さ */
 const STDERR_TAIL = 4096;
 
@@ -129,65 +121,9 @@ function claudeBin(host: IrisHost): string {
   return claude;
 }
 
-/**
- * この機械の上で Claude Code を起こす。
- * group なら、Claude Code を新しいプロセスグループの頭にする（止めるときに、Claude Code が起こしたシェルなどもまとめて止められるように）
- */
-const spawnLocal = (claude: string, args: string[], env: Record<string, string>, cwd?: string, group = false) =>
-  spawn(claude, args, { cwd, env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, detached: group && process.platform !== 'win32' });
-
-/** Linux で、そのプロセスの子孫（孫より先も）を /proc から集める。ほかの OS では空 */
-function descendants(root: number): number[] {
-  if (process.platform !== 'linux') return [];
-  const children = new Map<number, number[]>();
-  try {
-    for (const name of fs.readdirSync('/proc')) {
-      if (!/^\d+$/.test(name)) continue;
-      try {
-        // 「pid (名前) 状態 親 …」。名前に空白や括弧が入ることがあるので、最後の ) から読む
-        const stat = fs.readFileSync(`/proc/${name}/stat`, 'utf8');
-        const ppid = Number(stat.slice(stat.lastIndexOf(')') + 2).split(' ')[1]);
-        children.set(ppid, [...(children.get(ppid) ?? []), Number(name)]);
-      } catch {
-        // 読む間に終わったもの
-      }
-    }
-  } catch {
-    return [];
-  }
-  const out: number[] = [];
-  const queue = [root];
-  while (queue.length) for (const c of children.get(queue.shift()!) ?? []) out.push(c), queue.push(c);
-  return out;
-}
-
-/**
- * 起こした Claude Code を、起こしたものごと止める手を作る。
- * Claude Code は止められるとき、自分が起こしたシェルを片づけようとするが、ps が無い環境（docker の slim の入れ物など）では
- * 片づけきれず、バックグラウンドの作業が残る。なので、プロセスグループと、止める前に集めた子孫にも送る
- */
-function treeKiller(child: ReturnType<typeof spawnLocal>): (signal: NodeJS.Signals) => void {
-  let tree: number[] = [];
-  return (signal) => {
-    if (!child.pid || process.platform === 'win32') {
-      child.kill(signal);
-      return;
-    }
-    if (!tree.length) tree = descendants(child.pid);
-    try {
-      process.kill(-child.pid, signal);
-    } catch {
-      child.kill(signal);
-    }
-    for (const pid of tree) {
-      try {
-        process.kill(pid, signal);
-      } catch {
-        // もう終わっている
-      }
-    }
-  };
-}
+/** この機械の上で Claude Code を起こす */
+const spawnLocal = (claude: string, args: string[], env: Record<string, string>, cwd?: string) =>
+  spawn(claude, args, { cwd, env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
 
 /**
  * 圧縮の指示を書いたファイル（中身ごとに1つ。同じ中身なら使い回す）。
@@ -251,9 +187,6 @@ function turnArgs(t: PluginTurn, host: IrisHost, base: string, instructions: str
   return args;
 }
 
-/** この仕組みの約束（作ったセッションには、バックグラウンドの作業の扱いも添える） */
-const instructionsOf = (t: PluginTurn) => (t.session.role === 'main' ? t.instructions : `${t.instructions.replace(/\n*$/, '\n')}${WORK_NOTE}`);
-
 /**
  * 機器の上に、この仕組みの約束を書いたファイルを置き、その場所を返す。
  * 約束は複数行で、Windows の起こすためのスクリプト（バッチファイル）は改行を含む引数を渡せないので、ファイルで渡す
@@ -286,58 +219,43 @@ function removeInstructions(host: IrisHost, d: Device, file: string): void {
 
 /**
  * 起こした Claude Code に頼みを渡し、出来事を1つずつ返す。最後はいつも区切り（result）で終わる。
- * Claude Code が終わるまで読む（区切りのあとも、バックグラウンドの作業の知らせで起き直すことがある）。止めた（abort）ときは投げる
+ * Claude Code が終わり、出力が閉じるまで読む。止めた（abort）ときは、Claude Code に止めるよう伝え、投げる
  */
-async function* stream(
-  proc: SpawnedProgram,
-  prompt: string,
-  abort: AbortSignal,
-  stderrTail: () => string,
-  kill: (signal: NodeJS.Signals) => void = (signal) => proc.kill(signal),
-): AsyncGenerator<HeadEvent> {
+async function* stream(proc: SpawnedProgram, prompt: string, abort: AbortSignal, stderrTail: () => string): AsyncGenerator<HeadEvent> {
   const lines: string[] = [];
   /** JSON でなかった行（Claude Code が出したエラーなど。エラーの結果に添える） */
   let noise = '';
-  let ended = false;
+  let closed = false;
   let exit: { code: number | null; signal: NodeJS.Signals | null } | undefined;
   let failure: Error | undefined;
   let wake = () => {};
-  const done = () => {
-    ended = true;
-    wake();
-  };
-  let exited = () => {};
-  /** 終わった（exit・error）ら解ける */
-  const over = new Promise<void>((r) => (exited = r));
 
   const rl = createInterface({ input: proc.stdout, crlfDelay: Infinity });
   rl.on('line', (l) => {
     lines.push(l);
     wake();
   });
-  rl.on('close', done);
+  rl.on('close', () => {
+    closed = true;
+    wake();
+  });
   proc.on('exit', (code, signal) => {
     exit = { code, signal };
-    exited();
-    // 出力を孫のプロセスが握っていて閉じないことがあるので、少し待って打ち切る
-    setTimeout(done, DRAIN_MS).unref();
+    wake();
   });
   proc.on('error', (e) => {
     failure = e;
-    exited();
-    setTimeout(done, DRAIN_MS).unref();
+    wake();
   });
 
-  let killTimer: NodeJS.Timeout | undefined;
   let stopping = false;
   const terminate = () => {
     if (stopping) return;
     stopping = true;
-    kill('SIGTERM');
-    killTimer = setTimeout(() => {
-      if (!exit) kill('SIGKILL');
-    }, KILL_AFTER_MS);
-    killTimer.unref();
+    proc.kill('SIGTERM');
+    setTimeout(() => {
+      if (!exit) proc.kill('SIGKILL');
+    }, KILL_AFTER_MS).unref();
   };
   const onAbort = () => terminate();
   abort.addEventListener('abort', onAbort, { once: true });
@@ -355,13 +273,10 @@ async function* stream(
     while (true) {
       const line = lines.shift();
       if (line === undefined) {
-        if (!ended) {
-          await new Promise<void>((r) => (wake = r));
-          continue;
-        }
-        // 出力は閉じたが、まだ終わりが届いていない（落ちたときは出力が先に閉じる）。終わり方をエラーに書けるよう、少し待つ
-        if (!exit && !failure) await Promise.race([over, new Promise<void>((r) => setTimeout(r, DRAIN_MS).unref())]);
-        break;
+        // 出力が閉じて、Claude Code も終わった（終わり方をエラーに書けるよう、両方を待つ）
+        if (closed && (exit || failure)) break;
+        await new Promise<void>((r) => (wake = r));
+        continue;
       }
       // 止めたあとに出るもの（止まった作業の知らせなど）は、このターンには入れない
       if (stopping) continue;
@@ -377,7 +292,7 @@ async function* stream(
       }
       if (ev.session_id) sessionId = ev.session_id;
       if (ev.type === 'system' && ev.subtype === 'init') {
-        // 区切りの始まり（区切りのあとなら、バックグラウンドの作業の知らせで起き直した）
+        // 区切りの始まり
         open = true;
       } else if (ev.type === 'result') {
         // エラーの区切りに文が無い（起きる前の失敗など）ときは、理由（errors）と stderr を文にする（画面と記録に理由が残るように）
@@ -391,7 +306,6 @@ async function* stream(
       yield ev;
     }
   } finally {
-    clearTimeout(killTimer);
     abort.removeEventListener('abort', onAbort);
     rl.close();
     proc.stdout.destroy();
@@ -557,15 +471,15 @@ const plugin: IrisPlugin = {
     const device = session.device;
     if (!device) {
       if (session.role === 'main') fs.mkdirSync(session.cwd, { recursive: true });
-      const args = turnArgs(t, host, new URL(t.tools.url).origin, ['--append-system-prompt', instructionsOf(t)]);
-      const child = spawnLocal(claudeBin(host), args, env, session.cwd, true);
+      const args = turnArgs(t, host, new URL(t.tools.url).origin, ['--append-system-prompt', t.instructions]);
+      const child = spawnLocal(claudeBin(host), args, env, session.cwd);
       child.stderr.on('data', (b: Buffer) => err.write(b.toString()));
-      yield* stream(child, t.prompt, t.abort.signal, err.tail, treeKiller(child));
+      yield* stream(child, t.prompt, t.abort.signal, err.tail);
       return;
     }
     // 機器の上で動かす。iris の道具と hook の入り口へは、機器の側のポートから逆向きに転送する
     const port = 20000 + crypto.randomInt(20000);
-    const file = await placeInstructions(host, device, instructionsOf(t));
+    const file = await placeInstructions(host, device, t.instructions);
     try {
       const proc = host.ssh.spawn({
         device,
