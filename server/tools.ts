@@ -161,7 +161,7 @@ export function createMainTools(app: App, sessionId: string) {
         'メインとエージェント、最近のセッション（新しい順に30件）の一覧（1件1行: ID・題名・状態・作ったセッション）。',
         {},
         guard(async () => {
-          const status = (s: SessionMeta) => (s.status === 'running' ? '実行中' : s.status === 'error' ? 'エラー' : '待機中');
+          const status = (s: SessionMeta) => (s.status === 'running' ? '実行中' : s.status === 'error' ? 'エラー' : s.status === 'stopped' ? '停止' : '待機中');
           const leads = store
             .leads()
             .map((s) => `${s.id} ${leadName(s)}${s.id === sessionId ? '（このセッション）' : ''} [${status(s)}]${s.description ? ` … ${s.description}` : ''}`);

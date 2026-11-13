@@ -69,11 +69,11 @@ export function SessionsPage({ state }: { state: AppState }) {
   );
 }
 
-type SessionState = 'running' | 'error' | 'waiting' | 'idle';
+type SessionState = 'running' | 'error' | 'waiting' | 'stopped' | 'idle';
 
 /** セッションの状態（waiting は返信待ちの質問があるか） */
 export const sessionState = (s: SessionMeta, waiting: boolean): SessionState =>
-  s.status === 'running' ? 'running' : s.status === 'error' ? 'error' : waiting ? 'waiting' : 'idle';
+  s.status === 'running' ? 'running' : s.status === 'error' ? 'error' : waiting ? 'waiting' : s.status === 'stopped' ? 'stopped' : 'idle';
 
 /** セッションの状態のバッジ（会話の見出しとセッション一覧） */
 export function StatusBadge({ state }: { state: SessionState }) {
@@ -98,7 +98,7 @@ export function StatusBadge({ state }: { state: SessionState }) {
         返信待ち
       </span>
     );
-  return <span className="badge badge-neutral">待機中</span>;
+  return <span className="badge badge-neutral">{state === 'stopped' ? '停止' : '待機中'}</span>;
 }
 
 function SessionRow({ s, result, model, device, creator }: { s: SessionMeta; result?: SessionResult; model: string; device?: string; creator?: string }) {

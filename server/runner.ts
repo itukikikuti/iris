@@ -21,6 +21,9 @@ import { firstLine, newId, nowIso, truncate } from './util.ts';
 const MAIN_HEAD = 'claude';
 
 const INTERRUPTED = 'サーバーの再起動により中断されました';
+/** 人が停止ボタンで止めたターンの、作ったセッションに渡す結果（と、前の形で lastError に残っている文） */
+const STOPPED = 'ユーザーが停止しました';
+const OLD_STOPPED = '停止しました';
 
 export interface CreateSessionOptions {
   message: string;
@@ -46,8 +49,9 @@ function mergeInputs(inputs: TurnInput[]): TurnInput {
 const isInit = (ev: HeadEvent) => ev.type === 'system' && ev.subtype === 'init';
 
 /** 結果が出なかったターンで、仕組みが代わりに作る結果の中身 */
-function fallbackBody(result: HeadEvent | undefined, error: string | undefined): string {
+function fallbackBody(result: HeadEvent | undefined, error: string | undefined, stopped: boolean): string {
   const said = typeof result?.result === 'string' ? result.result.trim() : '';
+  if (stopped) return `${STOPPED}${said ? `\n\n最後の返答:\n${said}` : ''}`;
   if (error) return `エラーで停止しました: ${error}${said ? `\n\n最後の返答:\n${said}` : ''}`;
   if (result?.is_error) return `エラーで停止しました: ${String(result.result ?? result.subtype ?? '')}`;
   return said || '（結果も返答も無いまま、ターンが終わった）';
@@ -172,6 +176,8 @@ export class Runner {
           console.error(`[iris] ${s.id} の読みやすい記録を作れなかった: ${(e as Error).message}`);
         }
       }
+      // 前の形では、止めたターンもエラー（「停止しました」）にしていた
+      if (s.status === 'error' && s.lastError === OLD_STOPPED) store.updateSession(s.id, { status: 'stopped', lastError: undefined }, false);
       // サーバーが止まったときに動いていたターンは、そこで途切れている
       const interrupted = s.status === 'running';
       if (interrupted) {
@@ -183,7 +189,7 @@ export class Runner {
       // 結果を作ったセッションに渡さないまま止まったターン（動いている途中・終わったあと渡す前）は、ここで渡す。
       // 作ったセッションの待ち行列に積むだけで、流すのは名前が引けるのを待ってから（resumeQueued）
       if (s.undelivered) {
-        const reason = interrupted ? INTERRUPTED : s.lastError ? `エラーで停止しました: ${s.lastError}` : '結果を渡す前にサーバーが止まりました';
+        const reason = interrupted ? INTERRUPTED : s.status === 'stopped' ? STOPPED : s.lastError ? `エラーで停止しました: ${s.lastError}` : '結果を渡す前にサーバーが止まりました';
         this.deliverResult(s, this.leftoverResult(s, reason), false);
       }
     }
@@ -568,7 +574,9 @@ export class Runner {
 
     let status: SessionStatus = 'idle';
     let lastError: string | undefined;
-    if (result?.is_error) {
+    if (abort.signal.aborted && (!result || result.is_error)) {
+      status = 'stopped';
+    } else if (result?.is_error) {
       status = 'error';
       lastError = String(result.result ?? result.subtype ?? 'エラー');
     } else if (!result) {
@@ -588,11 +596,11 @@ export class Runner {
       let held = false;
       if (s.role === 'work') {
         // 最後の区切りで出した結果は、出したときに渡してある。出していなければ、仕組みが作って渡す
-        const r = this.endResult(s, turn, result, lastError);
+        const r = this.endResult(s, turn, result, lastError, status === 'stopped');
         if (r) this.deliverResult(s, r);
         // 答えを出し終えたあと、そのセッションの頭の利用枠を覗く（返事そのものは待たせない）
         void this.app.plugins.refreshUsage(s.head ?? MAIN_HEAD);
-      } else if (status === 'error' && !this.rounds.get(s.id)) {
+      } else if (status !== 'idle' && !this.rounds.get(s.id)) {
         held = this.requeueUnread(s, input, abort.signal.aborted);
       }
       // 止めたあとと、メイン・エージェントの頭が起きられなかったあとは、待たせているものをすぐには流さない（次にメッセージが届いたときか、起き直したときに渡す）
@@ -616,7 +624,7 @@ export class Runner {
    * 終わったターンで、仕組みが代わりに届ける結果。最後の区切りで出ていれば（出したときに届けてあるので）無し。
    * 出ていなければ、最後の返答から「途中」として作る（前の区切りで出した結果は届けてあるが、そのあとの作業の結果ではない）
    */
-  private endResult(s: SessionMeta, turn: number, result: HeadEvent | undefined, error: string | undefined): SessionResult | undefined {
+  private endResult(s: SessionMeta, turn: number, result: HeadEvent | undefined, error: string | undefined, stopped: boolean): SessionResult | undefined {
     const sub = this.freshResult(s.id);
     // 前の区切りで出した結果があれば、そのあとも作業が続いたことを添える
     const stale = sub ? undefined : this.submitted.get(s.id)?.kind;
@@ -624,7 +632,7 @@ export class Runner {
     this.submitted.delete(s.id);
     this.rounds.delete(s.id);
     if (sub) return undefined;
-    return { sessionId: s.id, turn, kind: 'progress', body: truncate(fallbackBody(result, error), 4000) + note, at: nowIso(), auto: true };
+    return { sessionId: s.id, turn, kind: 'progress', body: truncate(fallbackBody(result, error, stopped), 4000) + note, at: nowIso(), auto: true };
   }
 
   /**

@@ -1,6 +1,7 @@
 // サーバーとWeb画面で共有する型
 
-export type SessionStatus = 'running' | 'idle' | 'error';
+/** stopped は人が停止ボタンで止めたとき */
+export type SessionStatus = 'running' | 'idle' | 'error' | 'stopped';
 
 /** Claude が考える量（推論エフォート）。Claude のモデルのときだけ使える */
 export const EFFORT_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
