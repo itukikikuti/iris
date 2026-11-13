@@ -6,7 +6,7 @@
 import fs from 'node:fs';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
-import { IRIS_DEVICE_ID, RESULT_LABEL, SESSION_PROMPT_MAX, type Approval, type SessionMeta, type SessionResult, type Todo } from '../shared/types.ts';
+import { APPROVAL_REQUEST_MAX, IRIS_DEVICE_ID, RESULT_LABEL, type Approval, type SessionMeta, type SessionResult, type Todo } from '../shared/types.ts';
 import { irisDevice } from './devices.ts';
 import type { App } from './app.ts';
 import { leadDir, relInside, resolveInside } from './folder.ts';
@@ -84,13 +84,16 @@ export function createMainTools(app: App, sessionId: string) {
     .map((d) => `- ${d.id}: ${d.label}（${d.os === 'windows' ? 'Windows' : 'Linux'}、作業フォルダの既定 ${d.defaultCwd || 'ホーム'}）${d.note ? ` … ${d.note}` : ''}`)
     .join('\n');
 
-  /** 許可待ちを作って、道具の答えを返す。長すぎれば自動で拒否する（どちらもカードに出すために残す） */
-  const askApproval = (a: Pick<Approval, 'kind' | 'prompt' | 'title'> & Partial<Approval>, tooLongText: (len: number) => string, okText: string): ToolResult => {
-    const len = [...a.prompt.trim()].length;
-    const tooLong = len > SESSION_PROMPT_MAX;
+  /** 許可待ちを作って、道具の答えを返す。許可を求める文が長すぎる・空なら自動で拒否する（どちらもカードに出すために残す） */
+  const askApproval = (a: Pick<Approval, 'kind' | 'prompt' | 'title'> & Partial<Approval> & { request: string }, okText: string): ToolResult => {
+    const len = [...a.request.trim()].length;
+    const bad = !len || len > APPROVAL_REQUEST_MAX;
     const now = nowIso();
-    const ap = store.addApproval({ ...a, id: shortId(), sessionId, status: tooLong ? 'auto-rejected' : 'pending', createdAt: now, ...(tooLong ? { closedAt: now } : {}) });
-    if (tooLong) return fail(`${tooLongText(len)}（approval_id=${ap.id}）`);
+    const ap = store.addApproval({ ...a, id: shortId(), sessionId, status: bad ? 'auto-rejected' : 'pending', createdAt: now, ...(bad ? { closedAt: now } : {}) });
+    if (bad) {
+      const why = len ? `許可を求める文が長すぎます（${len}字。上限${APPROVAL_REQUEST_MAX}字）。要点を簡潔にまとめて出し直してください` : '許可を求める文が空です。何を、なぜ頼むかを書いて出し直してください';
+      return fail(`${why}（approval_id=${ap.id}）`);
+    }
     return text(`許可待ちにした（approval_id=${ap.id}、${okText}`);
   };
 
@@ -113,10 +116,11 @@ export function createMainTools(app: App, sessionId: string) {
       tool(
         'start_session',
         `新しいセッションを作って、指示を渡して動かす。セッションは専用フォルダの外でも、標準の道具（シェル・ファイル・Web など）で何でもできる。セッションがターンを終えるたびに、その結果（完了・質問・途中のどれか）がこの会話に届く。使えるモデル: ${models}\n\n` +
-          `すぐには作られず、人の許可を待つ。「許可待ち」が返ったら、結果が届くまで待ってターンを終える（同じ依頼で呼び直さない）。prompt は ${SESSION_PROMPT_MAX} 字以内で簡潔に。\n\n` +
+          `すぐには作られず、人の許可を待つ。「許可待ち」が返ったら、結果が届くまで待ってターンを終える（同じ依頼で呼び直さない）。\n\n` +
           `セッションは device で指した機器の上で動き、その機器を操作する。使える機器:\n${devices}`,
         {
-          prompt: z.string().describe(`そのセッションに渡す指示（${SESSION_PROMPT_MAX} 字以内）`),
+          prompt: z.string().describe('そのセッションに渡す指示'),
+          request: z.string().describe('人へ許可を求める文（何を、なぜ頼むか）'),
           title: z.string().optional().describe('題名'),
           device: z.string().optional().describe(`動かす機器の名前（省略すると ${IRIS_DEVICE_ID}）`),
           cwd: z.string().optional().describe(`作業フォルダ（絶対パス。機器を指したときはその機器の上のパス。省略時は機器の既定、iris 自身なら ${config.defaultCwd}）`),
@@ -126,8 +130,7 @@ export function createMainTools(app: App, sessionId: string) {
           // 機器や作業フォルダの誤りは、許可待ちにする前に返す
           const { head: _, ...checked } = runner.checkSession({ message: a.prompt, title: a.title, cwd: a.cwd, modelId: a.model_id ?? config.workDefault?.modelId, effort: config.workDefault?.effort, deviceId: a.device });
           return askApproval(
-            { kind: 'start', prompt: a.prompt, ...checked },
-            (len) => `プロンプトが長すぎます（${len}字。上限${SESSION_PROMPT_MAX}字）。仕様を簡潔にまとめて出し直してください`,
+            { kind: 'start', prompt: a.prompt, request: a.request, ...checked },
             `題名「${checked.title}」）。許可されたら作られ、結果はこの会話に届く。拒否されたらその知らせが届く。このままターンを終える。`,
           );
         }),
@@ -135,9 +138,9 @@ export function createMainTools(app: App, sessionId: string) {
       tool(
         'send_to_session',
         '別のセッションにメッセージを送る。自分が作ったセッションのほか、ほかのメインやエージェント、それらが作ったセッションにも送れる（最近のセッションは list_sessions で分かる）。相手が作業中なら、区切りがついたときに届く。\n\n' +
-          `作業セッション宛ては、すぐには送られず、人の許可を待つ。「許可待ち」が返ったら、そのままターンを終える（同じ依頼で呼び直さない）。message は ${SESSION_PROMPT_MAX} 字以内で簡潔に。\n\n` +
+          `作業セッション宛ては、すぐには送られず、人の許可を待つ。「許可待ち」が返ったら、そのままターンを終える（同じ依頼で呼び直さない）。\n\n` +
           `メインとエージェント:\n${leadLines(app, sessionId)}`,
-        { session_id: z.string().describe('セッションID'), message: z.string().describe('メッセージ') },
+        { session_id: z.string().describe('セッションID'), message: z.string().describe('メッセージ'), request: z.string().optional().describe('人へ許可を求める文（何を、なぜ頼むか）。作業セッション宛てでは必須') },
         guard(async (a) => {
           const target = store.session(a.session_id);
           if (!target) return fail(`セッションが見つからない: ${a.session_id}`);
@@ -145,8 +148,7 @@ export function createMainTools(app: App, sessionId: string) {
           // 作業セッション宛ては人の許可を待つ。メインとエージェントには、すぐ届ける
           if (target.role === 'work') {
             return askApproval(
-              { kind: 'send', prompt: a.message, title: target.title, targetId: target.id },
-              (len) => `メッセージが長すぎます（${len}字。上限${SESSION_PROMPT_MAX}字）。要点を簡潔にまとめて出し直してください`,
+              { kind: 'send', prompt: a.message, request: a.request ?? '', title: target.title, targetId: target.id },
               `送り先「${target.title}」）。許可されたら送られる。拒否されたらその知らせが届く。このままターンを終える。`,
             );
           }

@@ -1,6 +1,6 @@
 import { createContext, useContext, useMemo, useState } from 'react';
 import { Brain, ChevronRight, CircleAlert, FileText, Folder, Inbox, Layers, Loader2, MessageSquarePlus, MessageSquareReply, Monitor, RotateCw, Send, Sparkles } from 'lucide-react';
-import { SESSION_PROMPT_MAX, type Approval, type ApprovalStatus, type TurnData, type TurnInput } from '../../../shared/types.ts';
+import { APPROVAL_REQUEST_MAX, type Approval, type ApprovalStatus, type TurnData, type TurnInput } from '../../../shared/types.ts';
 import { api } from '../api.ts';
 import { contentText } from '../components/Output.tsx';
 import { buildItems, type Item, type StreamEvent, type ToolCall } from './build.ts';
@@ -190,6 +190,8 @@ function ApprovalCard({ approval: a, device, model, prompt }: { approval: Omit<A
   const [err, setErr] = useState('');
   const [badge, label] = APPROVAL_BADGE[a.status];
   const send = a.kind === 'send';
+  // 自動拒否の字数。許可を求める文が無い前の分は、指示・メッセージの字数で拒否していた
+  const rejectedLen = [...(a.request ?? prompt).trim()].length;
   const settle = async (approve: boolean) => {
     setBusy(approve ? 'approve' : 'reject');
     setErr('');
@@ -208,6 +210,7 @@ function ApprovalCard({ approval: a, device, model, prompt }: { approval: Omit<A
         <span>{send ? 'セッションへの送信' : 'セッションの作成'}</span>
         <span className={cx('badge', badge)}>{label}</span>
       </div>
+      {a.request && <p className="approval-request">{a.request}</p>}
       <div className="approval-title">{send ? <a href={`#/sessions/${a.targetId}`}>{a.title}</a> : a.title}</div>
       {!send && (
         <div className="approval-meta">
@@ -230,7 +233,9 @@ function ApprovalCard({ approval: a, device, model, prompt }: { approval: Omit<A
       </div>
       {a.status === 'auto-rejected' && (
         <p className="hint">
-          {send ? 'メッセージ' : 'プロンプト'}が長すぎるため、自動で拒否しました（{[...prompt.trim()].length}字。上限{SESSION_PROMPT_MAX}字）。
+          {rejectedLen
+            ? `${a.request !== undefined ? '許可を求める文' : send ? 'メッセージ' : 'プロンプト'}が長すぎるため、自動で拒否しました（${rejectedLen}字。上限${APPROVAL_REQUEST_MAX}字）。`
+            : '許可を求める文が空のため、自動で拒否しました。'}
         </p>
       )}
       {a.status === 'failed' && (

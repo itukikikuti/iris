@@ -95,10 +95,10 @@ export interface Todo {
   closedAt?: string;
 }
 
-/** start_session の prompt と、作業セッションへの send_to_session の message の上限（字数。コードポイントで数える）。超えたら許可待ちにせず、自動で拒否する */
-export const SESSION_PROMPT_MAX = 140;
+/** start_session と、作業セッションへの send_to_session で、人へ許可を求める文（request）の上限（字数。コードポイントで数える）。超えたら・空なら許可待ちにせず、自動で拒否する */
+export const APPROVAL_REQUEST_MAX = 140;
 
-/** pending=許可待ち / approved=許可して作った・送った / rejected=拒否 / auto-rejected=長すぎて自動で拒否 / failed=許可したが作れなかった・送れなかった */
+/** pending=許可待ち / approved=許可して作った・送った / rejected=拒否 / auto-rejected=許可を求める文が長すぎる・空で自動で拒否 / failed=許可したが作れなかった・送れなかった */
 export type ApprovalStatus = 'pending' | 'approved' | 'rejected' | 'auto-rejected' | 'failed';
 
 /**
@@ -112,6 +112,8 @@ export interface Approval {
   sessionId: string;
   /** start は渡す指示、send は送るメッセージ */
   prompt: string;
+  /** 人へ許可を求める文（無ければ、この引数を足す前の分） */
+  request?: string;
   title: string;
   /** send の送り先 */
   targetId?: string;

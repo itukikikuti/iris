@@ -918,7 +918,7 @@ pre.json {
   color: var(--err);
 }
 
-/* ---- start_session の許可待ち ---- */
+/* ---- start_session・send_to_session の許可待ち ---- */
 
 .approval-card {
   display: flex;
@@ -961,6 +961,14 @@ pre.json {
 
 .approval-head > .badge {
   margin-left: auto;
+}
+
+.approval-request {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.6;
+  white-space: pre-wrap;
 }
 
 .approval-title {
