@@ -2171,7 +2171,7 @@ button.list-row:hover,
 
 /* プロバイダーごとの色。知らないプロバイダーは単色のアクセント */
 .usage,
-.usage-popover {
+.usage-detail {
   --usage-color: var(--accent);
 }
 
@@ -2264,19 +2264,50 @@ button.list-row:hover,
   color: var(--muted);
 }
 
-.usage-popover {
-  width: 264px;
+/* 詳細: 見出しの下に押し出して開く帯（本文を下へずらす。.conn-banner と同じ置き方） */
+.usage-detail {
+  border-top: 1px solid var(--border);
+  background: var(--bg);
+}
+
+.usage-detail-inner {
+  max-width: var(--content-max);
+  margin: 0 auto;
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  padding: var(--space-3) var(--space-4);
+}
+
+.usage-detail-main {
+  flex: 1;
+  min-width: 0;
+}
+
+.usage-detail-close {
+  align-self: flex-start;
+  flex: 0 0 auto;
+}
+
+/* 上の帯と同じ幅にそろえる（files.css の .topbar-inner） */
+@media (min-width: 1100px) {
+  .usage-detail-inner {
+    max-width: 1040px;
+  }
 }
 
 .usage-pop-head {
   display: flex;
   align-items: baseline;
-  justify-content: space-between;
-  gap: var(--space-2);
-  margin-bottom: 10px;
+  flex-wrap: wrap;
+  column-gap: var(--space-3);
+  row-gap: 2px;
+  margin-bottom: var(--space-2);
 }
 
 .usage-pop-head strong {
+  min-width: 0;
+  overflow-wrap: anywhere;
   font-size: var(--fs-md);
   font-weight: 600;
   color: var(--text);
@@ -2293,19 +2324,11 @@ button.list-row:hover,
   opacity: 0.7;
 }
 
-.usage-pop-body {
-  display: flex;
-  align-items: center;
-  gap: var(--space-4);
-}
-
 .usage-pop-wins {
-  flex: 1;
-  min-width: 0;
-}
-
-.usage-pop-win + .usage-pop-win {
-  margin-top: 10px;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: var(--space-2) var(--space-6);
+  max-width: 440px;
 }
 
 /* 凡例: 輪と同じ色の小さな印 */
@@ -2380,6 +2403,17 @@ button.list-row:hover,
 @media (max-width: 640px) {
   .usage-trigger {
     padding: 0 4px;
+  }
+
+  .usage-detail-inner {
+    gap: var(--space-3);
+    padding: var(--space-3);
+  }
+
+  .usage-rings.large {
+    width: 56px;
+    height: 56px;
+    flex-basis: 56px;
   }
 }
 

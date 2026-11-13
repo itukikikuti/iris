@@ -1,9 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, Route, Router, Switch, useLocation } from 'wouter';
 import { useHashLocation } from 'wouter/use-hash-location';
-import { Eye, EyeOff, FolderOpen, Inbox, Layers, Loader2, MessageSquare, Phone, RefreshCw, Settings as SettingsIcon, CircleAlert } from 'lucide-react';
+import { Eye, EyeOff, FolderOpen, Inbox, Layers, Loader2, MessageSquare, Phone, RefreshCw, Settings as SettingsIcon, CircleAlert, X } from 'lucide-react';
 import type { UsageSnapshot, UsageWindow } from '../../shared/types.ts';
 import { UnauthorizedError, api, connectEvents, getToken, onServerEvent, reconnectEvents, setToken } from './api.ts';
 import { MainPage, SessionView } from './pages/SessionView.tsx';
@@ -81,6 +80,25 @@ function Shell() {
   // メインの欄はエージェントの会話も含む（どれかが動いていれば点を出す）
   const mainRunning = state?.main?.status === 'running' || (state?.teams ?? []).some((s) => s.status === 'running');
   const leadPage = location === '/' || location.startsWith('/agents/');
+  // 詳細を開いている使用量（プロバイダーの ID）。見出しの下に押し出して開く
+  const [usageOpen, setUsageOpen] = useState<string | null>(null);
+  const usageShift = useRef<{ main: number; header: number } | null>(null);
+  const toggleUsage = (next: string | null) => {
+    const header = document.querySelector('.topbar')?.getBoundingClientRect().height ?? 0;
+    const main = document.querySelector('main')?.getBoundingClientRect().top ?? 0;
+    usageShift.current = { main, header };
+    setUsageOpen(next);
+  };
+  // 開け閉めで上の帯の高さが変わったぶん、本文も同じだけずらす（スクロールしていると、帯の下に隠れたままになるため）
+  useLayoutEffect(() => {
+    const before = usageShift.current;
+    usageShift.current = null;
+    if (!before) return;
+    const header = document.querySelector('.topbar')?.getBoundingClientRect().height ?? 0;
+    const main = document.querySelector('main')?.getBoundingClientRect().top ?? 0;
+    const offset = main - (before.main + header - before.header);
+    if (offset) window.scrollBy(0, offset);
+  }, [usageOpen]);
 
   useEffect(() => {
     document.title = openCount ? `(${openCount}) iris` : 'iris';
@@ -200,7 +218,14 @@ function Shell() {
               <>
                 <div className="usage-strip">
                   {usage.map(([key, u]) => (
-                    <UsageMeter key={key} id={key} name={u.label ?? key} u={u} />
+                    <UsageMeter
+                      key={key}
+                      id={key}
+                      name={u.label ?? key}
+                      u={u}
+                      open={usageOpen === key}
+                      onToggle={() => toggleUsage(usageOpen === key ? null : key)}
+                    />
                   ))}
                 </div>
                 <span className="topbar-divider" aria-hidden="true" />
@@ -226,6 +251,14 @@ function Shell() {
             </Link>
           </div>
         </div>
+        {usageOpen && state.usage?.[usageOpen] && (
+          <UsageDetail
+            id={usageOpen}
+            name={state.usage[usageOpen].label ?? usageOpen}
+            u={state.usage[usageOpen]}
+            onClose={() => toggleUsage(null)}
+          />
+        )}
         {showOffline && (
           <div className="conn-banner" role="status">
             <Loader2 className="spin" size={13} />
@@ -262,76 +295,8 @@ function Shell() {
   );
 }
 
-/** プロバイダーごとの使用量。最後に取得できた値を出す */
-function UsageMeter({ id, name, u }: { id: string; name: string; u: UsageSnapshot }) {
-  const [open, setOpen] = useState(false);
-  const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
-  const [refreshing, setRefreshing] = useState(false);
-  const ref = useRef<HTMLDivElement>(null);
-  const triggerRef = useRef<HTMLButtonElement>(null);
-  const popoverRef = useRef<HTMLDivElement>(null);
-
-  // 開いたときに取り直す。新しい値は change（SSE）で画面に届く
-  useEffect(() => {
-    if (!open) return;
-    setRefreshing(true);
-    api
-      .refreshUsage()
-      .catch(() => {})
-      .finally(() => setRefreshing(false));
-  }, [open]);
-
-  // 上の帯は横スクロールする（overflow で中身が切られる）ので、
-  // popover は body に出し、画面内に収まる位置を毎回はかり直す
-  useLayoutEffect(() => {
-    if (!open) {
-      setPos(null);
-      return;
-    }
-    const place = () => {
-      const trigger = triggerRef.current?.getBoundingClientRect();
-      if (!trigger) return;
-      const popover = popoverRef.current?.getBoundingClientRect();
-      const width = popover?.width ?? 264;
-      const height = popover?.height ?? 0;
-      const margin = 8;
-      const maxLeft = Math.max(margin, window.innerWidth - width - margin);
-      const left = Math.min(Math.max(margin, trigger.right - width), maxLeft);
-      let top = trigger.bottom + 8;
-      if (top + height > window.innerHeight - margin && trigger.top - height - 8 >= margin) {
-        top = trigger.top - height - 8;
-      }
-      setPos((prev) => (prev && prev.top === top && prev.left === left ? prev : { top, left }));
-    };
-    place();
-    window.addEventListener('resize', place);
-    window.addEventListener('scroll', place, true);
-    return () => {
-      window.removeEventListener('resize', place);
-      window.removeEventListener('scroll', place, true);
-    };
-  }, [open]);
-
-  useEffect(() => {
-    if (!open) return;
-    const outside = (event: PointerEvent) => {
-      const target = event.target as Node;
-      if (!ref.current?.contains(target) && !popoverRef.current?.contains(target)) setOpen(false);
-    };
-    const escape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        setOpen(false);
-        triggerRef.current?.focus();
-      }
-    };
-    document.addEventListener('pointerdown', outside);
-    document.addEventListener('keydown', escape);
-    return () => {
-      document.removeEventListener('pointerdown', outside);
-      document.removeEventListener('keydown', escape);
-    };
-  }, [open]);
-
+/** 使用量の枠を、画面に出す形にそろえる */
+function usageWindows(u: UsageSnapshot) {
   const clamp = (w: UsageWindow | undefined) => (w ? { ...w, percent: Math.max(0, Math.min(100, w.percent)) } : undefined);
   const session = clamp(u.session);
   const week = clamp(u.week);
@@ -339,59 +304,88 @@ function UsageMeter({ id, name, u }: { id: string; name: string; u: UsageSnapsho
     session && { ...session, kind: 'session' as const, name: usageWindowLabel(session.label ?? '5時間') },
     week && { ...week, kind: 'week' as const, name: usageWindowLabel(week.label ?? '週') },
   ].filter((w) => !!w);
+  return { session, week, windows };
+}
+
+/** プロバイダーの色のクラス。知らないプロバイダーは単色のアクセント */
+const usageColor = (id: string) => (['claude', 'codex', 'ollama'].includes(id) ? `usage-${id}` : undefined);
+
+/** プロバイダーごとの使用量。最後に取得できた値を出す */
+function UsageMeter({ id, name, u, open, onToggle }: { id: string; name: string; u: UsageSnapshot; open: boolean; onToggle: () => void }) {
+  const { session, week, windows } = usageWindows(u);
   if (!windows.length) return null;
   const summary = windows.map((w) => `${w.name} ${w.percent}%`).join('、');
-  const color = ['claude', 'codex', 'ollama'].includes(id) ? id : undefined;
 
   return (
-    <div className={cx('usage', color && `usage-${color}`)} ref={ref}>
+    <div className={cx('usage', usageColor(id))}>
       <button
-        ref={triggerRef}
         type="button"
         className="usage-trigger"
         aria-label={`${name} の使用量: ${summary}`}
         title={session ? `${name}: ${windows[0].name} ${session.percent}%` : name}
         aria-expanded={open}
-        aria-haspopup="dialog"
-        onClick={() => setOpen((value) => !value)}
+        aria-controls="usage-detail"
+        onClick={onToggle}
       >
         <span className="usage-head">{name}</span>
         <UsageRings session={session?.percent} week={week?.percent} />
       </button>
-      {open &&
-        createPortal(
-          <div
-            ref={popoverRef}
-            className={cx('popover usage-popover', color && `usage-${color}`)}
-            role="dialog"
-            aria-label={`${name} の使用量`}
-            style={pos ? { top: pos.top, left: pos.left } : { top: 0, left: 0, visibility: 'hidden' }}
-          >
-            <div className="usage-pop-head">
-              <strong>{name}</strong>
-              {u.at && <span>更新: {ago(u.at)}{refreshing && <span className="usage-pop-refreshing"> ・更新中…</span>}</span>}
-            </div>
-            <div className="usage-pop-body">
-              <UsageRings session={session?.percent} week={week?.percent} large />
-              <div className="usage-pop-wins">
-                {windows.map((w) => (
-                  <div key={w.kind} className="usage-pop-win">
-                    <div className="usage-pop-line">
-                      <span className={cx('usage-key', w.kind, usageLevel(w.percent))} aria-hidden="true" />
-                      <span>{w.name}</span>
-                      {w.kind === 'session' && (
-                        <strong className={cx(usageLevel(w.percent) === 'hot' && 'hot')}>{w.percent}%</strong>
-                      )}
-                    </div>
-                    {w.resetsAt && w.resetsAt !== '?' && <div className="usage-pop-reset">リセット: {w.resetsAt}</div>}
-                  </div>
-                ))}
-              </div>
-            </div>
-          </div>,
-          document.body,
-        )}
     </div>
+  );
+}
+
+/** 使用量の詳細。見出しの下に押し出して開く（本文には重ねない） */
+function UsageDetail({ id, name, u, onClose }: { id: string; name: string; u: UsageSnapshot; onClose: () => void }) {
+  const [refreshing, setRefreshing] = useState(false);
+
+  // 開いたとき・別のプロバイダーに切り替えたときに取り直す。新しい値は change（SSE）で画面に届く
+  useEffect(() => {
+    setRefreshing(true);
+    api
+      .refreshUsage()
+      .catch(() => {})
+      .finally(() => setRefreshing(false));
+  }, [id]);
+
+  useEffect(() => {
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') onClose();
+    };
+    document.addEventListener('keydown', escape);
+    return () => document.removeEventListener('keydown', escape);
+  }, [onClose]);
+
+  const { session, week, windows } = usageWindows(u);
+  return (
+    <section id="usage-detail" className={cx('usage-detail', usageColor(id))} aria-label={`${name} の使用量`}>
+      <div className="usage-detail-inner">
+        <UsageRings session={session?.percent} week={week?.percent} large />
+        <div className="usage-detail-main">
+          <div className="usage-pop-head">
+            <strong>{name}</strong>
+            {u.at && <span>更新: {ago(u.at)}{refreshing && <span className="usage-pop-refreshing"> ・更新中…</span>}</span>}
+          </div>
+          <div className="usage-pop-wins">
+            {windows.map((w) => (
+              <div key={w.kind} className="usage-pop-win">
+                <div className="usage-pop-line">
+                  <span className={cx('usage-key', w.kind, usageLevel(w.percent))} aria-hidden="true" />
+                  <span>{w.name}</span>
+                  {w.kind === 'session' && (
+                    <strong className={cx(usageLevel(w.percent) === 'hot' && 'hot')}>{w.percent}%</strong>
+                  )}
+                  {w.kind === 'week' && <span className="sr-only">{w.percent}%</span>}
+                </div>
+                {w.resetsAt && w.resetsAt !== '?' && <div className="usage-pop-reset">リセット: {w.resetsAt}</div>}
+              </div>
+            ))}
+          </div>
+        </div>
+        <button type="button" className="icon-btn usage-detail-close" title="閉じる" aria-label="閉じる" onClick={onClose}>
+          <X size={16} />
+        </button>
+      </div>
+    </section>
   );
 }
 
