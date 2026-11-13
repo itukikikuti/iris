@@ -2251,21 +2251,26 @@ button.list-row:hover,
   width: 248px;
 }
 
+/* 名前と更新時刻。並ばないときは更新時刻が名前の下の行に回る（更新時刻は折り返さない） */
 .usage-pop-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
   justify-content: space-between;
-  gap: var(--space-2);
+  gap: 2px var(--space-2);
   margin-bottom: 10px;
 }
 
 .usage-pop-head strong {
+  min-width: 0;
+  overflow-wrap: anywhere;
   font-size: var(--fs-md);
   font-weight: 600;
   color: var(--text);
 }
 
-.usage-pop-head span {
+.usage-pop-head > span {
+  white-space: nowrap;
   font-size: var(--fs-xs);
   color: var(--faint);
 }
