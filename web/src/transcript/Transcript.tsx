@@ -135,7 +135,7 @@ function InputView({ input, lookup }: { input: TurnInput; lookup?: SessionLookup
       input.source === 'result'
         ? [Inbox, 'セッションの結果']
         : input.source === 'approval'
-          ? [MessageSquarePlus, input.text.startsWith('【セッションへの送信') ? 'セッションへの送信の依頼' : 'セッション作成の依頼']
+          ? [MessageSquarePlus, 'セッション作成・送信の依頼']
           : input.source === 'session'
             ? [Send, (from && !from.main) || (!from && input.fromSessionId) ? 'セッションからのメッセージ' : agent ? 'エージェントからの依頼' : 'メインからの依頼']
             : [Layers, '待機中だったメッセージ'];
