@@ -995,6 +995,10 @@ pre.json {
   flex-shrink: 0;
 }
 
+.approval-toggle {
+  align-self: flex-start;
+}
+
 .approval-prompt {
   padding: 8px 10px;
   border-radius: var(--radius-sm);

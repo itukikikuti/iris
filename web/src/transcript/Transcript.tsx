@@ -188,6 +188,8 @@ const APPROVAL_BADGE: Record<ApprovalStatus, [string, string]> = {
 function ApprovalCard({ approval: a, device, model, prompt }: { approval: Omit<Approval, 'prompt'>; device: string; model: string; prompt: string }) {
   const [busy, setBusy] = useState<'approve' | 'reject' | null>(null);
   const [err, setErr] = useState('');
+  // 本文は開いたときだけ出す。許可を求める文が無い前の分は、何を頼むか分かるよう最初から出す
+  const [open, setOpen] = useState(false);
   const [badge, label] = APPROVAL_BADGE[a.status];
   const send = a.kind === 'send';
   // 自動拒否の字数。許可を求める文が無い前の分は、指示・メッセージの字数で拒否していた
@@ -228,9 +230,16 @@ function ApprovalCard({ approval: a, device, model, prompt }: { approval: Omit<A
           </span>
         </div>
       )}
-      <div className="approval-prompt">
-        <Collapsible text={prompt} lines={8} />
-      </div>
+      {a.request !== undefined && (
+        <button type="button" className="btn-link approval-toggle" aria-expanded={open} onClick={() => setOpen(!open)}>
+          {open ? '折りたたむ' : `${send ? 'メッセージ' : 'プロンプト'}を表示`}
+        </button>
+      )}
+      {(open || a.request === undefined) && (
+        <div className="approval-prompt">
+          {a.request === undefined ? <Collapsible text={prompt} lines={8} /> : <div className="input-text">{prompt}</div>}
+        </div>
+      )}
       {a.status === 'auto-rejected' && (
         <p className="hint">
           {rejectedLen
