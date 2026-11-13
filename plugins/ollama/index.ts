@@ -55,7 +55,7 @@ async function checkUsage(host: IrisHost): Promise<UsageSnapshot | undefined | n
   const inc = j.included;
   if (inc && Number(inc.allowance_usd) > 0) {
     const used = Number(inc.allowance_usd) - Number(inc.balance_usd);
-    out.session = { percent: pct((used / Number(inc.allowance_usd)) * 100), resetsAt: when(j.period?.until), label: '月間枠' };
+    out.session = { percent: pct((used / Number(inc.allowance_usd)) * 100), resetsAt: when(inc.period?.until), label: '月間枠' };
   }
   const win = (w: any, label: string): UsageWindow | undefined =>
     w && typeof w.remaining_percent === 'number' ? { percent: pct(100 - w.remaining_percent), resetsAt: when(w.resets_at), label } : undefined;
