@@ -15,7 +15,7 @@ import fs from 'node:fs';
 import { DEVICE_ID, checkConnection, ensureKey } from './devices.ts';
 import { contentOf, readTurnPage, readTurns, slimTurn, turnImage, type ContentBlock } from './transcript.ts';
 import { callSettings, createRealtimeSession, loadAsr, setOpenAiKey, speakable, synthesize, transcribe } from './call.ts';
-import { answerResult, finishTodo } from './tools.ts';
+import { answerResult, finishTodo, settleApproval } from './tools.ts';
 import { checkBody } from './self.ts';
 import { MAX_UPLOAD_BYTES, checkFiles, saveUpload, withAttachments } from './uploads.ts';
 import { imageHeaders, resolveImage } from './images.ts';
@@ -423,6 +423,9 @@ export function startHttp(app: App): void {
     return c.json({ ok: true });
   });
   api.post('/todos/:id/done', async (c) => c.json(finishTodo(app, c.req.param('id'), await c.req.json())));
+  // 会話のカード：start_session の許可・拒否
+  api.post('/approvals/:id/approve', (c) => c.json(settleApproval(app, c.req.param('id'), true)));
+  api.post('/approvals/:id/reject', (c) => c.json(settleApproval(app, c.req.param('id'), false)));
 
   // ---- 機器 ----
   api.get('/devices/key', async (c) => c.json({ publicKey: await ensureKey(app.config.dataDir) }));

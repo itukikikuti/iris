@@ -1,4 +1,5 @@
 import type {
+  Approval,
   AppState,
   CallSettings,
   CheckResult,
@@ -79,6 +80,7 @@ export const api = {
     req<SessionResult>('POST', `/api/results/${sessionId}/answer`, { text, files }),
   seenResult: (sessionId: string) => req<{ ok: boolean }>('POST', `/api/results/${sessionId}/seen`),
   finishTodo: (id: string, text: string, files?: string[]) => req<Todo>('POST', `/api/todos/${id}/done`, { text, files }),
+  settleApproval: (id: string, approve: boolean) => req<Approval>('POST', `/api/approvals/${id}/${approve ? 'approve' : 'reject'}`),
   deviceKey: () => req<{ publicKey: string }>('GET', '/api/devices/key'),
   addDevice: (d: Partial<Device>) => req<Device>('POST', '/api/devices', d),
   updateDevice: (id: string, d: Partial<Device>) => req<Device>('PUT', `/api/devices/${id}`, d),

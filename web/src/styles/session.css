@@ -918,6 +918,91 @@ pre.json {
   color: var(--err);
 }
 
+/* ---- start_session の許可待ち ---- */
+
+.approval-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: var(--space-3) 0;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  font-size: 13.5px;
+  overflow-wrap: anywhere;
+}
+
+/* 許可待ちは、返信待ちの帯と同じ虹の枠 */
+.approval-card.is-pending {
+  border-color: transparent;
+  background:
+    linear-gradient(var(--surface) 0 0) padding-box,
+    var(--rainbow) border-box;
+  background-size: var(--rainbow-size);
+  animation: var(--rainbow-anim);
+  animation-delay: var(--rainbow-delay, 0s);
+}
+
+.approval-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.approval-head > svg {
+  flex-shrink: 0;
+  color: var(--faint);
+}
+
+.approval-head > .badge {
+  margin-left: auto;
+}
+
+.approval-title {
+  font-weight: 600;
+}
+
+.approval-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px var(--space-3);
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+.approval-meta > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.approval-meta svg {
+  flex-shrink: 0;
+}
+
+.approval-prompt {
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+}
+
+.approval-card .hint,
+.approval-card .form-error {
+  margin: 0;
+}
+
+.approval-link {
+  align-self: flex-start;
+  font-size: var(--fs-sm);
+}
+
 /* ---- ToDo（TodoWrite） ---- */
 
 .todo-card {

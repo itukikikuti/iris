@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { EventEmitter } from 'node:events';
-import type { Device, SessionMeta, SessionResult, Todo, UsageSnapshot } from '../shared/types.ts';
+import type { Approval, Device, SessionMeta, SessionResult, Todo, UsageSnapshot } from '../shared/types.ts';
 import { readJsonFile, writeJsonFile } from '../shared/jsonfile.ts';
 import { nowIso } from './util.ts';
 
@@ -44,6 +44,8 @@ export class Store extends EventEmitter {
   /** セッションごとに最新の1件 */
   results: SessionResult[];
   todos: Todo[];
+  /** start_session の許可待ち（決着したものも残す） */
+  approvals: Approval[];
   /** 登録した機器 */
   devices: Device[];
   /** 頭（プラグイン）ごとの利用枠。覗けたものだけ入る */
@@ -57,13 +59,14 @@ export class Store extends EventEmitter {
     this.sessions = readJsonFile(path.join(this.dir, 'sessions.json'), []);
     this.results = readJsonFile(path.join(this.dir, 'results.json'), []);
     this.todos = readJsonFile(path.join(this.dir, 'todos.json'), []);
+    this.approvals = readJsonFile(path.join(this.dir, 'approvals.json'), []);
     this.devices = readJsonFile(path.join(this.dir, 'devices.json'), []);
     const saved = readJsonFile<Record<string, UsageSnapshot> | UsageSnapshot | null>(path.join(this.dir, 'usage.json'), {});
     // 古い形（Claude だけの1件）は claude の分として引き継ぐ
     this.usage = typeof saved?.at === 'string' ? { claude: saved as UsageSnapshot } : ((saved as Record<string, UsageSnapshot> | null) ?? {});
   }
 
-  private save(name: 'sessions' | 'results' | 'todos' | 'devices'): void {
+  private save(name: 'sessions' | 'results' | 'todos' | 'approvals' | 'devices'): void {
     writeJsonFile(path.join(this.dir, `${name}.json`), this[name]);
     this.emit('change');
   }
@@ -180,6 +183,24 @@ export class Store extends EventEmitter {
     if (this.todos.length === before) return false;
     this.save('todos');
     return true;
+  }
+
+  approval(id: string): Approval | undefined {
+    return this.approvals.find((a) => a.id === id);
+  }
+
+  addApproval(a: Approval): Approval {
+    this.approvals.push(a);
+    this.save('approvals');
+    return a;
+  }
+
+  updateApproval(id: string, patch: Partial<Approval>): Approval {
+    const a = this.approval(id);
+    if (!a) throw new Error(`許可待ちが見つかりません: ${id}`);
+    Object.assign(a, patch);
+    this.save('approvals');
+    return a;
   }
 
   device(id: string): Device | undefined {

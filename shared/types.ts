@@ -95,8 +95,34 @@ export interface Todo {
   closedAt?: string;
 }
 
-/** user=人 / answer=タスク画面からの返事 / session=別のセッションから / result=作ったセッションの結果 / system=まとめて届いた */
-export type InputSource = 'user' | 'answer' | 'session' | 'result' | 'system';
+/**
+ * start_session の許可待ち。pending=許可待ち / approved=許可して作った / rejected=拒否 / auto-rejected=プロンプトが長すぎて自動で拒否 / failed=許可したが作れなかった。
+ * 題名・機器・モデル・作業フォルダは、確かめて決めたもの（省略されたら既定）
+ */
+export type ApprovalStatus = 'pending' | 'approved' | 'rejected' | 'auto-rejected' | 'failed';
+
+export interface Approval {
+  id: string;
+  /** 頼んだセッション（メインかエージェント） */
+  sessionId: string;
+  prompt: string;
+  title: string;
+  modelId: string;
+  /** 無ければ iris 自身 */
+  deviceId?: string;
+  cwd: string;
+  effort?: EffortLevel;
+  status: ApprovalStatus;
+  createdAt: string;
+  closedAt?: string;
+  /** 許可して作ったセッション */
+  createdSessionId?: string;
+  /** 作れなかったときの誤り */
+  error?: string;
+}
+
+/** user=人 / answer=タスク画面からの返事 / session=別のセッションから / result=作ったセッションの結果 / approval=許可待ちの決着 / system=まとめて届いた */
+export type InputSource = 'user' | 'answer' | 'session' | 'result' | 'approval' | 'system';
 
 export interface TurnInput {
   text: string;
@@ -305,6 +331,8 @@ export interface AppState {
   devices: Device[];
   results: SessionResult[];
   todos: Todo[];
+  /** start_session の許可待ちと、決着したもの（新しい分だけ。プロンプトは会話の記録の側にあるので送らない） */
+  approvals: Omit<Approval, 'prompt'>[];
   models: ModelOption[];
   defaultModelId: string;
   /** 頭（プラグイン）ごとの利用枠。覗けたものだけ入る */

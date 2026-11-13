@@ -1,7 +1,9 @@
-import { useMemo, useState } from 'react';
-import { Brain, ChevronRight, CircleAlert, FileText, Inbox, Layers, MessageSquareReply, RotateCw, Send } from 'lucide-react';
-import type { TurnData, TurnInput } from '../../../shared/types.ts';
-import { buildItems, type Item, type StreamEvent } from './build.ts';
+import { createContext, useContext, useMemo, useState } from 'react';
+import { Brain, ChevronRight, CircleAlert, FileText, Folder, Inbox, Layers, Loader2, MessageSquarePlus, MessageSquareReply, Monitor, RotateCw, Send, Sparkles } from 'lucide-react';
+import type { Approval, ApprovalStatus, TurnData, TurnInput } from '../../../shared/types.ts';
+import { api } from '../api.ts';
+import { contentText } from '../components/Output.tsx';
+import { buildItems, type Item, type StreamEvent, type ToolCall } from './build.ts';
 import { ToolCallView } from './ToolCall.tsx';
 import { Markdown } from '../components/Markdown.tsx';
 import { ImageScope, ZoomImage, isImagePath, markdownImages, scopedImageSrc, withoutMarkdownImages, sessionImageUrl, useImageScope } from '../components/Images.tsx';
@@ -10,8 +12,25 @@ import { cx, dateTime, duration } from '../util.ts';
 /** セッション ID からタイトルを引く（入力の出どころを見せるため）。main はメインかエージェント（href はその会話。メインは #/） */
 export type SessionLookup = (id: string) => { title: string; main?: boolean; href?: string } | undefined;
 
+/** start_session の許可待ちを ID から引く（デバイスとモデルは画面に出す名前にして） */
+export type ApprovalLookup = (id: string) => { approval: Omit<Approval, 'prompt'>; device: string; model: string } | undefined;
+
+const Approvals = createContext<ApprovalLookup | undefined>(undefined);
+
 /** sessionId はこのやり取りのセッション（Markdown の画像のパスを、このセッションの画像として読む） */
-export function Transcript({ turns, running, lookup, sessionId }: { turns: TurnData[]; running: boolean; lookup?: SessionLookup; sessionId?: string }) {
+export function Transcript({
+  turns,
+  running,
+  lookup,
+  approvals,
+  sessionId,
+}: {
+  turns: TurnData[];
+  running: boolean;
+  lookup?: SessionLookup;
+  approvals?: ApprovalLookup;
+  sessionId?: string;
+}) {
   const items = useMemo(() => buildItems(turns), [turns]);
   // 動いているのは最後のターンだけ。それより前の「結果待ち」は中断されたもの
   const lastInput = items.map((it) => it.kind).lastIndexOf('input');
@@ -30,11 +49,13 @@ export function Transcript({ turns, running, lookup, sessionId }: { turns: TurnD
   }, [items]);
   return (
     <ImageScope.Provider value={sessionId}>
-      <div className="transcript">
-        {items.map((it, k) => (
-          <ItemView key={keys[k]} item={it} prev={items[k - 1]} live={running && k >= lastInput} lookup={lookup} />
-        ))}
-      </div>
+      <Approvals.Provider value={approvals}>
+        <div className="transcript">
+          {items.map((it, k) => (
+            <ItemView key={keys[k]} item={it} prev={items[k - 1]} live={running && k >= lastInput} lookup={lookup} />
+          ))}
+        </div>
+      </Approvals.Provider>
     </ImageScope.Provider>
   );
 }
@@ -52,6 +73,7 @@ function ItemList({ items, live, lookup }: { items: Item[]; live: boolean; looku
 const renderItems = (items: Item[], live: boolean) => <ItemList items={items} live={live} />;
 
 function ItemView({ item, prev, live, lookup }: { item: Item; prev?: Item; live: boolean; lookup?: SessionLookup }) {
+  const approvals = useContext(Approvals);
   switch (item.kind) {
     case 'input':
       return <InputView input={item.input} lookup={lookup} />;
@@ -59,8 +81,12 @@ function ItemView({ item, prev, live, lookup }: { item: Item; prev?: Item; live:
       return <Markdown className="assistant-text" text={item.text} />;
     case 'thinking':
       return <Thinking text={item.text} />;
-    case 'tool':
+    case 'tool': {
+      const found = approvals && approvalId(item.call);
+      const ap = found ? approvals(found) : undefined;
+      if (ap) return <ApprovalCard {...ap} prompt={String(item.call.input.prompt ?? '')} />;
       return <ToolCallView call={item.call} live={live} renderItems={renderItems} />;
+    }
     case 'error':
       return (
         <div className="callout callout-err transcript-error" role="alert">
@@ -104,13 +130,15 @@ function InputView({ input, lookup }: { input: TurnInput; lookup?: SessionLookup
   const from = input.fromSessionId ? lookup?.(input.fromSessionId) : undefined;
   // エージェントから（メインと違い、どのエージェントかを添える）。送り手が引けない（削除したエージェントなど）ときは、メインとは呼ばない
   const agent = !!from?.main && !!from.href && from.href !== '#/';
-  if (input.source === 'result' || input.source === 'session' || input.source === 'system') {
+  if (input.source === 'result' || input.source === 'session' || input.source === 'approval' || input.source === 'system') {
     const [Icon, label] =
       input.source === 'result'
         ? [Inbox, 'セッションの結果']
-        : input.source === 'session'
-          ? [Send, (from && !from.main) || (!from && input.fromSessionId) ? 'セッションからのメッセージ' : agent ? 'エージェントからの依頼' : 'メインからの依頼']
-          : [Layers, '待機中だったメッセージ'];
+        : input.source === 'approval'
+          ? [MessageSquarePlus, 'セッション作成の許可']
+          : input.source === 'session'
+            ? [Send, (from && !from.main) || (!from && input.fromSessionId) ? 'セッションからのメッセージ' : agent ? 'エージェントからの依頼' : 'メインからの依頼']
+            : [Layers, '待機中だったメッセージ'];
     return (
       <div className={cx('input-event', `from-${input.source}`)}>
         <div className="event-label">
@@ -138,6 +166,95 @@ function InputView({ input, lookup }: { input: TurnInput; lookup?: SessionLookup
       )}
       <UserMessage text={input.text} answer={input.source === 'answer'} />
       {time}
+    </div>
+  );
+}
+
+/** start_session の答えに書かれた許可待ちの ID（許可の仕組みより前の記録には無い） */
+function approvalId(call: ToolCall): string | undefined {
+  if (call.name !== 'mcp__iris__start_session' || !call.result) return undefined;
+  return contentText(call.result.content).match(/approval_id=([0-9a-f]+)/)?.[1];
+}
+
+const APPROVAL_BADGE: Record<ApprovalStatus, [string, string]> = {
+  pending: ['badge-warn', '許可待ち'],
+  approved: ['badge-ok', '許可済み'],
+  rejected: ['badge-neutral', '拒否'],
+  'auto-rejected': ['badge-err', '自動拒否'],
+  failed: ['badge-err', 'エラー'],
+};
+
+/** start_session の許可待ちのカード。決着したあとも、どうなったかを残す */
+function ApprovalCard({ approval: a, device, model, prompt }: { approval: Omit<Approval, 'prompt'>; device: string; model: string; prompt: string }) {
+  const [busy, setBusy] = useState<'approve' | 'reject' | null>(null);
+  const [err, setErr] = useState('');
+  const [badge, label] = APPROVAL_BADGE[a.status];
+  const settle = async (approve: boolean) => {
+    setBusy(approve ? 'approve' : 'reject');
+    setErr('');
+    try {
+      await api.settleApproval(a.id, approve);
+    } catch (e) {
+      setErr((e as Error).message);
+    } finally {
+      setBusy(null);
+    }
+  };
+  return (
+    <div className={cx('approval-card', a.status === 'pending' && 'is-pending')}>
+      <div className="approval-head">
+        <MessageSquarePlus size={15} aria-hidden="true" />
+        <span>セッションの作成</span>
+        <span className={cx('badge', badge)}>{label}</span>
+      </div>
+      <div className="approval-title">{a.title}</div>
+      <div className="approval-meta">
+        <span title="デバイス">
+          <Monitor size={13} aria-hidden="true" />
+          {device}
+        </span>
+        <span title="モデル">
+          <Sparkles size={13} aria-hidden="true" />
+          {model}
+        </span>
+        <span className="mono" title="作業ディレクトリ">
+          <Folder size={13} aria-hidden="true" />
+          {a.cwd || 'ホーム'}
+        </span>
+      </div>
+      <div className="approval-prompt">
+        <Collapsible text={prompt} lines={8} />
+      </div>
+      {a.status === 'auto-rejected' && <p className="hint">プロンプトが上限を超えたため、自動で拒否しました（{prompt.trim().length} 字）。</p>}
+      {a.status === 'failed' && (
+        <p className="form-error">
+          <CircleAlert size={14} aria-hidden="true" />
+          作成できませんでした: {a.error}
+        </p>
+      )}
+      {a.createdSessionId && (
+        <a className="btn-link approval-link" href={`#/sessions/${a.createdSessionId}`}>
+          作成したセッションを開く
+        </a>
+      )}
+      {a.status === 'pending' && (
+        <div className="btn-row end">
+          <button type="button" className="btn btn-secondary" disabled={!!busy} onClick={() => settle(false)}>
+            {busy === 'reject' && <Loader2 className="spin" size={16} aria-hidden="true" />}
+            拒否
+          </button>
+          <button type="button" className="btn btn-primary" disabled={!!busy} onClick={() => settle(true)}>
+            {busy === 'approve' && <Loader2 className="spin" size={16} aria-hidden="true" />}
+            許可
+          </button>
+        </div>
+      )}
+      {err && (
+        <p className="form-error" role="alert">
+          <CircleAlert size={14} aria-hidden="true" />
+          {err}
+        </p>
+      )}
     </div>
   );
 }

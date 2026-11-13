@@ -47,6 +47,9 @@ export class App {
       .filter((t) => t.status === 'done')
       .sort((a, b) => (b.closedAt ?? '').localeCompare(a.closedAt ?? ''))
       .slice(0, 100);
+    // 許可待ちは全部、決着したものは新しい 200 件だけ（古いカードは、ふつうの道具の表示に戻る）
+    const settled = store.approvals.filter((a) => a.status !== 'pending').slice(-200);
+    const approvals = [...store.approvals.filter((a) => a.status === 'pending'), ...settled].map(({ prompt: _, ...a }) => a);
     return {
       main: main && slim(main),
       mainDir: mainDir(config),
@@ -60,6 +63,7 @@ export class App {
       devices: [irisDevice(config), ...store.devices],
       results: store.results.filter((r) => shown.has(r.sessionId)),
       todos: [...store.todos.filter((t) => t.status === 'open'), ...closed],
+      approvals,
       models: this.plugins.models(),
       defaultModelId: config.defaultModelId,
       usage: store.usage,

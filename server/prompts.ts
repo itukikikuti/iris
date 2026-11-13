@@ -15,6 +15,9 @@ const showRule = (app: App, work: boolean): string => {
   return `- 画像やファイルを見せるときは、${d} の中に置いて、絶対パスで \`![説明](パス)\` / \`[名前](パス)\` と書く（空白を含むパスは <> で囲む）。${work ? `作業ディレクトリが ${d} の外なら、見せたいものは ${path.join(d, 'files')}/ などにコピーしてから書く。` : ''}\n`;
 };
 
+/** start_session の prompt の上限（字数）。超えたら許可待ちにせず、自動で拒否する */
+export const SESSION_PROMPT_MAX = 1500;
+
 /** メインかエージェントの呼び名（道具の答えやメッセージに出す） */
 export const leadName = (s: SessionMeta): string => (s.team ? `エージェント「${s.team}」` : 'メイン');
 
@@ -37,6 +40,7 @@ export function mainAppend(app: App, s: SessionMeta): string {
 ${self}- 使える道具は、Web の検索と取得、ファイルの道具（読む・書く・直す・探す）、iris の道具だけ。
 - 専用フォルダ ${dir} がある。自由に使ってよい。ファイルの道具で扱えるのはこのフォルダの中だけ。
 - 実際の作業は、start_session で新しいセッションを作って頼む。セッションがターンを終えるたびに、その結果がこの会話に届く。続きを頼むときは send_to_session。
+- start_session は人の許可を待つ。「許可待ち」が返ったら、結果が届くまで待ってターンを終える（同じ依頼で呼び直さない）。prompt は ${SESSION_PROMPT_MAX} 字以内で簡潔に。
 ${others}${showRule(app, false)}`;
 }
 

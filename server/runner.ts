@@ -310,6 +310,10 @@ export class Runner {
   removeTeam(id: string): void {
     const s = this.teamOf(id);
     if (this.active.has(s.id) || s.status === 'running') throw new Error('実行中のエージェントは削除できません。停止してから削除してください');
+    // 頼んだ許可待ちは、決める画面が無くなるので拒否にしておく
+    for (const a of this.app.store.approvals) {
+      if (a.sessionId === s.id && a.status === 'pending') this.app.store.updateApproval(a.id, { status: 'rejected', closedAt: nowIso() });
+    }
     this.app.store.removeSession(s.id);
   }
 
@@ -321,8 +325,11 @@ export class Runner {
     return this.app.store.updateSession(s.id, { modelId }, false);
   }
 
-  /** メインかエージェントが新しいセッションを作る */
-  createSession(opts: CreateSessionOptions): SessionMeta {
+  /**
+   * 新しいセッションの中身を確かめて決める（モデル・頭・機器・作業フォルダ・題名）。誤りがあれば投げる。
+   * start_session の許可待ちも、作る前にここで確かめる
+   */
+  checkSession(opts: CreateSessionOptions) {
     const { config, store } = this.app;
     const modelId = this.pickModel(opts.modelId);
     const { head, effort } = this.headOf(modelId);
@@ -334,10 +341,7 @@ export class Runner {
     const cwd = device ? opts.cwd?.trim() || device.defaultCwd || '' : opts.cwd?.trim() ? path.resolve(opts.cwd.trim()) : config.defaultCwd;
     if (!device && !fs.existsSync(cwd)) throw new Error(`作業ディレクトリが存在しません: ${cwd}`);
     if (device && !this.app.plugins.get(head)?.device) throw new Error(`プロバイダー「${head}」はまだデバイス上で実行できません（デバイスを指定しないでください）`);
-    const now = nowIso();
-    const meta = store.addSession({
-      id: newId(),
-      role: 'work',
+    return {
       title: opts.title?.trim() || firstLine(opts.message, 40) || '無題',
       modelId,
       head,
@@ -345,6 +349,18 @@ export class Runner {
       deviceId: device?.id,
       // 考える量は、選べるモデルのときだけ持たせる（Ollama には無い）
       effort: effort ? opts.effort : undefined,
+    };
+  }
+
+  /** メインかエージェントが新しいセッションを作る */
+  createSession(opts: CreateSessionOptions): SessionMeta {
+    const { store } = this.app;
+    const checked = this.checkSession(opts);
+    const now = nowIso();
+    const meta = store.addSession({
+      id: newId(),
+      role: 'work',
+      ...checked,
       parentId: opts.parentId,
       createdAt: now,
       updatedAt: now,
@@ -371,9 +387,9 @@ export class Runner {
 
   stop(sessionId: string): void {
     const { store } = this.app;
-    // 待たせていたメッセージは捨てる。ただし、メインやエージェントに届いた作ったセッションの結果は捨てない（次に動くときに一緒に渡す）。
+    // 待たせていたメッセージは捨てる。ただし、メインやエージェントに届いた作ったセッションの結果と許可待ちの決着は捨てない（次に動くときに一緒に渡す）。
     // 止めるだけでは「最後に動いた時刻」を変えない（一覧の並びが変わらないように）
-    store.updateSession(sessionId, { queue: (store.session(sessionId)?.queue ?? []).filter((q) => q.source === 'result') }, false);
+    store.updateSession(sessionId, { queue: (store.session(sessionId)?.queue ?? []).filter((q) => q.source === 'result' || q.source === 'approval') }, false);
     this.active.get(sessionId)?.abort();
   }
 

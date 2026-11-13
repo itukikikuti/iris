@@ -48,7 +48,7 @@ import { alertDialog, confirmDialog } from "../components/Dialog.tsx";
 import { EffortPicker } from "../components/EffortPicker.tsx";
 import { useSendKey } from "../components/sendKey.ts";
 import { StatusBadge, sessionState } from "./SessionsPage.tsx";
-import { Transcript, type SessionLookup } from "../transcript/Transcript.tsx";
+import { Transcript, type ApprovalLookup, type SessionLookup } from "../transcript/Transcript.tsx";
 import { cx, dateTime, leadOf, plainFirstLine, shortPath, useScrolledPast } from "../util.ts";
 
 type LiveEvent = Extract<ServerEvent, { type: "turn-start" | "session-event" }>;
@@ -400,6 +400,16 @@ export function SessionView({
       ? { title: l.name, main: true, href: l.href }
       : state.sessions.find((s) => s.id === sid);
   };
+  const approvals: ApprovalLookup = (aid) => {
+    const approval = state.approvals.find((a) => a.id === aid);
+    if (!approval) return undefined;
+    const d = approval.deviceId ?? IRIS_DEVICE_ID;
+    return {
+      approval,
+      device: state.devices.find((x) => x.id === d)?.label ?? d,
+      model: state.models.find((m) => m.id === approval.modelId)?.label ?? approval.modelId,
+    };
+  };
   const lastTurn = turns?.[turns.length - 1];
   const runningSince = lastTurn?.input.at || meta.updatedAt;
 
@@ -575,7 +585,7 @@ export function SessionView({
         </div>
       )}
       {turns && (
-        <Transcript turns={turns} running={running} lookup={lookup} sessionId={meta.id} />
+        <Transcript turns={turns} running={running} lookup={lookup} approvals={approvals} sessionId={meta.id} />
       )}
 
       {meta.queue.length > 0 && (
