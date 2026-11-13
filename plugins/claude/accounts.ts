@@ -5,7 +5,7 @@
 //       token … `claude setup-token` で作った長期のトークンを貼ったもの。機器に配れるのはこれだけ（更新しないので、複数の機械で使っても壊れない）
 //   - 会話の記録など（projects・todos など）は、アカウントの間で共有する（元の置き場所へのリンク）。
 //     アカウントを替えても、同じ会話を続けられる
-//   - 使用量は、oauth はそのアカウントのログインで Anthropic の使用量の口に聞く。token は `/usage` を覗く（usage.ts）
+//   - 使用量は、oauth はそのアカウントのログインで Anthropic の使用量の口に聞く。token はその口に聞ける範囲（スコープ）を持たないので取らない
 
 import fs from 'node:fs';
 import os from 'node:os';
@@ -14,7 +14,6 @@ import { AccountStore, linkInto, type AccountMeta } from '../../shared/accounts.
 import type { IrisHost } from '../../shared/plugin.ts';
 import { clockText } from '../../shared/term.ts';
 import type { UsageSnapshot, UsageWindow } from '../../shared/types.ts';
-import { checkUsage as checkUsageProbe } from './usage.ts';
 
 export const store = (host: IrisHost) => new AccountStore(host.home);
 
@@ -140,15 +139,16 @@ async function oauthUsage(host: IrisHost, id: string): Promise<UsageSnapshot> {
   return { at: new Date().toISOString(), session: toWindow(j.five_hour, '5時間枠'), week: toWindow(j.seven_day, '週間枠') };
 }
 
-/** そのアカウントの使用量を覗き、アカウントに残す */
-export async function refreshAccountUsage(host: IrisHost, id: string): Promise<UsageSnapshot | undefined> {
+/** そのアカウントの使用量を覗き、アカウントに残す。token のアカウントは取れないので null */
+export async function refreshAccountUsage(host: IrisHost, id: string): Promise<UsageSnapshot | undefined | null> {
   const s = store(host);
   const acc = s.get(id);
   if (!acc) return undefined;
+  if (acc.kind === 'token') return null;
   try {
-    const usage = acc.kind === 'token' ? await checkUsageProbe(host, readToken(host, id)) : await oauthUsage(host, id);
-    if (usage) s.update(id, { usage, usageError: undefined });
-    return usage ?? undefined;
+    const usage = await oauthUsage(host, id);
+    s.update(id, { usage, usageError: undefined });
+    return usage;
   } catch (e) {
     s.update(id, { usageError: (e as Error).message });
     return undefined;

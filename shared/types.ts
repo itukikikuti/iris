@@ -240,7 +240,7 @@ export interface ModelChoice {
 export interface UsageWindow {
   /** 使った割合（0〜100） */
   percent: number;
-  /** リセットされる時刻。画面にそのまま出す文字（例: claude CLI の `/usage` が出した "12am (Asia/Tokyo)"） */
+  /** リセットされる時刻。画面にそのまま出す文字（例: "12:00"、"11/14 12:00"） */
   resetsAt: string;
   /** 窓の呼び名（例: "5時間"）。無ければ画面側の既定（session=5時間、week=週） */
   label?: string;
