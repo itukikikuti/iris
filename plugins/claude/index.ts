@@ -3,7 +3,9 @@
 //   メイン … 標準の道具は Web とファイル（専用フォルダの中だけ。iris の hook が見る）。利用者の設定は読ませない
 //   作ったセッション … 制限なし。Stop hook で結果を必ず1件出させる。機器の上でも動かせる（SSH 越しに Claude Code を起こす）
 // 1ターンごとに `claude -p` を1つ起こし、頼みを標準入力で渡す。出来事（stream-json）を1行ずつ読んでそのまま返し、
-// 区切り（result）が来たらターンを終える（Claude Code が自分で終わらなければ止める。バックグラウンドの作業も一緒に止まる）。
+// Claude Code が自分で終わったらターンを終える。区切り（result）のあとも、バックグラウンドの作業が残っていれば、Claude Code はそれを待ち
+// （Bash は timeout（既定10分）、ほかの作業は待ち始めてから10分（CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS の既定）で自分で止める）、
+// 作業の知らせで起き直して、もう一度区切りを出す。iris が止めるのは、人が止めたときだけ。
 //   - iris の道具は MCP の設定（HTTP の URL）で渡す
 //   - hook（メインの PreToolUse・作ったセッションの Stop）は HTTP の hook で、iris の hook の入り口に聞かせる。
 //     圧縮の指示（PreCompact）は、指示を書いたファイルをそのまま出すコマンドの hook
@@ -39,14 +41,11 @@ const MAIN_TOOLS = ['WebSearch', 'WebFetch', 'Read', 'Write', 'Edit', 'Grep', 'G
 /** 画面の無い実行では使えない（またはこの仕組みの道具と役割が重なる）標準の道具 */
 const DISALLOWED_TOOLS = ['AskUserQuestion', 'EnterPlanMode', 'ExitPlanMode', 'CronCreate', 'CronDelete', 'CronList', 'ScheduleWakeup', 'PushNotification', 'RemoteTrigger'];
 
-/** 作ったセッションに足す約束（区切りのあとで止めるので、バックグラウンドの作業を残したまま終えないように） */
-const WORK_NOTE = '- ターンを終えると、そのターンにバックグラウンドで動かしていた作業（Bash・サブエージェントなど）は止まる。その結果が要るなら、終わるのを待ってからターンを終える。\n';
+/** 作ったセッションに足す約束（ターンを終えても、バックグラウンドの作業が終わるまではセッションが空かないこと） */
+const WORK_NOTE =
+  '- ターンを終えても、バックグラウンドで動かしている作業（Bash・Monitor・サブエージェントなど）が残っていれば、それが終わるまで、このセッションは動いたままになる（その間に届いたメッセージは待たされる）。' +
+  'バックグラウンドの Bash は timeout（既定10分）で、ほかの作業はターンを終えてから10分で止められる。終わったり止められたりすると知らせが届き、続きのやり取りになる。\n';
 
-/**
- * 区切り（result）のあと、Claude Code が自分で終わるのを待つ長さ。
- * 過ぎても動いているのは、バックグラウンドの作業の終わりを待っているときなので、止める
- */
-const EXIT_GRACE_MS = 5_000;
 /** 止めて（SIGTERM）から、まだ終わらなければ強く止める（SIGKILL）までの長さ */
 const KILL_AFTER_MS = 5_000;
 /** 出力が閉じないとき（孫のプロセスが握っているなど）に、終わってから待つ長さ */
@@ -252,7 +251,7 @@ function turnArgs(t: PluginTurn, host: IrisHost, base: string, instructions: str
   return args;
 }
 
-/** この仕組みの約束（作ったセッションには、区切りで止めることも添える） */
+/** この仕組みの約束（作ったセッションには、バックグラウンドの作業の扱いも添える） */
 const instructionsOf = (t: PluginTurn) => (t.session.role === 'main' ? t.instructions : `${t.instructions.replace(/\n*$/, '\n')}${WORK_NOTE}`);
 
 /**
@@ -287,7 +286,7 @@ function removeInstructions(host: IrisHost, d: Device, file: string): void {
 
 /**
  * 起こした Claude Code に頼みを渡し、出来事を1つずつ返す。最後はいつも区切り（result）で終わる。
- * 区切りが来たらターンを終える（自分で終わらなければ止める）。止めた（abort）ときは投げる
+ * Claude Code が終わるまで読む（区切りのあとも、バックグラウンドの作業の知らせで起き直すことがある）。止めた（abort）ときは投げる
  */
 async function* stream(
   proc: SpawnedProgram,
@@ -348,7 +347,6 @@ async function* stream(
   proc.stdin.on('error', () => {});
   proc.stdin.end(prompt);
 
-  let graceTimer: NodeJS.Timeout | undefined;
   /** 区切り（result）が来たか・いまの区切りが開いているか（init から result まで） */
   let settled = false;
   let open = false;
@@ -379,8 +377,7 @@ async function* stream(
       }
       if (ev.session_id) sessionId = ev.session_id;
       if (ev.type === 'system' && ev.subtype === 'init') {
-        // バックグラウンドの作業の知らせで、区切りのあとにもう一度起き直した
-        clearTimeout(graceTimer);
+        // 区切りの始まり（区切りのあとなら、バックグラウンドの作業の知らせで起き直した）
         open = true;
       } else if (ev.type === 'result') {
         // エラーの区切りに文が無い（起きる前の失敗など）ときは、理由（errors）と stderr を文にする（画面と記録に理由が残るように）
@@ -390,14 +387,10 @@ async function* stream(
         }
         open = false;
         settled = true;
-        clearTimeout(graceTimer);
-        graceTimer = setTimeout(terminate, EXIT_GRACE_MS);
-        graceTimer.unref();
       }
       yield ev;
     }
   } finally {
-    clearTimeout(graceTimer);
     clearTimeout(killTimer);
     abort.removeEventListener('abort', onAbort);
     rl.close();

@@ -5,8 +5,7 @@ import path from 'node:path';
 import type { HeadEvent, SessionMeta, TurnData, TurnInput } from '../shared/types.ts';
 import { readJson, truncate } from './util.ts';
 
-/** submit.json … そのターンに submit_result で出した結果（最後の1件。iris が途中で止まっても、起き直してから届けられるように残す） */
-export type TurnFileKind = 'in.json' | 'out.jsonl' | 'err.txt' | 'submit.json';
+export type TurnFileKind = 'in.json' | 'out.jsonl' | 'err.txt';
 
 export function sessionDir(dataDir: string, id: string): string {
   return path.join(dataDir, 'sessions', id);

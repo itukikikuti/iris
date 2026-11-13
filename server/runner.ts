@@ -1,7 +1,7 @@
 // セッションを動かす。1ターンごとに、そのセッションの頭（プラグイン）を1回動かす。
 //   メイン・エージェント … 記憶役。メインは1つ、エージェントは分野ごとにいくつでも（同じ種類のセッションで、違うのは専用フォルダだけ）。
 //                          同じ会話をずっと続ける。頭はいつも Claude（モデルは Claude の中で選べる）
-//   作ったセッション … メインかエージェントが作る。制限はかけない。1ターンの終わりに必ず1件の結果を出し、それが作ったセッションに届く
+//   作ったセッション … メインかエージェントが作る。制限はかけない。1ターンに必ず1件の結果を出し、出したときにすぐ作ったセッションに届く
 // 頭ごとの違い（起こし方・道具の渡し方・hook）はプラグイン（plugins/）が受け持つ。
 
 import dns from 'node:dns/promises';
@@ -16,7 +16,7 @@ import { mediaDir } from './images.ts';
 import { createMainTools, createWorkTools } from './tools.ts';
 import { resultMessage } from './tools.ts';
 import { readTurn, readTurns, sessionDir, turnFile, turnPieces, turnsToText } from './transcript.ts';
-import { firstLine, newId, nowIso, readJson, truncate } from './util.ts';
+import { firstLine, newId, nowIso, truncate } from './util.ts';
 
 /** メインとエージェントを受け持つ頭（プラグイン） */
 const MAIN_HEAD = 'claude';
@@ -131,11 +131,11 @@ export class Runner {
   private active = new Map<string, AbortController>();
   /** 動いているターンの頭への窓口。エフォートの切り替えなど、途中で指示を送るのに使う */
   private live = new Map<string, { setEffort: (e: EffortLevel | null) => void }>();
-  /** このターンに submit_result で出された結果（最後の1件）と、それを出した区切り */
-  private submitted = new Map<string, { kind: ResultKind; body: string; round: number }>();
+  /** このターンに submit_result で出された結果（最後の1件。出したときに届けてある）と、それを出した区切り */
+  private submitted = new Map<string, { kind: ResultKind; round: number }>();
   /**
    * 動いているターンの、いまの区切りの番号（頭が system/init を出すたびに進む）。
-   * Claude Code は、バックグラウンドの作業の知らせで1ターンの中で何度も起き直す。結果として数えるのは、最後の区切りで出したものだけ
+   * Claude Code は、バックグラウンドの作業の知らせで1ターンの中で何度も起き直す。最後の区切りで結果を出していなければ、ターンの終わりに仕組みが作って届ける
    * （区切りの result はまとめて後から届くことがあるので、result ではなく区切りの始まりで数える）
    */
   private rounds = new Map<string, number>();
@@ -180,8 +180,8 @@ export class Runner {
       if (interrupted) {
         const last = s.role === 'main' ? readTurn(config.dataDir, s.id, s.turns) : undefined;
         if (last && !last.events.some(isInit)) this.requeueUnread(s, last.input, false);
-        // 印の無い作ったセッション（印を付ける前の版で始めたターン）も、動いている途中なら結果はまだ渡っていない
-        store.updateSession(s.id, { status: 'error', lastError: INTERRUPTED, ...(s.role === 'work' && !s.undelivered ? { undelivered: s.turns } : {}) });
+        // 印の無い作ったセッションは、結果をもう渡してある（出したときに渡す。そのあとバックグラウンドの作業を待っていた）
+        store.updateSession(s.id, { status: 'error', lastError: INTERRUPTED });
       }
       // 結果を作ったセッションに渡さないまま止まったターン（動いている途中・終わったあと渡す前）は、ここで渡す。
       // 作ったセッションの待ち行列に積むだけで、流すのは名前が引けるのを待ってから（resumeQueued）
@@ -390,20 +390,19 @@ export class Runner {
     return updated;
   }
 
-  /** 作ったセッションが submit_result を呼んだ。このターンの結果として覚えておく（最後の1件が残る） */
+  /**
+   * 作ったセッションが submit_result を呼んだ。ターンの終わりを待たずに、その場で届ける（呼ぶたびに1回ずつ。タスク画面には最後の1件が残る）。
+   * Claude Code は結果を出したあとも、バックグラウンドの作業を待って、しばらく終わらないことがあるため
+   */
   submitResult(sessionId: string, kind: ResultKind, body: string): void {
-    this.submitted.set(sessionId, { kind, body: body.trim(), round: this.rounds.get(sessionId) ?? 0 });
-    // iris が途中で止まっても、起き直してから届けられるように記録にも残す
-    const turn = this.app.store.session(sessionId)?.turns;
-    try {
-      if (turn) fs.writeFileSync(turnFile(this.app.config.dataDir, sessionId, turn, 'submit.json'), JSON.stringify({ kind, body: body.trim() }, null, 2));
-    } catch (e) {
-      console.error(`[iris] ${sessionId} の結果を記録に残せなかった: ${(e as Error).message}`);
-    }
+    const s = this.app.store.session(sessionId);
+    if (!s || !this.active.has(sessionId)) throw new Error('このセッションのターンは終わっています');
+    this.submitted.set(sessionId, { kind, round: this.rounds.get(sessionId) ?? 0 });
+    this.deliverResult(s, { sessionId, turn: s.turns, kind, body: body.trim(), at: nowIso() }, true, true);
   }
 
   /** いまの区切りで出された結果（前の区切りで出したものは、そのあとも作業が続いたので数えない） */
-  private freshResult(sessionId: string): { kind: ResultKind; body: string } | undefined {
+  private freshResult(sessionId: string): { kind: ResultKind } | undefined {
     const sub = this.submitted.get(sessionId);
     return sub && sub.round === (this.rounds.get(sessionId) ?? 0) ? sub : undefined;
   }
@@ -542,7 +541,12 @@ export class Runner {
       for await (const ev of untilStopped(events, abort.signal)) {
         // 「考え中のトークン数」は大量に出るので、画面に流すだけで残さない
         if (!(ev.type === 'system' && ev.subtype === 'thinking_tokens')) fs.writeSync(out!, `${JSON.stringify(ev)}\n`);
-        if (isInit(ev)) this.rounds.set(meta.id, (this.rounds.get(meta.id) ?? 0) + 1);
+        if (isInit(ev)) {
+          this.rounds.set(meta.id, (this.rounds.get(meta.id) ?? 0) + 1);
+          // 結果を渡したあとに起き直した（バックグラウンドの作業の知らせ）。この区切りの結果はまだ渡っていないので、印を付け直す
+          const now = store.session(meta.id);
+          if (now?.role === 'work' && now.undelivered !== turn) store.updateSession(meta.id, { undelivered: turn }, false);
+        }
         if (ev.type === 'result') result = ev;
         if (ev.type === 'system' && ev.subtype === 'api_retry') lastRetry = ev;
         if (ev.type === 'system' && ev.subtype === 'post_turn_summary' && ev.status_detail) {
@@ -584,7 +588,9 @@ export class Runner {
     try {
       let held = false;
       if (s.role === 'work') {
-        this.deliverResult(s, this.endResult(s, turn, result, lastError));
+        // 最後の区切りで出した結果は、出したときに渡してある（印も消えているので、ここでは何もしない）
+        const r = this.endResult(s, turn, result, lastError);
+        if (r) this.deliverResult(s, r);
         // 答えを出し終えたあと、そのセッションの頭の利用枠を覗く（返事そのものは待たせない）
         void this.app.plugins.refreshUsage(s.head ?? MAIN_HEAD);
       } else if (status === 'error' && !this.rounds.get(s.id)) {
@@ -608,61 +614,58 @@ export class Runner {
   }
 
   /**
-   * 終わったターンの結果。最後の区切りで出ていなければ、仕組みが最後の返答から「途中」として作る
-   * （前の区切りで出した途中の報告を、そのあとの作業の結果の代わりに届けない）
+   * 終わったターンで、仕組みが代わりに届ける結果。最後の区切りで出ていれば（出したときに届けてあるので）無し。
+   * 出ていなければ、最後の返答から「途中」として作る（前の区切りで出した結果は届けてあるが、そのあとの作業の結果ではない）
    */
-  private endResult(s: SessionMeta, turn: number, result: HeadEvent | undefined, error: string | undefined): SessionResult {
+  private endResult(s: SessionMeta, turn: number, result: HeadEvent | undefined, error: string | undefined): SessionResult | undefined {
     const sub = this.freshResult(s.id);
-    // 前の区切りで出した結果があれば、古くなったことを添える
+    // 前の区切りで出した結果があれば、そのあとも作業が続いたことを添える
     const stale = sub ? undefined : this.submitted.get(s.id)?.kind;
-    const note = stale ? `\n\n（このターンの前のほうで出した結果（${RESULT_LABEL[stale]}）は、そのあとも作業が続いたので古い）` : '';
+    const note = stale ? `\n\n（このターンの前のほうで出した結果（${RESULT_LABEL[stale]}）は届けてあるが、そのあとも作業が続いた）` : '';
     this.submitted.delete(s.id);
     this.rounds.delete(s.id);
-    return sub
-      ? { sessionId: s.id, turn, kind: sub.kind, body: sub.body, at: nowIso() }
-      : { sessionId: s.id, turn, kind: 'progress', body: truncate(fallbackBody(result, error), 4000) + note, at: nowIso(), auto: true };
+    if (sub) return undefined;
+    return { sessionId: s.id, turn, kind: 'progress', body: truncate(fallbackBody(result, error), 4000) + note, at: nowIso(), auto: true };
   }
 
   /**
-   * 終わり方が分からないまま残ったターン（再起動・落ちた・後始末の失敗）の結果。
-   * 作ってあればそれ、submit_result で出していればそれ（切れたことを添える）、無ければ最後の返答から「途中」として作る
+   * 終わり方が分からないまま残ったターン（再起動・落ちた・後始末の失敗）の、まだ渡していない区切りの結果。
+   * submit_result で出したものは出したときに渡してあるので、最後の返答から「途中」として作る
    */
   private leftoverResult(s: SessionMeta, reason: string): SessionResult {
-    const { store, config } = this.app;
+    const { config } = this.app;
     const turn = s.undelivered ?? s.turns;
-    const made = store.result(s.id);
-    if (made?.turn === turn) return made;
-    const sub = this.submitted.get(s.id) ?? readJson<{ kind: ResultKind; body: string } | undefined>(turnFile(config.dataDir, s.id, turn, 'submit.json'), undefined);
-    if (sub) return { sessionId: s.id, turn, kind: sub.kind, body: `${sub.body}\n\n（このあと、${reason}）`, at: nowIso() };
     const said = turnPieces(readTurn(config.dataDir, s.id, turn)).findLast((p) => p.role === 'あなた' && !p.depth)?.text.trim();
     return { sessionId: s.id, turn, kind: 'progress', body: truncate(`${reason}${said ? `\n\n最後の返答:\n${said}` : ''}`, 4000), at: nowIso(), auto: true };
   }
 
   /**
-   * ターンの結果を1件だけ残し、作ったセッション（メインかエージェント。もう無ければタスク画面だけ）に渡す。作ったセッションのターンは、終わり方によらず（ふつうに終わった・エラー・止めた・
-   * 始める前の失敗・後始末の失敗・再起動や落ちたあと）、すべてここを通る。
-   * 渡すのはそのターンの印（undelivered）があるときだけで、渡したら印を消す（同じターンを2回渡さない）。
+   * 結果をタスク画面に残し（セッションごとに最後の1件）、作ったセッション（メインかエージェント。もう無ければタスク画面だけ）に渡す。
+   * submit_result で出したものは出したときに（submitted）、出さずに終わった区切りは、終わり方によらず（ふつうに終わった・エラー・止めた・
+   * 始める前の失敗・後始末の失敗・再起動や落ちたあと）ここを通る。
+   * 仕組みが作る分は、そのターンの印（undelivered）があるときだけ渡し、渡したら印を消す（同じ区切りを2回渡さない）。
    * flush=false なら、作ったセッションの待ち行列に積むだけで流さない
    */
-  private deliverResult(s: SessionMeta, r: SessionResult, flush = true): void {
+  private deliverResult(s: SessionMeta, r: SessionResult, flush = true, submitted = false): void {
     const { store } = this.app;
-    if (s.undelivered !== r.turn) return;
-    try {
-      store.setResult(r);
-    } catch (e) {
-      // 保存できなくても、作ったセッションには渡す（タスク画面の分は、次に保存できたときに残る）
-      console.error(`[iris] ${s.id} の結果を保存できなかった: ${(e as Error).message}`);
-    }
+    if (!submitted && s.undelivered !== r.turn) return;
     const found = s.parentId ? store.session(s.parentId) : undefined;
     const parent = found && found.id === s.parentId && found.role === 'main' ? found : undefined;
-    // 印を消すのは、作ったセッションの待ち行列に積むのと同じ1回の保存で（間で落ちても、届かない・2回届くが起きないように）
+    // 印を消すのは、作ったセッションの待ち行列に積むのと同じ1回の保存で（間で落ちても、届かない・2回届くが起きないように）。
+    // タスク画面に残すのはそのあと（間で落ちたら、タスク画面に載らないだけで、2回は届かない）
     s.undelivered = undefined;
     if (parent) {
       store.updateSession(parent.id, { queue: [...parent.queue, { text: resultMessage(this.app, r), source: 'result', at: nowIso(), fromSessionId: s.id }] });
-      if (flush) this.flushQueue(parent.id);
     } else {
       store.updateSession(s.id, {}, false);
     }
+    try {
+      store.setResult(r);
+    } catch (e) {
+      // 保存できなくても、作ったセッションには渡してある（タスク画面の分は、次に保存できたときに残る）
+      console.error(`[iris] ${s.id} の結果を保存できなかった: ${(e as Error).message}`);
+    }
+    if (parent && flush) this.flushQueue(parent.id);
   }
 
   /**
