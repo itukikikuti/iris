@@ -6,7 +6,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { AccountStore, jwtClaims, linkInto, symlinkDir, type AccountMeta } from '../../shared/accounts.ts';
+import { AccountStore, jwtClaims, linkInto, symlinkDir } from '../../shared/accounts.ts';
 import type { IrisHost } from '../../shared/plugin.ts';
 
 export const store = (host: IrisHost) => new AccountStore(host.home);
@@ -67,21 +67,20 @@ const legacyHome = (host: IrisHost) => path.join(host.home, 'codex-home');
  * Codex は会話の記録の場所を前の場所のまま覚えているので、前の場所から新しい場所へリンクを残す。
  * 前の場所から動かしたらすぐ登録する（途中で失敗しても、ログインが登録されないまま宙に浮かないように）
  */
-export function migrateLegacyHome(host: IrisHost): AccountMeta | undefined {
+export function migrateLegacyHome(host: IrisHost): void {
   const legacy = legacyHome(host);
-  if (!fs.existsSync(legacy) || fs.lstatSync(legacy).isSymbolicLink() || store(host).list().length) return undefined;
-  if (!fs.existsSync(path.join(legacy, 'auth.json'))) return undefined;
+  if (!fs.existsSync(legacy) || fs.lstatSync(legacy).isSymbolicLink() || store(host).list().length) return;
+  if (!fs.existsSync(path.join(legacy, 'auth.json'))) return;
   const s = store(host);
   const { id } = s.reserve();
   const home = homeOf(host, id);
   fs.rmSync(home, { recursive: true, force: true });
   fs.renameSync(legacy, home);
-  const meta = s.add({ id, kind: 'chatgpt', ...describeLogin(home) });
+  s.add({ id, kind: 'chatgpt', ...describeLogin(home) });
   for (const name of SHARED) moveContents(path.join(home, name), sharedDir(host, name));
   prepareHome(host, home);
   symlinkDir(home, legacy);
   console.log('[iris] Codex のログインを、アカウント1つに移した');
-  return meta;
 }
 
 /**

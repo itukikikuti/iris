@@ -6,6 +6,16 @@ import path from 'node:path';
 import type { LoginState } from '../../shared/plugin.ts';
 import { plain, tail } from '../../shared/term.ts';
 
+/** その CODEX_HOME でログインしてあるか（`codex login status` に聞く） */
+export async function codexLoggedIn(codexJs: string, codexHome: string): Promise<boolean> {
+  if (!fs.existsSync(path.join(codexHome, 'auth.json'))) return false;
+  return new Promise((resolve) => {
+    const c = spawn(process.execPath, [codexJs, 'login', 'status'], { env: { ...process.env, CODEX_HOME: codexHome }, stdio: 'ignore' });
+    c.on('exit', (code) => resolve(code === 0));
+    c.on('error', () => resolve(false));
+  });
+}
+
 /**
  * Codex のログイン（ChatGPT のアカウント）。`codex login --device-auth` を動かす。
  * Codex は URL とコードを出して待ち、人がその URL でコードを入れて許可すると、ログインを書いて自分で終わる。
@@ -22,21 +32,11 @@ export class CodexLogin {
   private codexJs: string;
 
   /** onDone はログインできたら、onFail は止まったら呼ぶ（新しいアカウントのフォルダを片づける） */
-  constructor(codexJs: string, codexHome: string, onDone: () => void, onFail: () => void = () => {}) {
+  constructor(codexJs: string, codexHome: string, onDone: () => void, onFail: () => void) {
     this.codexJs = codexJs;
     this.codexHome = codexHome;
     this.onDone = onDone;
     this.onFail = onFail;
-  }
-
-  /** ログインしてあるか（`codex login status` に聞く） */
-  async loggedIn(): Promise<boolean> {
-    if (!fs.existsSync(path.join(this.codexHome, 'auth.json'))) return false;
-    return new Promise((resolve) => {
-      const c = spawn(process.execPath, [this.codexJs, 'login', 'status'], { env: { ...process.env, CODEX_HOME: this.codexHome }, stdio: 'ignore' });
-      c.on('exit', (code) => resolve(code === 0));
-      c.on('error', () => resolve(false));
-    });
   }
 
   async start(): Promise<LoginState> {

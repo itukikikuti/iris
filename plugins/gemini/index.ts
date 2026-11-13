@@ -127,8 +127,11 @@ function toolName(name: string): string {
   return IRIS_TOOLS.has(name) ? `mcp__iris__${name}` : name;
 }
 
+/** ターンの中で、頼み直しをまたいで覚えておくもの */
+type TurnState = { lastText: string; sessionId?: string; usage: unknown; error?: string };
+
 /** 1回分の出来事を、Claude Code の形に直す */
-async function* toEvents(t: PluginTurn, run: AsyncGenerator<any>, state: { lastText: string; sessionId?: string; usage: unknown; error?: string }): AsyncGenerator<HeadEvent> {
+async function* toEvents(t: PluginTurn, run: AsyncGenerator<any>, state: TurnState): AsyncGenerator<HeadEvent> {
   let text = '';
   const flush = function* () {
     if (text.trim()) {
@@ -210,7 +213,7 @@ const plugin: IrisPlugin = {
   async *run(t, host) {
     const started = Date.now();
     const cwd = t.session.cwd || os.homedir();
-    const state: { lastText: string; sessionId?: string; usage: unknown; error?: string } = { lastText: '', usage: undefined };
+    const state: TurnState = { lastText: '', usage: undefined };
     try {
       const key = readKey(host);
       if (!key) throw new Error('Gemini の API キーが未設定です（プラグイン画面で貼り付けてください）');

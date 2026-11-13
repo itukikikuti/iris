@@ -17,15 +17,12 @@ import { checkUsage as checkUsageProbe } from './usage.ts';
 import { Codex, type ThreadEvent, type ThreadItem, type ThreadOptions } from '@openai/codex-sdk';
 import type { HeadEvent, IrisHost, IrisPlugin } from '../../shared/plugin.ts';
 import { activeHome, describeLogin, homeOf, migrateLegacyHome, prepareHome, repairLegacyLink, store } from './accounts.ts';
-import { CodexLogin } from './login.ts';
+import { CodexLogin, codexLoggedIn } from './login.ts';
 
 /** ターンの終わりに結果が無いときに頼む文（hook が使えない環境での頼み直しにも使う） */
 const RESULT_NUDGE =
   'まだ submit_result で結果を出していない。このターンの結果を submit_result で1回だけ出してから終えて' +
   '（済んだなら done、返事が無いと進めないなら question、途中なら progress）。';
-
-/** 使うアカウントの Codex の置き場所（ログイン。会話の記録はアカウントの間で共有） */
-const codexHome = (host: IrisHost) => activeHome(host);
 
 /** 同梱の Codex の入口 */
 const codexJs = (host: IrisHost) => path.join(host.appDir, 'node_modules', '@openai', 'codex', 'bin', 'codex.js');
@@ -224,7 +221,7 @@ const plugin: IrisPlugin = {
       execFile(
         process.execPath,
         [codexJs(host), 'debug', 'models'],
-        { env: { ...cleanEnv(process.env), CODEX_HOME: codexHome(host) }, timeout: 60_000, maxBuffer: 32 * 1024 * 1024 },
+        { env: { ...cleanEnv(process.env), CODEX_HOME: activeHome(host) }, timeout: 60_000, maxBuffer: 32 * 1024 * 1024 },
         (e, stdout, stderr) => (e ? reject(new Error(`モデル一覧を取得できませんでした: ${(stderr || e.message).trim().slice(0, 300)}`)) : resolve(stdout)),
       );
     });
@@ -240,7 +237,7 @@ const plugin: IrisPlugin = {
     // 使うアカウントがあり、そのログインが生きているか
     loggedIn: async (host) => {
       const acc = store(host).active();
-      return acc ? new CodexLogin(codexJs(host), prepareHome(host, homeOf(host, acc.id)), () => {}).loggedIn() : false;
+      return acc ? codexLoggedIn(codexJs(host), prepareHome(host, homeOf(host, acc.id))) : false;
     },
     state: () => login?.state ?? { status: 'idle' },
     // account を指せばそのアカウントのログインし直し、無ければアカウントを足す
@@ -319,7 +316,7 @@ const plugin: IrisPlugin = {
     const started = Date.now();
     let lastText = '';
     let usage: Extract<ThreadEvent, { type: 'turn.completed' }>['usage'] | undefined;
-    const home = codexHome(host);
+    const home = activeHome(host);
     const images = new GeneratedImages(home, t.mediaDir);
     images.skipExisting(t.resumeId);
     let thread = t.resumeId;
@@ -393,7 +390,7 @@ const plugin: IrisPlugin = {
     const abort = new AbortController();
     const timer = setTimeout(() => abort.abort(), 120_000);
     try {
-      const codex = new Codex({ env: { ...cleanEnv(process.env), CODEX_HOME: codexHome(host) } });
+      const codex = new Codex({ env: { ...cleanEnv(process.env), CODEX_HOME: activeHome(host) } });
       const thread = codex.startThread({ model: model.name || undefined, skipGitRepoCheck: true, sandboxMode: 'read-only', approvalPolicy: 'never', workingDirectory: os.tmpdir() });
       const turn = await thread.run('Reply with exactly: ok', { signal: abort.signal });
       return { ok: true, message: `応答がありました（${turn.finalResponse.trim().slice(0, 40)}）` };

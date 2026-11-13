@@ -16,8 +16,7 @@ function labelOf(mins: number | null | undefined): string | undefined {
 
 function resetText(sec: number | null | undefined): string {
   if (!sec) return '?';
-  const d = new Date(sec * 1000);
-  return clockText(d);
+  return clockText(new Date(sec * 1000));
 }
 
 function toWindow(w: RawWindow | null | undefined): UsageWindow | undefined {
@@ -26,7 +25,7 @@ function toWindow(w: RawWindow | null | undefined): UsageWindow | undefined {
 }
 
 /** 利用枠と、そのとき分かった契約の種類（rateLimits.planType。無ければ undefined） */
-export interface UsageProbe {
+interface UsageProbe {
   snap: UsageSnapshot | undefined;
   plan: string | undefined;
 }

@@ -47,14 +47,13 @@ function signInUrl(text: string): string | undefined {
 }
 
 /** ログインの様子（`claude auth status --json`） */
-export interface ClaudeAuthStatus {
+interface ClaudeAuthStatus {
   loggedIn: boolean;
   email?: string;
   subscriptionType?: string;
-  orgName?: string;
 }
 
-export function authStatus(claude: string, env: Record<string, string>): Promise<ClaudeAuthStatus> {
+function authStatus(claude: string, env: Record<string, string>): Promise<ClaudeAuthStatus> {
   return new Promise((resolve) => {
     let out = '';
     const c = spawn(claude, ['auth', 'status', '--json'], { env, stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
@@ -63,7 +62,7 @@ export function authStatus(claude: string, env: Record<string, string>): Promise
     c.on('close', () => {
       try {
         const j = JSON.parse(out.slice(out.indexOf('{')));
-        resolve({ loggedIn: !!j.loggedIn, email: j.email ?? j.account?.email, subscriptionType: j.subscriptionType, orgName: j.orgName });
+        resolve({ loggedIn: !!j.loggedIn, email: j.email ?? j.account?.email, subscriptionType: j.subscriptionType });
       } catch {
         resolve({ loggedIn: false });
       }
@@ -95,10 +94,6 @@ export class ClaudeLogin {
     this.onDone = onDone;
     this.onFail = onFail;
     this.onChange = onChange;
-  }
-
-  get running(): boolean {
-    return !!this.child;
   }
 
   async start(): Promise<LoginState> {
