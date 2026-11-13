@@ -315,9 +315,6 @@
 
 .waiting-banner > svg {
   stroke: var(--rainbow-stroke);
-}
-
-.waiting-banner > svg {
   flex-shrink: 0;
 }
 
@@ -469,10 +466,6 @@
 .event-label > svg {
   flex-shrink: 0;
   color: var(--faint);
-}
-
-.from-result .event-label > svg {
-  color: var(--ok);
 }
 
 .event-source {
@@ -1100,21 +1093,6 @@ pre.json {
 .transcript-error {
   margin: var(--space-2) 0;
   white-space: pre-wrap;
-}
-
-/* 旧: エラーの枠（設定画面の一部がまだ使う） */
-.error-box {
-  display: flex;
-  gap: var(--space-2);
-  align-items: flex-start;
-  margin: var(--space-2) 0;
-  padding: 10px 12px;
-  border-radius: var(--radius-md);
-  background: var(--err-soft);
-  color: var(--err);
-  font-size: var(--fs-sm);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
 }
 
 /* ---- セッションのエラー ---- */

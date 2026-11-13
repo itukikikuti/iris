@@ -29,9 +29,7 @@
   /* アクセント: 虹色（iris は虹の女神）。塗り・文字・線・アイコンは下の --rainbow-* を使う。
      --accent 系は虹にできない所（outline・ネイティブのチェックボックス・選択範囲・下線・focus の光）用の単色（すみれ色） */
   --accent: oklch(0.55 0.15 290);
-  --accent-hover: oklch(0.5 0.15 290);
   --accent-fg: #171715;
-  --accent-soft: oklch(0.955 0.025 290);
   --accent-text: oklch(0.5 0.15 290);
 
   /* 虹の色: 赤→橙→黄→緑→青→藍→紫。色ごとに明るさを変えて、どの色も濁らずに鮮やかに見せる。
@@ -194,8 +192,6 @@
   --rainbow-delay: 0s;
   --rainbow-anim: iris-rainbow 2.5s linear infinite;
   --rainbow-anim-diag: iris-rainbow-diag 2.5s linear infinite;
-  /* 輪（使用量）: 円錐の虹を回す */
-  --rainbow-anim-turn: iris-rainbow-turn 6s linear infinite;
   /* 縦長の物（左端の帯など）用: 縦向きの虹と縦に流れる動き */
   --rainbow-v: linear-gradient(
     180deg,
@@ -234,7 +230,6 @@
   --control-h-sm: 28px;
   --input-h: 36px;
   --content-max: 820px;
-  --content-narrow: 720px;
 
   /* 文字の大きさ */
   --fs-xs: 12px;
@@ -264,9 +259,7 @@
     --faint: #75746e;
     --soft-muted: oklch(0.82 0.012 90);
     --accent: oklch(0.7 0.13 290);
-    --accent-hover: oklch(0.76 0.12 290);
     --accent-fg: #171715;
-    --accent-soft: oklch(0.3 0.045 290);
     --accent-text: oklch(0.84 0.1 290);
     --rb-fill-1: 0.7 0.22 25;
     --rb-fill-2: 0.76 0.21 65;
@@ -327,9 +320,7 @@
   --faint: #75746e;
   --soft-muted: oklch(0.82 0.012 90);
   --accent: oklch(0.7 0.13 290);
-  --accent-hover: oklch(0.76 0.12 290);
   --accent-fg: #171715;
-  --accent-soft: oklch(0.3 0.045 290);
   --accent-text: oklch(0.84 0.1 290);
   --rb-fill-1: 0.7 0.22 25;
   --rb-fill-2: 0.76 0.21 65;
@@ -481,25 +472,17 @@ progress {
  * 塗りの上は暗い文字（--accent-fg）、文字用は --rb-ink-* で背景に合わせた明るさにする。
  * 役割ごとに角度と動きを変える:
  *   主ボタン   : 斜め 135 度（--rainbow-diag）
- *   輪・点     : 円錐を回す（--rainbow-turn / --rainbow-anim-turn）
  *   縦の帯     : 下から上へ（--rainbow-v）
  *   リンク     : 文字も虹（--rainbow-ink）。下線は単色のアクセント
  *   大きな面   : 淡い虹の塗り（--rainbow-soft）＋必要な所だけ虹の枠
  *   小物       : バッジ・スイッチ・ステップ番号・プロバイダー札も虹
  * 同じ形が並ぶ所は --rainbow-delay を負でずらして波にする。
  * 塗り:   background: var(--rainbow) 0 0 / var(--rainbow-size); animation: var(--rainbow-anim);
- * 文字:   .rainbow-text と同じ 5 行（background-clip: text）
+ * 文字:   a:not([class]) と同じ 5 行（background-clip: text）
  * アイコン: svg { stroke: var(--rainbow-stroke); }（index.html の #iris-rainbow を参照）
  * 枠線:   背景 2 枚（padding-box に面の色 / border-box に虹）+ border-color: transparent
  * 本文と、成功・警告・エラーの色は虹にしない
  * ================================================================ */
-
-/* 円錐の虹の回転角（@property で補間する。非対応の環境では静止した虹になる） */
-@property --rainbow-turn {
-  syntax: '<angle>';
-  inherits: false;
-  initial-value: 0deg;
-}
 
 @keyframes iris-rainbow {
   to {
@@ -519,12 +502,6 @@ progress {
   }
 }
 
-@keyframes iris-rainbow-turn {
-  to {
-    --rainbow-turn: 360deg;
-  }
-}
-
 /* 主ボタンの上を一度だけ光が横切る（hover / focus 時） */
 @keyframes iris-sheen {
   from {
@@ -540,22 +517,12 @@ progress {
     --rainbow-anim: none;
     --rainbow-anim-diag: none;
     --rainbow-anim-v: none;
-    --rainbow-anim-turn: none;
   }
   .btn-primary::after,
   .send-btn::after,
   .call-start::after {
     animation: none !important;
   }
-}
-
-.rainbow-text {
-  background: var(--rainbow-ink) 0 0 / var(--rainbow-size);
-  -webkit-background-clip: text;
-  background-clip: text;
-  -webkit-text-fill-color: transparent;
-  animation: var(--rainbow-anim);
-  animation-delay: var(--rainbow-delay, 0s);
 }
 
 /* アイコン用の共有グラデーション（index.html の <svg class="rainbow-defs">）。色はテーマに合わせて CSS で付ける */
@@ -609,16 +576,8 @@ progress {
   color: var(--muted);
 }
 
-.faint {
-  color: var(--faint);
-}
-
 .small {
   font-size: var(--fs-sm);
-}
-
-.xsmall {
-  font-size: var(--fs-xs);
 }
 
 .mono {
@@ -694,12 +653,6 @@ main {
   line-height: 1.35;
   letter-spacing: -0.01em;
   margin: var(--space-2) 0 var(--space-1);
-}
-
-.page-desc {
-  color: var(--muted);
-  font-size: var(--fs-md);
-  margin: 0 0 var(--space-5);
 }
 
 /* 一覧の区切り見出し（小さく薄い）。既存ページの h2 */
@@ -1093,23 +1046,13 @@ button.primary:focus-visible {
   cursor: pointer;
 }
 
-.input-sm,
-.select-sm {
+.input-sm {
   height: var(--control-h-sm);
   font-size: 12.5px;
   padding-left: 8px;
 }
 
-.select-sm {
-  width: auto;
-  max-width: 14em;
-  padding-right: 24px;
-  background-position:
-    right 11px center,
-    right 7px center;
-}
-
-/* 旧: 入力欄の下のモデル・エフォート選択（.select.select-sm と同じ見た目） */
+/* 旧: 入力欄の下のモデル・エフォート選択 */
 .tool-select {
   height: var(--control-h-sm);
   max-width: 12em;
@@ -1369,10 +1312,6 @@ button.primary:focus-visible {
   color: var(--bg);
 }
 
-.count-badge-neutral {
-  background: var(--surface-3);
-  color: var(--muted);
-}
 
 /* 実行中などを表すパルスする点 */
 .pulse-dot {
@@ -1486,13 +1425,6 @@ button.primary:focus-visible {
   overflow: hidden;
 }
 
-.card-header {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  padding: var(--space-3) var(--space-4);
-  border-bottom: 1px solid var(--border);
-}
 
 .card-footer {
   display: flex;
@@ -1521,8 +1453,7 @@ button.primary:focus-visible {
 }
 
 a.list-row,
-button.list-row,
-.list-row.clickable {
+button.list-row {
   width: 100%;
   border: 0;
   background: none;
@@ -1531,8 +1462,7 @@ button.list-row,
 }
 
 a.list-row:hover,
-button.list-row:hover,
-.list-row.clickable:hover {
+button.list-row:hover {
   background: var(--surface-2);
 }
 
@@ -1614,11 +1544,6 @@ button.list-row:hover,
   color: var(--err);
 }
 
-.callout-warn {
-  background: var(--warn-soft);
-  color: var(--warn);
-}
-
 .callout-info {
   background: var(--info-soft);
   color: var(--info);
@@ -1627,17 +1552,6 @@ button.list-row:hover,
 .callout-ok {
   background: var(--ok-soft);
   color: var(--ok);
-}
-
-.callout-accent {
-  background: var(--rainbow-soft) 0 0 / var(--rainbow-size);
-  color: var(--text);
-  animation: var(--rainbow-anim);
-  animation-delay: var(--rainbow-delay, 0s);
-}
-
-.callout-accent > svg {
-  stroke: var(--rainbow-stroke);
 }
 
 /* ================================================================
@@ -2309,20 +2223,6 @@ button.list-row:hover,
 .usage-pop-reset {
   margin-top: 4px;
   font-size: var(--fs-xs);
-  color: var(--muted);
-}
-
-/* 旧: 設定画面のアカウントの使用量で使っている */
-.usage-win {
-  display: flex;
-  gap: 5px;
-}
-
-.usage-win.hot {
-  color: var(--err);
-}
-
-.usage-reset {
   color: var(--muted);
 }
 
