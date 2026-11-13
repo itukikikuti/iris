@@ -135,7 +135,7 @@ function InputView({ input, lookup }: { input: TurnInput; lookup?: SessionLookup
       input.source === 'result'
         ? [Inbox, 'セッションの結果']
         : input.source === 'approval'
-          ? [MessageSquarePlus, '依頼の結果']
+          ? [MessageSquarePlus, input.text.startsWith('【セッションへの送信') ? 'セッションへの送信の依頼' : 'セッション作成の依頼']
           : input.source === 'session'
             ? [Send, (from && !from.main) || (!from && input.fromSessionId) ? 'セッションからのメッセージ' : agent ? 'エージェントからの依頼' : 'メインからの依頼']
             : [Layers, '待機中だったメッセージ'];
@@ -184,7 +184,7 @@ const APPROVAL_BADGE: Record<ApprovalStatus, [string, string]> = {
   failed: ['badge-err', 'エラー'],
 };
 
-/** 許可待ちのカード（セッションの作成・作業セッションへの送信）。決着したあとも、どうなったかを残す。題名は作ったセッション・送り先へのリンク */
+/** 許可待ちのカード（セッションの作成・作業セッションへの送信）。決着したあとも、どうなったかを残す */
 function ApprovalCard({ approval: a, device, model, prompt }: { approval: Omit<Approval, 'prompt'>; device: string; model: string; prompt: string }) {
   const [busy, setBusy] = useState<'approve' | 'reject' | null>(null);
   const [err, setErr] = useState('');
@@ -205,16 +205,10 @@ function ApprovalCard({ approval: a, device, model, prompt }: { approval: Omit<A
     <div className={cx('approval-card', a.status === 'pending' && 'is-pending')}>
       <div className="approval-head">
         {send ? <Send size={15} aria-hidden="true" /> : <MessageSquarePlus size={15} aria-hidden="true" />}
-        {send ? (
-          <span className="approval-to">
-            「<a href={`#/sessions/${a.targetId}`}>{a.title}</a>」へ送信
-          </span>
-        ) : (
-          <span>セッション作成</span>
-        )}
+        <span>{send ? 'セッションへの送信' : 'セッションの作成'}</span>
         <span className={cx('badge', badge)}>{label}</span>
       </div>
-      {!send && <div className="approval-title">{a.createdSessionId ? <a href={`#/sessions/${a.createdSessionId}`}>{a.title}</a> : a.title}</div>}
+      <div className="approval-title">{send ? <a href={`#/sessions/${a.targetId}`}>{a.title}</a> : a.title}</div>
       {!send && (
         <div className="approval-meta">
           <span title="デバイス">
@@ -236,14 +230,19 @@ function ApprovalCard({ approval: a, device, model, prompt }: { approval: Omit<A
       </div>
       {a.status === 'auto-rejected' && (
         <p className="hint">
-          長すぎます（{[...prompt.trim()].length}字。上限{SESSION_PROMPT_MAX}字）
+          {send ? 'メッセージ' : 'プロンプト'}が長すぎるため、自動で拒否しました（{[...prompt.trim()].length}字。上限{SESSION_PROMPT_MAX}字）。
         </p>
       )}
       {a.status === 'failed' && (
         <p className="form-error">
           <CircleAlert size={14} aria-hidden="true" />
-          {a.error}
+          {send ? '送信' : '作成'}できませんでした: {a.error}
         </p>
+      )}
+      {a.createdSessionId && (
+        <a className="btn-link approval-link" href={`#/sessions/${a.createdSessionId}`}>
+          作成したセッションを開く
+        </a>
       )}
       {a.status === 'pending' && (
         <div className="btn-row end">
