@@ -1,6 +1,6 @@
 import { createContext, useContext, useMemo, useState } from 'react';
 import { Brain, ChevronRight, CircleAlert, FileText, Folder, Inbox, Layers, Loader2, MessageSquarePlus, MessageSquareReply, Monitor, RotateCw, Send, Sparkles } from 'lucide-react';
-import type { Approval, ApprovalStatus, TurnData, TurnInput } from '../../../shared/types.ts';
+import { SESSION_PROMPT_MAX, type Approval, type ApprovalStatus, type TurnData, type TurnInput } from '../../../shared/types.ts';
 import { api } from '../api.ts';
 import { contentText } from '../components/Output.tsx';
 import { buildItems, type Item, type StreamEvent, type ToolCall } from './build.ts';
@@ -135,7 +135,7 @@ function InputView({ input, lookup }: { input: TurnInput; lookup?: SessionLookup
       input.source === 'result'
         ? [Inbox, 'セッションの結果']
         : input.source === 'approval'
-          ? [MessageSquarePlus, 'セッション作成の許可']
+          ? [MessageSquarePlus, 'セッション作成の依頼']
           : input.source === 'session'
             ? [Send, (from && !from.main) || (!from && input.fromSessionId) ? 'セッションからのメッセージ' : agent ? 'エージェントからの依頼' : 'メインからの依頼']
             : [Layers, '待機中だったメッセージ'];
@@ -225,7 +225,11 @@ function ApprovalCard({ approval: a, device, model, prompt }: { approval: Omit<A
       <div className="approval-prompt">
         <Collapsible text={prompt} lines={8} />
       </div>
-      {a.status === 'auto-rejected' && <p className="hint">プロンプトが上限を超えたため、自動で拒否しました（{prompt.trim().length} 字）。</p>}
+      {a.status === 'auto-rejected' && (
+        <p className="hint">
+          プロンプトが長すぎるため、自動で拒否しました（{[...prompt.trim()].length}字。上限{SESSION_PROMPT_MAX}字）。
+        </p>
+      )}
       {a.status === 'failed' && (
         <p className="form-error">
           <CircleAlert size={14} aria-hidden="true" />

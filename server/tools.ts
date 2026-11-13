@@ -6,11 +6,11 @@
 import fs from 'node:fs';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
-import { IRIS_DEVICE_ID, RESULT_LABEL, type Approval, type SessionMeta, type SessionResult, type Todo } from '../shared/types.ts';
+import { IRIS_DEVICE_ID, RESULT_LABEL, SESSION_PROMPT_MAX, type Approval, type SessionMeta, type SessionResult, type Todo } from '../shared/types.ts';
 import { irisDevice } from './devices.ts';
 import type { App } from './app.ts';
 import { leadDir, relInside, resolveInside } from './folder.ts';
-import { SESSION_PROMPT_MAX, leadLines, leadName } from './prompts.ts';
+import { leadLines, leadName } from './prompts.ts';
 import { checkFiles, withAttachments } from './uploads.ts';
 import { firstLine, nowIso, shortId } from './util.ts';
 
@@ -115,7 +115,7 @@ export function createMainTools(app: App, sessionId: string) {
         guard(async (a) => {
           // 機器や作業フォルダの誤りは、許可待ちにする前に返す
           const { head: _, ...checked } = runner.checkSession({ message: a.prompt, title: a.title, cwd: a.cwd, modelId: a.model_id ?? config.workDefault?.modelId, effort: config.workDefault?.effort, deviceId: a.device });
-          const len = a.prompt.trim().length;
+          const len = [...a.prompt.trim()].length;
           const tooLong = len > SESSION_PROMPT_MAX;
           const ap = store.addApproval({ id: shortId(), sessionId, prompt: a.prompt, ...checked, status: tooLong ? 'auto-rejected' : 'pending', createdAt: nowIso(), ...(tooLong ? { closedAt: nowIso() } : {}) });
           if (tooLong) return fail(`プロンプトが長すぎます（${len}字。上限${SESSION_PROMPT_MAX}字）。仕様を簡潔にまとめて出し直してください（approval_id=${ap.id}）`);
@@ -330,8 +330,8 @@ export function finishTodo(app: App, id: string, body: { text?: string; files?: 
 export function settleApproval(app: App, id: string, approve: boolean): Approval {
   const { store, runner } = app;
   const a = store.approval(id);
-  if (!a) throw new Error('許可待ちが見つかりません');
-  if (a.status !== 'pending') throw new Error('この依頼はすでに決着しています');
+  if (!a) throw new Error('依頼が見つかりません');
+  if (a.status !== 'pending') throw new Error('この依頼はすでに処理済みです');
   const requester = store.session(a.sessionId);
   if (!requester) throw new Error('依頼したセッションが見つかりません');
   const tell = (t: string) => runner.send(requester.id, { text: `${t}\n（approval_id=${a.id}）`, source: 'approval', at: nowIso() });

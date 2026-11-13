@@ -99,6 +99,9 @@ export interface Todo {
  * start_session の許可待ち。pending=許可待ち / approved=許可して作った / rejected=拒否 / auto-rejected=プロンプトが長すぎて自動で拒否 / failed=許可したが作れなかった。
  * 題名・機器・モデル・作業フォルダは、確かめて決めたもの（省略されたら既定）
  */
+/** start_session の prompt の上限（字数。コードポイントで数える）。超えたら許可待ちにせず、自動で拒否する */
+export const SESSION_PROMPT_MAX = 1500;
+
 export type ApprovalStatus = 'pending' | 'approved' | 'rejected' | 'auto-rejected' | 'failed';
 
 export interface Approval {

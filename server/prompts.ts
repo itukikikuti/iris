@@ -4,7 +4,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import type { Device, SessionMeta } from '../shared/types.ts';
+import { SESSION_PROMPT_MAX, type Device, type SessionMeta } from '../shared/types.ts';
 import type { App } from './app.ts';
 import { APP_DIR } from './config.ts';
 import { leadDir } from './folder.ts';
@@ -14,9 +14,6 @@ const showRule = (app: App, work: boolean): string => {
   const d = app.config.dataDir;
   return `- 画像やファイルを見せるときは、${d} の中に置いて、絶対パスで \`![説明](パス)\` / \`[名前](パス)\` と書く（空白を含むパスは <> で囲む）。${work ? `作業ディレクトリが ${d} の外なら、見せたいものは ${path.join(d, 'files')}/ などにコピーしてから書く。` : ''}\n`;
 };
-
-/** start_session の prompt の上限（字数）。超えたら許可待ちにせず、自動で拒否する */
-export const SESSION_PROMPT_MAX = 1500;
 
 /** メインかエージェントの呼び名（道具の答えやメッセージに出す） */
 export const leadName = (s: SessionMeta): string => (s.team ? `エージェント「${s.team}」` : 'メイン');

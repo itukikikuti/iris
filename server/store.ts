@@ -197,7 +197,7 @@ export class Store extends EventEmitter {
 
   updateApproval(id: string, patch: Partial<Approval>): Approval {
     const a = this.approval(id);
-    if (!a) throw new Error(`許可待ちが見つかりません: ${id}`);
+    if (!a) throw new Error(`依頼が見つかりません: ${id}`);
     Object.assign(a, patch);
     this.save('approvals');
     return a;
