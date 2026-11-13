@@ -84,7 +84,7 @@ function ItemView({ item, prev, live, lookup }: { item: Item; prev?: Item; live:
     case 'tool': {
       const found = approvals && approvalId(item.call);
       const ap = found ? approvals(found) : undefined;
-      if (ap) return <ApprovalCard {...ap} prompt={String(item.call.input.prompt ?? '')} />;
+      if (ap) return <ApprovalCard {...ap} prompt={String(item.call.input.prompt ?? item.call.input.message ?? '')} />;
       return <ToolCallView call={item.call} live={live} renderItems={renderItems} />;
     }
     case 'error':
@@ -135,7 +135,7 @@ function InputView({ input, lookup }: { input: TurnInput; lookup?: SessionLookup
       input.source === 'result'
         ? [Inbox, 'セッションの結果']
         : input.source === 'approval'
-          ? [MessageSquarePlus, 'セッション作成の依頼']
+          ? [MessageSquarePlus, '依頼の結果']
           : input.source === 'session'
             ? [Send, (from && !from.main) || (!from && input.fromSessionId) ? 'セッションからのメッセージ' : agent ? 'エージェントからの依頼' : 'メインからの依頼']
             : [Layers, '待機中だったメッセージ'];
@@ -170,9 +170,9 @@ function InputView({ input, lookup }: { input: TurnInput; lookup?: SessionLookup
   );
 }
 
-/** start_session の答えに書かれた許可待ちの ID（許可の仕組みより前の記録には無い） */
+/** start_session・send_to_session の答えに書かれた許可待ちの ID（許可の仕組みより前の記録や、すぐ届けた分には無い） */
 function approvalId(call: ToolCall): string | undefined {
-  if (call.name !== 'mcp__iris__start_session' || !call.result) return undefined;
+  if (!['mcp__iris__start_session', 'mcp__iris__send_to_session'].includes(call.name) || !call.result) return undefined;
   return contentText(call.result.content).match(/approval_id=([0-9a-f]+)/)?.[1];
 }
 
@@ -184,11 +184,13 @@ const APPROVAL_BADGE: Record<ApprovalStatus, [string, string]> = {
   failed: ['badge-err', 'エラー'],
 };
 
-/** start_session の許可待ちのカード。決着したあとも、どうなったかを残す */
+/** 許可待ちのカード（セッションの作成・作業セッションへの送信）。決着したあとも、どうなったかを残す。題名は作ったセッション・送り先へのリンク */
 function ApprovalCard({ approval: a, device, model, prompt }: { approval: Omit<Approval, 'prompt'>; device: string; model: string; prompt: string }) {
   const [busy, setBusy] = useState<'approve' | 'reject' | null>(null);
   const [err, setErr] = useState('');
   const [badge, label] = APPROVAL_BADGE[a.status];
+  const send = a.kind === 'send';
+  const link = send ? a.targetId : a.createdSessionId;
   const settle = async (approve: boolean) => {
     setBusy(approve ? 'approve' : 'reject');
     setErr('');
@@ -203,43 +205,40 @@ function ApprovalCard({ approval: a, device, model, prompt }: { approval: Omit<A
   return (
     <div className={cx('approval-card', a.status === 'pending' && 'is-pending')}>
       <div className="approval-head">
-        <MessageSquarePlus size={15} aria-hidden="true" />
-        <span>セッションの作成</span>
+        {send ? <Send size={15} aria-hidden="true" /> : <MessageSquarePlus size={15} aria-hidden="true" />}
+        <span>{send ? '送信' : 'セッション作成'}</span>
         <span className={cx('badge', badge)}>{label}</span>
       </div>
-      <div className="approval-title">{a.title}</div>
-      <div className="approval-meta">
-        <span title="デバイス">
-          <Monitor size={13} aria-hidden="true" />
-          {device}
-        </span>
-        <span title="モデル">
-          <Sparkles size={13} aria-hidden="true" />
-          {model}
-        </span>
-        <span className="mono" title="作業ディレクトリ">
-          <Folder size={13} aria-hidden="true" />
-          {a.cwd || 'ホーム'}
-        </span>
-      </div>
+      <div className="approval-title">{link ? <a href={`#/sessions/${link}`}>{a.title}</a> : a.title}</div>
+      {!send && (
+        <div className="approval-meta">
+          <span title="デバイス">
+            <Monitor size={13} aria-hidden="true" />
+            {device}
+          </span>
+          <span title="モデル">
+            <Sparkles size={13} aria-hidden="true" />
+            {model}
+          </span>
+          <span className="mono" title="作業ディレクトリ">
+            <Folder size={13} aria-hidden="true" />
+            {a.cwd || 'ホーム'}
+          </span>
+        </div>
+      )}
       <div className="approval-prompt">
         <Collapsible text={prompt} lines={8} />
       </div>
       {a.status === 'auto-rejected' && (
         <p className="hint">
-          プロンプトが長すぎるため、自動で拒否しました（{[...prompt.trim()].length}字。上限{SESSION_PROMPT_MAX}字）。
+          長すぎます（{[...prompt.trim()].length}字。上限{SESSION_PROMPT_MAX}字）
         </p>
       )}
       {a.status === 'failed' && (
         <p className="form-error">
           <CircleAlert size={14} aria-hidden="true" />
-          作成できませんでした: {a.error}
+          {a.error}
         </p>
-      )}
-      {a.createdSessionId && (
-        <a className="btn-link approval-link" href={`#/sessions/${a.createdSessionId}`}>
-          作成したセッションを開く
-        </a>
       )}
       {a.status === 'pending' && (
         <div className="btn-row end">

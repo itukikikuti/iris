@@ -188,7 +188,7 @@ export function turnPieces(turn: TurnData): Piece[] {
     user: 'ユーザー',
     answer: 'タスク画面からの返信',
     result: 'セッションの結果',
-    approval: 'セッション作成の依頼',
+    approval: '依頼の結果',
     // 作り直す前の記録に残っている
     wakeup: 'アラーム',
     session: '別のセッションから',

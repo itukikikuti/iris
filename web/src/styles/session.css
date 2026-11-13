@@ -998,11 +998,6 @@ pre.json {
   margin: 0;
 }
 
-.approval-link {
-  align-self: flex-start;
-  font-size: var(--fs-sm);
-}
-
 /* ---- ToDo（TodoWrite） ---- */
 
 .todo-card {

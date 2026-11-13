@@ -407,7 +407,7 @@ export function SessionView({
     return {
       approval,
       device: state.devices.find((x) => x.id === d)?.label ?? d,
-      model: state.models.find((m) => m.id === approval.modelId)?.label ?? approval.modelId,
+      model: state.models.find((m) => m.id === approval.modelId)?.label ?? approval.modelId ?? "",
     };
   };
   const lastTurn = turns?.[turns.length - 1];

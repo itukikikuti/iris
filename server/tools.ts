@@ -84,6 +84,16 @@ export function createMainTools(app: App, sessionId: string) {
     .map((d) => `- ${d.id}: ${d.label}（${d.os === 'windows' ? 'Windows' : 'Linux'}、作業フォルダの既定 ${d.defaultCwd || 'ホーム'}）${d.note ? ` … ${d.note}` : ''}`)
     .join('\n');
 
+  /** 許可待ちを作って、道具の答えを返す。長すぎれば自動で拒否する（どちらもカードに出すために残す） */
+  const askApproval = (a: Pick<Approval, 'kind' | 'prompt' | 'title'> & Partial<Approval>, what: string, then: string): ToolResult => {
+    const len = [...a.prompt.trim()].length;
+    const tooLong = len > SESSION_PROMPT_MAX;
+    const now = nowIso();
+    const ap = store.addApproval({ ...a, id: shortId(), sessionId, status: tooLong ? 'auto-rejected' : 'pending', createdAt: now, ...(tooLong ? { closedAt: now } : {}) });
+    if (tooLong) return fail(`${what}が長すぎます（${len}字。上限${SESSION_PROMPT_MAX}字）。簡潔にまとめて出し直してください（approval_id=${ap.id}）`);
+    return text(`許可待ちにした（approval_id=${ap.id}）。${then}`);
+  };
+
   return irisServer([
       // ---- 専用フォルダ ----
       tool(
@@ -103,7 +113,7 @@ export function createMainTools(app: App, sessionId: string) {
       tool(
         'start_session',
         `新しいセッションを作って、指示を渡して動かす。セッションは専用フォルダの外でも、標準の道具（シェル・ファイル・Web など）で何でもできる。セッションがターンを終えるたびに、その結果（完了・質問・途中のどれか）がこの会話に届く。使えるモデル: ${models}\n\n` +
-          `すぐには作られず、人の許可を待つ。「許可待ち」が返ったら、結果が届くまで待ってターンを終える（同じ依頼で呼び直さない）。prompt は ${SESSION_PROMPT_MAX} 字以内で簡潔に。\n\n` +
+          `人の許可を待ってから作られる。「許可待ち」が返ったら、結果が届くまで待って終える（呼び直さない）。\n\n` +
           `セッションは device で指した機器の上で動き、その機器を操作する。使える機器:\n${devices}`,
         {
           prompt: z.string().describe(`そのセッションに渡す指示（${SESSION_PROMPT_MAX} 字以内）`),
@@ -115,30 +125,22 @@ export function createMainTools(app: App, sessionId: string) {
         guard(async (a) => {
           // 機器や作業フォルダの誤りは、許可待ちにする前に返す
           const { head: _, ...checked } = runner.checkSession({ message: a.prompt, title: a.title, cwd: a.cwd, modelId: a.model_id ?? config.workDefault?.modelId, effort: config.workDefault?.effort, deviceId: a.device });
-          const len = [...a.prompt.trim()].length;
-          const tooLong = len > SESSION_PROMPT_MAX;
-          const ap = store.addApproval({ id: shortId(), sessionId, prompt: a.prompt, ...checked, status: tooLong ? 'auto-rejected' : 'pending', createdAt: nowIso(), ...(tooLong ? { closedAt: nowIso() } : {}) });
-          if (tooLong) return fail(`プロンプトが長すぎます（${len}字。上限${SESSION_PROMPT_MAX}字）。仕様を簡潔にまとめて出し直してください（approval_id=${ap.id}）`);
-          return text(`許可待ちにした（approval_id=${ap.id}、題名「${ap.title}」）。許可されたら作られ、結果はこの会話に届く。拒否されたらその知らせが届く。このままターンを終える。`);
+          return askApproval({ kind: 'start', prompt: a.prompt, ...checked }, 'プロンプト', '結果が届くまで待って終える。');
         }),
       ),
       tool(
         'send_to_session',
         '別のセッションにメッセージを送る。自分が作ったセッションのほか、ほかのメインやエージェント、それらが作ったセッションにも送れる（最近のセッションは list_sessions で分かる）。相手が作業中なら、区切りがついたときに届く。\n\n' +
+          `作業セッション宛ては、人の許可を待ってから送られる（message は ${SESSION_PROMPT_MAX} 字以内）。\n\n` +
           `メインとエージェント:\n${leadLines(app, sessionId)}`,
         { session_id: z.string().describe('セッションID'), message: z.string().describe('メッセージ') },
         guard(async (a) => {
           const target = store.session(a.session_id);
           if (!target) return fail(`セッションが見つからない: ${a.session_id}`);
           if (target.id === sessionId) return fail('自分自身には送れない');
-          // 自分が作ったのではない相手には、誰からかを添える（作ったセッションには、これまでどおりそのまま）
-          // 相手の返答は送り手には届かない（作ったセッションの結果だけが、作ったセッションに届く）。メインやエージェントには、返し方を添える
-          const mine = target.parentId === sessionId;
-          const reply = target.role === 'main' ? `（返事が要るなら send_to_session で session_id=${sessionId} に送る。普通の返答は相手に届かない）\n` : '';
-          const from = mine ? '' : `【「${self.title}」（session_id=${sessionId}）からのメッセージ】\n${reply}`;
-          const r = runner.send(target.id, { text: from + a.message, source: 'session', at: nowIso(), fromSessionId: sessionId });
-          const note = mine ? '' : target.role === 'main' ? '相手の返答は自動では届かない（相手が send_to_session で返したときだけ届く）。' : '相手の結果は、そのセッションを作ったセッションに届く（ここには届かない）。';
-          return text((r === 'queued' ? '相手は作業中なので、区切りがついたら届く。' : '届けた（相手が動き出した）。') + note);
+          // 作業セッション宛ては人の許可を待つ。メインとエージェントには、すぐ届ける
+          if (target.role === 'work') return askApproval({ kind: 'send', prompt: a.message, title: target.title, targetId: target.id }, 'メッセージ', 'このまま終える。');
+          return text(sendMessage(app, sessionId, target.id, a.message));
         }),
       ),
 
@@ -287,6 +289,21 @@ export function resultMessage(app: App, r: SessionResult): string {
   return `【セッション「${s?.title ?? ''}」（session_id=${r.sessionId}）の結果：${RESULT_LABEL[r.kind]}】${note}\n${r.body}`;
 }
 
+/** send_to_session の中身を届けて、道具の答えを返す（作業セッション宛ては、許可されたときに届ける） */
+function sendMessage(app: App, fromId: string, targetId: string, message: string): string {
+  const { store, runner } = app;
+  const target = store.session(targetId);
+  if (!target) throw new Error(`セッションが見つかりません: ${targetId}`);
+  // 自分が作ったのではない相手には、誰からかを添える（作ったセッションには、これまでどおりそのまま）
+  // 相手の返答は送り手には届かない（作ったセッションの結果だけが、作ったセッションに届く）。メインやエージェントには、返し方を添える
+  const mine = target.parentId === fromId;
+  const reply = target.role === 'main' ? `（返事が要るなら send_to_session で session_id=${fromId} に送る。普通の返答は相手に届かない）\n` : '';
+  const from = mine ? '' : `【「${store.session(fromId)?.title ?? ''}」（session_id=${fromId}）からのメッセージ】\n${reply}`;
+  const r = runner.send(target.id, { text: from + message, source: 'session', at: nowIso(), fromSessionId: fromId });
+  const note = mine ? '' : target.role === 'main' ? '相手の返答は自動では届かない（相手が send_to_session で返したときだけ届く）。' : '相手の結果は、そのセッションを作ったセッションに届く（ここには届かない）。';
+  return (r === 'queued' ? '相手は作業中なので、区切りがついたら届く。' : '届けた（相手が動き出した）。') + note;
+}
+
 /** タスク画面から、結果への返事をそのセッションに送る */
 export function answerResult(app: App, sessionId: string, body: { text?: string; files?: string[] }): SessionResult {
   const { store, runner, config } = app;
@@ -324,8 +341,8 @@ export function finishTodo(app: App, id: string, body: { text?: string; files?: 
 }
 
 /**
- * 画面から start_session の許可待ちを決める。許可なら、ここで初めてセッションを作る（結果はこれまでどおり頼んだセッションに届く）。
- * 拒否と、作れなかったときは、そのことを頼んだセッションに届ける
+ * 画面から許可待ちを決める。許可なら、ここで初めてセッションを作る・メッセージを送る（そのあとはこれまでどおり）。
+ * 拒否と、作れなかった・送れなかったときは、そのことを頼んだセッションに届ける
  */
 export function settleApproval(app: App, id: string, approve: boolean): Approval {
   const { store, runner } = app;
@@ -334,18 +351,24 @@ export function settleApproval(app: App, id: string, approve: boolean): Approval
   if (a.status !== 'pending') throw new Error('この依頼はすでに処理済みです');
   const requester = store.session(a.sessionId);
   if (!requester) throw new Error('依頼したセッションが見つかりません');
-  const tell = (t: string) => runner.send(requester.id, { text: `${t}\n（approval_id=${a.id}）`, source: 'approval', at: nowIso() });
+  const send = a.kind === 'send';
+  const what = send ? `「${a.title}」への送信` : `セッション「${a.title}」の作成`;
+  const tell = (t: string) => runner.send(requester.id, { text: `【${what}】${t}（approval_id=${a.id}）`, source: 'approval', at: nowIso() });
   // 届けてから決着にする（届けられなかったときに、許可待ちのまま残るように）
   if (!approve) {
-    tell(`【セッションの作成は拒否された】「${a.title}」は作らなかった。`);
+    tell('拒否された。');
     return store.updateApproval(id, { status: 'rejected', closedAt: nowIso() });
   }
   try {
+    if (send) {
+      sendMessage(app, requester.id, a.targetId ?? '', a.prompt);
+      return store.updateApproval(id, { status: 'approved', closedAt: nowIso() });
+    }
     const s = runner.createSession({ message: a.prompt, title: a.title, cwd: a.cwd, modelId: a.modelId, effort: a.effort, deviceId: a.deviceId, parentId: requester.id });
     return store.updateApproval(id, { status: 'approved', closedAt: nowIso(), createdSessionId: s.id });
   } catch (e) {
     const error = (e as Error).message;
-    tell(`【許可されたが、セッションを作れなかった】「${a.title}」: ${error}`);
+    tell(`失敗した: ${error}`);
     return store.updateApproval(id, { status: 'failed', closedAt: nowIso(), error });
   }
 }

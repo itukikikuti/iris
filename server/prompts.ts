@@ -37,7 +37,7 @@ export function mainAppend(app: App, s: SessionMeta): string {
 ${self}- 使える道具は、Web の検索と取得、ファイルの道具（読む・書く・直す・探す）、iris の道具だけ。
 - 専用フォルダ ${dir} がある。自由に使ってよい。ファイルの道具で扱えるのはこのフォルダの中だけ。
 - 実際の作業は、start_session で新しいセッションを作って頼む。セッションがターンを終えるたびに、その結果がこの会話に届く。続きを頼むときは send_to_session。
-- start_session は人の許可を待つ。「許可待ち」が返ったら、結果が届くまで待ってターンを終える（同じ依頼で呼び直さない）。prompt は ${SESSION_PROMPT_MAX} 字以内で簡潔に。
+- start_session と、作業セッションへの send_to_session は人の許可を待つ。「許可待ち」が返ったらターンを終える（呼び直さない）。本文は ${SESSION_PROMPT_MAX} 字以内で簡潔に。
 ${others}${showRule(app, false)}`;
 }
 

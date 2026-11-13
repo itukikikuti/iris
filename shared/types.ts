@@ -95,32 +95,37 @@ export interface Todo {
   closedAt?: string;
 }
 
-/**
- * start_session の許可待ち。pending=許可待ち / approved=許可して作った / rejected=拒否 / auto-rejected=プロンプトが長すぎて自動で拒否 / failed=許可したが作れなかった。
- * 題名・機器・モデル・作業フォルダは、確かめて決めたもの（省略されたら既定）
- */
-/** start_session の prompt の上限（字数。コードポイントで数える）。超えたら許可待ちにせず、自動で拒否する */
+/** start_session の prompt と、作業セッションへの send_to_session の message の上限（字数。コードポイントで数える）。超えたら許可待ちにせず、自動で拒否する */
 export const SESSION_PROMPT_MAX = 1500;
 
+/** pending=許可待ち / approved=許可して作った・送った / rejected=拒否 / auto-rejected=長すぎて自動で拒否 / failed=許可したが作れなかった・送れなかった */
 export type ApprovalStatus = 'pending' | 'approved' | 'rejected' | 'auto-rejected' | 'failed';
 
+/**
+ * 人の許可を待つ依頼。kind=start は start_session（無ければ start。種類を分ける前の分）、send は作業セッションへの send_to_session。
+ * start の題名・機器・モデル・作業フォルダは、確かめて決めたもの（省略されたら既定）。send の題名は送り先の題名
+ */
 export interface Approval {
   id: string;
+  kind?: 'start' | 'send';
   /** 頼んだセッション（メインかエージェント） */
   sessionId: string;
+  /** start は渡す指示、send は送るメッセージ */
   prompt: string;
   title: string;
-  modelId: string;
+  /** send の送り先 */
+  targetId?: string;
+  modelId?: string;
   /** 無ければ iris 自身 */
   deviceId?: string;
-  cwd: string;
+  cwd?: string;
   effort?: EffortLevel;
   status: ApprovalStatus;
   createdAt: string;
   closedAt?: string;
   /** 許可して作ったセッション */
   createdSessionId?: string;
-  /** 作れなかったときの誤り */
+  /** 作れなかった・送れなかったときの誤り */
   error?: string;
 }
 
