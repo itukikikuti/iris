@@ -468,6 +468,10 @@
   color: var(--faint);
 }
 
+.from-result .event-label > svg {
+  color: var(--ok);
+}
+
 .event-source {
   min-width: 0;
   max-width: 100%;
