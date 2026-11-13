@@ -266,20 +266,9 @@ function Shell() {
 function UsageMeter({ id, name, u }: { id: string; name: string; u: UsageSnapshot }) {
   const [open, setOpen] = useState(false);
   const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
-  const [refreshing, setRefreshing] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
-
-  // 開いたときに取り直す。新しい値は change（SSE）で画面に届く
-  useEffect(() => {
-    if (!open) return;
-    setRefreshing(true);
-    api
-      .refreshUsage()
-      .catch(() => {})
-      .finally(() => setRefreshing(false));
-  }, [open]);
 
   // 上の帯は横スクロールする（overflow で中身が切られる）ので、
   // popover は body に出し、画面内に収まる位置を毎回はかり直す
@@ -369,7 +358,7 @@ function UsageMeter({ id, name, u }: { id: string; name: string; u: UsageSnapsho
           >
             <div className="usage-pop-head">
               <strong>{name}</strong>
-              {u.at && <span>更新: {ago(u.at)}{refreshing && <span className="usage-pop-refreshing"> ・更新中…</span>}</span>}
+              {u.at && <span>更新: {ago(u.at)}</span>}
             </div>
             {windows.map((w) => (
               <div key={w.name} className="usage-pop-win">

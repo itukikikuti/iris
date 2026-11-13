@@ -2189,11 +2189,6 @@ button.list-row:hover {
   color: var(--faint);
 }
 
-/* 取り直している間だけ、更新時刻の横に薄く添える（点滅・スピナーなし） */
-.usage-pop-refreshing {
-  opacity: 0.7;
-}
-
 /* 横棒はプロバイダーの色（warn / hot は .meter の単色のまま） */
 .usage-popover .meter:not(.warn):not(.hot) > span {
   background: var(--usage-color);
