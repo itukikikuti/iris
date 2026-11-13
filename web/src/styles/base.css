@@ -65,6 +65,11 @@
   --info: #2d5c99;
   --info-soft: #e6edf7;
 
+  /* 使用量の輪のプロバイダー色（各サービスのブランド色） */
+  --provider-claude: #c15f3c;
+  --provider-codex: #4b5fe0;
+  --provider-ollama: #1c1c1a;
+
   /* 差分・コード */
   --add-bg: #e4f2e7;
   --add-fg: #1d6632;
@@ -288,6 +293,9 @@
     --err-soft: #41231f;
     --info: #8fb7ec;
     --info-soft: #1d2a3b;
+    --provider-claude: #e08a68;
+    --provider-codex: #8c9cff;
+    --provider-ollama: #ecebe6;
     --add-bg: #1c3424;
     --add-fg: #93d6a5;
     --del-bg: #41221e;
@@ -348,6 +356,9 @@
   --err-soft: #41231f;
   --info: #8fb7ec;
   --info-soft: #1d2a3b;
+  --provider-claude: #e08a68;
+  --provider-codex: #8c9cff;
+  --provider-ollama: #ecebe6;
   --add-bg: #1c3424;
   --add-fg: #93d6a5;
   --del-bg: #41221e;
@@ -2158,79 +2169,103 @@ button.list-row:hover,
   font-weight: 500;
 }
 
+/* プロバイダーごとの色。知らないプロバイダーは単色のアクセント */
+.usage,
+.usage-popover {
+  --usage-color: var(--accent);
+}
+
+.usage-claude {
+  --usage-color: var(--provider-claude);
+}
+
+.usage-codex {
+  --usage-color: var(--provider-codex);
+}
+
+.usage-ollama {
+  --usage-color: var(--provider-ollama);
+}
+
+/* 外側が5時間枠、内側が週間枠の同心円 */
 .usage-rings {
-  display: flex;
-  gap: 3px;
-}
-
-/* 5時間枠と週間枠の輪を少しずらす */
-.usage-rings .usage-ring:nth-child(2) {
-  --rainbow-delay: -3s;
-}
-
-.usage-ring {
-  --usage-percent: 0%;
   position: relative;
-  isolation: isolate;
   display: grid;
   place-items: center;
-  width: 26px;
-  height: 26px;
-  flex: 0 0 26px;
-  border-radius: 50%;
-  background: var(--surface-3);
+  width: 30px;
+  height: 30px;
+  flex: 0 0 30px;
+}
+
+.usage-rings.large {
+  width: 64px;
+  height: 64px;
+  flex-basis: 64px;
+}
+
+.usage-rings svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  transform: rotate(-90deg);
+}
+
+.usage-rings circle {
+  fill: none;
+}
+
+.usage-ring.session circle {
+  stroke-width: 3;
+}
+
+.usage-ring.week circle {
+  stroke-width: 2.5;
+}
+
+.usage-track {
+  stroke: var(--surface-3);
+}
+
+.usage-fill {
+  stroke: var(--usage-color);
+  transition: stroke-dasharray 300ms ease;
+}
+
+.usage-ring.week .usage-fill {
+  stroke: color-mix(in srgb, var(--usage-color) 60%, transparent);
+}
+
+.usage-ring.warn .usage-fill {
+  stroke: var(--warn);
+}
+
+.usage-ring.hot .usage-fill {
+  stroke: var(--err);
+}
+
+.usage-num {
+  position: relative;
   color: var(--text);
-  font-size: 9.5px;
+  font-size: 9px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
-  letter-spacing: -0.02em;
+  letter-spacing: -0.03em;
 }
 
-.usage-ring::before {
-  content: '';
-  position: absolute;
-  z-index: -1;
-  inset: 2.5px;
-  border-radius: inherit;
-  background: var(--bg);
+.usage-rings.large .usage-num {
+  font-size: var(--fs-md);
 }
 
-/* 埋まった部分: 回る円錐の虹を、使用率ぶんのマスクで見せる */
-.usage-ring::after {
-  content: '';
-  position: absolute;
-  z-index: -2;
-  inset: 0;
-  border-radius: inherit;
-  background: conic-gradient(
-    from var(--rainbow-turn, 0deg),
-    oklch(var(--rb-fill-1)),
-    oklch(var(--rb-fill-2)),
-    oklch(var(--rb-fill-3)),
-    oklch(var(--rb-fill-4)),
-    oklch(var(--rb-fill-5)),
-    oklch(var(--rb-fill-6)),
-    oklch(var(--rb-fill-7)),
-    oklch(var(--rb-fill-1))
-  );
-  -webkit-mask: conic-gradient(#000 var(--usage-percent), transparent 0);
-  mask: conic-gradient(#000 var(--usage-percent), transparent 0);
-  animation: var(--rainbow-anim-turn);
-  animation-delay: var(--rainbow-delay, 0s);
-}
-
-.usage-ring.warn::after {
-  background: var(--warn);
-  animation: none;
-}
-
-.usage-ring.hot::after {
-  background: var(--err);
-  animation: none;
+.usage-rings.large .usage-num::after {
+  content: '%';
+  font-size: var(--fs-xs);
+  font-weight: 500;
+  color: var(--muted);
 }
 
 .usage-popover {
-  width: 248px;
+  width: 264px;
 }
 
 .usage-pop-head {
@@ -2248,6 +2283,7 @@ button.list-row:hover,
 }
 
 .usage-pop-head span {
+  flex: 0 0 auto;
   font-size: var(--fs-xs);
   color: var(--faint);
 }
@@ -2257,19 +2293,56 @@ button.list-row:hover,
   opacity: 0.7;
 }
 
+.usage-pop-body {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+}
+
+.usage-pop-wins {
+  flex: 1;
+  min-width: 0;
+}
+
 .usage-pop-win + .usage-pop-win {
-  margin-top: 12px;
+  margin-top: 10px;
+}
+
+/* 凡例: 輪と同じ色の小さな印 */
+.usage-key {
+  flex: 0 0 auto;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  border: 3px solid var(--usage-color);
+}
+
+.usage-key.week {
+  width: 8px;
+  height: 8px;
+  margin: 0 1px;
+  border-width: 2.5px;
+  border-color: color-mix(in srgb, var(--usage-color) 60%, transparent);
+}
+
+.usage-key.warn {
+  border-color: var(--warn);
+}
+
+.usage-key.hot {
+  border-color: var(--err);
 }
 
 .usage-pop-line {
   display: flex;
-  justify-content: space-between;
+  align-items: center;
   gap: var(--space-2);
   margin-bottom: 4px;
   font-variant-numeric: tabular-nums;
 }
 
 .usage-pop-line strong {
+  margin-left: auto;
   font-weight: 600;
 }
 
@@ -2278,7 +2351,8 @@ button.list-row:hover,
 }
 
 .usage-pop-reset {
-  margin-top: 4px;
+  margin-top: 2px;
+  padding-left: 18px;
   font-size: var(--fs-xs);
   color: var(--muted);
 }

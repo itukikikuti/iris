@@ -200,7 +200,7 @@ function Shell() {
               <>
                 <div className="usage-strip">
                   {usage.map(([key, u]) => (
-                    <UsageMeter key={key} name={u.label ?? key} u={u} />
+                    <UsageMeter key={key} id={key} name={u.label ?? key} u={u} />
                   ))}
                 </div>
                 <span className="topbar-divider" aria-hidden="true" />
@@ -263,7 +263,7 @@ function Shell() {
 }
 
 /** プロバイダーごとの使用量。最後に取得できた値を出す */
-function UsageMeter({ name, u }: { name: string; u: UsageSnapshot }) {
+function UsageMeter({ id, name, u }: { id: string; name: string; u: UsageSnapshot }) {
   const [open, setOpen] = useState(false);
   const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
   const [refreshing, setRefreshing] = useState(false);
@@ -292,7 +292,7 @@ function UsageMeter({ name, u }: { name: string; u: UsageSnapshot }) {
       const trigger = triggerRef.current?.getBoundingClientRect();
       if (!trigger) return;
       const popover = popoverRef.current?.getBoundingClientRect();
-      const width = popover?.width ?? 248;
+      const width = popover?.width ?? 264;
       const height = popover?.height ?? 0;
       const margin = 8;
       const maxLeft = Math.max(margin, window.innerWidth - width - margin);
@@ -332,43 +332,37 @@ function UsageMeter({ name, u }: { name: string; u: UsageSnapshot }) {
     };
   }, [open]);
 
-  const windows = ([['5時間', u.session], ['週', u.week]] as [string, UsageWindow | undefined][]).flatMap(([fallback, w]) =>
-    w ? [{ ...w, name: usageWindowLabel(w.label ?? fallback), percent: Math.max(0, Math.min(100, w.percent)) }] : [],
-  );
+  const clamp = (w: UsageWindow | undefined) => (w ? { ...w, percent: Math.max(0, Math.min(100, w.percent)) } : undefined);
+  const session = clamp(u.session);
+  const week = clamp(u.week);
+  const windows = [
+    session && { ...session, kind: 'session' as const, name: usageWindowLabel(session.label ?? '5時間') },
+    week && { ...week, kind: 'week' as const, name: usageWindowLabel(week.label ?? '週') },
+  ].filter((w) => !!w);
   if (!windows.length) return null;
   const summary = windows.map((w) => `${w.name} ${w.percent}%`).join('、');
+  const color = ['claude', 'codex', 'ollama'].includes(id) ? id : undefined;
 
   return (
-    <div className="usage" ref={ref}>
+    <div className={cx('usage', color && `usage-${color}`)} ref={ref}>
       <button
         ref={triggerRef}
         type="button"
         className="usage-trigger"
         aria-label={`${name} の使用量: ${summary}`}
-        title={`${name}: ${summary}`}
+        title={session ? `${name}: ${windows[0].name} ${session.percent}%` : name}
         aria-expanded={open}
         aria-haspopup="dialog"
         onClick={() => setOpen((value) => !value)}
       >
         <span className="usage-head">{name}</span>
-        <span className="usage-rings">
-          {windows.map((w) => (
-            <span
-              key={w.name}
-              className={cx('usage-ring', usageLevel(w.percent))}
-              style={{ '--usage-percent': `${w.percent}%` } as React.CSSProperties}
-              aria-hidden="true"
-            >
-              {w.percent}
-            </span>
-          ))}
-        </span>
+        <UsageRings session={session?.percent} week={week?.percent} />
       </button>
       {open &&
         createPortal(
           <div
             ref={popoverRef}
-            className="popover usage-popover"
+            className={cx('popover usage-popover', color && `usage-${color}`)}
             role="dialog"
             aria-label={`${name} の使用量`}
             style={pos ? { top: pos.top, left: pos.left } : { top: 0, left: 0, visibility: 'hidden' }}
@@ -377,22 +371,46 @@ function UsageMeter({ name, u }: { name: string; u: UsageSnapshot }) {
               <strong>{name}</strong>
               {u.at && <span>更新: {ago(u.at)}{refreshing && <span className="usage-pop-refreshing"> ・更新中…</span>}</span>}
             </div>
-            {windows.map((w) => (
-              <div key={w.name} className="usage-pop-win">
-                <div className="usage-pop-line">
-                  <span>{w.name}</span>
-                  <strong className={cx(usageLevel(w.percent) === 'hot' && 'hot')}>{w.percent}%</strong>
-                </div>
-                <div className={cx('meter', usageLevel(w.percent))}>
-                  <span style={{ width: `${w.percent}%` }} />
-                </div>
-                {w.resetsAt && w.resetsAt !== '?' && <div className="usage-pop-reset">リセット: {w.resetsAt}</div>}
+            <div className="usage-pop-body">
+              <UsageRings session={session?.percent} week={week?.percent} large />
+              <div className="usage-pop-wins">
+                {windows.map((w) => (
+                  <div key={w.kind} className="usage-pop-win">
+                    <div className="usage-pop-line">
+                      <span className={cx('usage-key', w.kind, usageLevel(w.percent))} aria-hidden="true" />
+                      <span>{w.name}</span>
+                      {w.kind === 'session' && (
+                        <strong className={cx(usageLevel(w.percent) === 'hot' && 'hot')}>{w.percent}%</strong>
+                      )}
+                    </div>
+                    {w.resetsAt && w.resetsAt !== '?' && <div className="usage-pop-reset">リセット: {w.resetsAt}</div>}
+                  </div>
+                ))}
               </div>
-            ))}
+            </div>
           </div>,
           document.body,
         )}
     </div>
+  );
+}
+
+/** 外側が5時間枠、内側が週間枠の同心円。数字は5時間枠だけ */
+function UsageRings({ session, week, large }: { session?: number; week?: number; large?: boolean }) {
+  const ring = (kind: 'session' | 'week', r: number, percent: number) => (
+    <g className={cx('usage-ring', kind, usageLevel(percent))}>
+      <circle className="usage-track" cx="15" cy="15" r={r} />
+      <circle className="usage-fill" cx="15" cy="15" r={r} pathLength={100} strokeDasharray={`${percent} 100`} />
+    </g>
+  );
+  return (
+    <span className={cx('usage-rings', large && 'large')} aria-hidden="true">
+      <svg viewBox="0 0 30 30">
+        {session !== undefined && ring('session', 13.5, session)}
+        {week !== undefined && ring('week', 9.25, week)}
+      </svg>
+      {session !== undefined && <span className="usage-num">{session}</span>}
+    </span>
   );
 }
 
