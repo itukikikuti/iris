@@ -307,6 +307,9 @@ async function* stream(
     ended = true;
     wake();
   };
+  let exited = () => {};
+  /** 終わった（exit・error）ら解ける */
+  const over = new Promise<void>((r) => (exited = r));
 
   const rl = createInterface({ input: proc.stdout, crlfDelay: Infinity });
   rl.on('line', (l) => {
@@ -316,11 +319,13 @@ async function* stream(
   rl.on('close', done);
   proc.on('exit', (code, signal) => {
     exit = { code, signal };
+    exited();
     // 出力を孫のプロセスが握っていて閉じないことがあるので、少し待って打ち切る
     setTimeout(done, DRAIN_MS).unref();
   });
   proc.on('error', (e) => {
     failure = e;
+    exited();
     setTimeout(done, DRAIN_MS).unref();
   });
 
@@ -352,9 +357,13 @@ async function* stream(
     while (true) {
       const line = lines.shift();
       if (line === undefined) {
-        if (ended) break;
-        await new Promise<void>((r) => (wake = r));
-        continue;
+        if (!ended) {
+          await new Promise<void>((r) => (wake = r));
+          continue;
+        }
+        // 出力は閉じたが、まだ終わりが届いていない（落ちたときは出力が先に閉じる）。終わり方をエラーに書けるよう、少し待つ
+        if (!exit && !failure) await Promise.race([over, new Promise<void>((r) => setTimeout(r, DRAIN_MS).unref())]);
+        break;
       }
       // 止めたあとに出るもの（止まった作業の知らせなど）は、このターンには入れない
       if (stopping) continue;
