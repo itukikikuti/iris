@@ -7,6 +7,7 @@ import path from 'node:path';
 import type { Device, SessionMeta } from '../shared/types.ts';
 import type { App } from './app.ts';
 import { APP_DIR } from './config.ts';
+import { sshCommand } from './devices.ts';
 import { leadDir } from './folder.ts';
 
 /** 画像やファイルを画面に見せる書き方（画面に出せるのは、データの置き場所の中だけ。秘密の置き場所は除く） */
@@ -54,18 +55,26 @@ export function mainCompactInstructions(app: App): string | undefined {
   }
 }
 
+/** デバイスで作業するセッションに伝える、そのデバイスへの入り方と、つながらないときのこと */
+function deviceLines(app: App, s: SessionMeta, d: Device): string {
+  const windows = d.os === 'windows';
+  return `- 作業の対象はデバイス「${d.label}」（${windows ? 'Windows' : 'Linux'}）${d.note ? `。メモ: ${d.note}` : ''}。このセッション自身は iris と同じ環境で動いているので、デバイスには SSH で入って操作する:
+  \`${sshCommand(app.config.dataDir, d)}\`
+  scp も同じ -i と -o で使える${d.port && d.port !== 22 ? '（ポートは -P）' : ''}。デバイスの上の作業フォルダは ${s.deviceCwd || 'ホーム'}。
+${windows ? '- デバイスのシェルは cmd か PowerShell で、sh とは引用符・変数・パスの書き方が違う。PowerShell の処理は `powershell -NoProfile -Command "…"` で渡す。\n' : ''}- SSH が時間切れなどでつながらないときは、デバイスがスリープ・電源オフ・オフラインの可能性が高い。試し続けずに、そのことを結果で報告する。
+- デバイスの上の画像やファイルを見せるときは、scp などで ${path.join(app.config.dataDir, 'files')}/ などに持ってきてから、下の書き方で示す。
+`;
+}
+
 /**
- * 作ったセッション。parent は作ったセッション（メインかエージェント。画面や外から作られたもの・作ったエージェントを消したものは無し）。
- * 機器の上で動くときは、その機器のことを添える
+ * 作ったセッション。device は作業するデバイス（無ければデバイスには入らない）。
+ * parent は作ったセッション（メインかエージェント。画面や外から作られたもの・作ったエージェントを消したものは無し）
  */
-export function workAppend(app: App, device?: Device, parent?: SessionMeta): string {
-  const where = device
-    ? `- このセッションは、登録された機器「${device.label}」（${device.os === 'windows' ? 'Windows' : 'Linux'}、${device.user}@${device.host}）の上で動いている。iris 本体とは別の機械なので、iris の記録や画面から預かったファイルはここからは見えない。`
-    : `- 全セッションの記録は ${path.join(app.config.dataDir, 'sessions')}/<セッションID>/transcript.md にある。
-- iris 自身のソースコードは ${APP_DIR}（git のリポジトリ）。直したら、人が設定画面の「再起動」ボタンで反映する（押したあとも、確認が通って、動いているセッションが区切りになるまでは入り口が起き直らない）。GitHub へは git push や gh で送れる。`;
-  const images = device
-    ? '- このセッションのファイルは iris とは別の機械にあるので、画像を iris の画面に表示することはできない。\n'
-    : showRule(app, true);
+export function workAppend(app: App, s: SessionMeta, device?: Device, parent?: SessionMeta): string {
+  const transcripts = path.join(app.config.dataDir, 'sessions');
+  // 頭の側の会話を続けられない（デバイスの上で動いていた前の形のセッションなど）ときは、新しく始めたことと、これまでの記録の場所を伝える
+  const fresh =
+    !s.headSessionId && s.turns > 1 ? `- このセッションの前の会話は引き継がれておらず、新しい会話として始まっている。これまでのやり取りは ${path.join(transcripts, s.id, 'transcript.md')} にある。\n` : '';
   // メインの分はこれまでどおり「メインセッション」と呼ぶ
   const by = parent?.role === 'main' ? (parent.team ? leadName(parent) : 'メインセッション') : undefined;
   const from = by ? `- このセッションは、iris の${by}に頼まれて動いている。` : '- このセッションは、iris の画面か外から直接作られた（頼んだメインやエージェントはいない）。';
@@ -75,6 +84,7 @@ ${from}
 - ターンを終える前に、必ず submit_result で結果を1回だけ出す（完了・質問・途中のどれか）。結果は出したときにすぐタスク画面に載${by ? `り、${by}にも届く` : 'る'}。普通の返答は、人がこのセッションを開いているときしか読まれない。
 - ターンを終える前に、submit_result が成功したことを確かめる。失敗したら短くして出し直す。バックグラウンドの作業の知らせを受けて続きをしたときは、その分の結果をもう一度 submit_result で出す（前に出した結果はもう届いていて、そのあとの作業の結果にはならない）。
 - 返事や続きの頼みは、このセッションへのメッセージとして届く。
-${where}
-${images}`;
+- 全セッションの記録は ${transcripts}/<セッションID>/transcript.md にある。
+- iris 自身のソースコードは ${APP_DIR}（git のリポジトリ）。直したら、人が設定画面の「再起動」ボタンで反映する（押したあとも、確認が通って、動いているセッションが区切りになるまでは入り口が起き直らない）。GitHub へは git push や gh で送れる。
+${fresh}${device ? deviceLines(app, s, device) : ''}${showRule(app, true)}`;
 }

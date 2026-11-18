@@ -9,7 +9,7 @@ interface Roots {
   root: string;
   hidden: string[];
   mainDir: string;
-  /** セッション ID → 相対パスを数える場所（デバイスの上のセッションは無し） */
+  /** セッション ID → 相対パスを数える場所 */
   bases: Map<string, string | undefined>;
 }
 
@@ -20,7 +20,7 @@ export function setFileRoots(state: AppState): void {
   const bases = new Map<string, string | undefined>();
   if (state.main) bases.set(state.main.id, state.mainDir);
   for (const t of state.teams ?? []) bases.set(t.id, t.cwd);
-  for (const s of state.sessions) bases.set(s.id, s.deviceId || !s.cwd ? undefined : s.cwd);
+  for (const s of state.sessions) bases.set(s.id, s.cwd || undefined);
   roots = { root: state.files?.root ?? '', hidden: state.files?.hidden ?? [], mainDir: state.mainDir, bases };
 }
 

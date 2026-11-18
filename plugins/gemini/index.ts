@@ -6,7 +6,7 @@
 //   - ログインは Gemini の API キーを貼る（Google AI Studio で作る）
 //   - Gemini CLI の設定・記録は、セッションごとにこのプラグインの置き場所に持つ（道具の URL がターンごとに違うので、同時に動いても混ざらないように）
 //   - 出来事は Claude Code の stream-json の形に直して返す（iris の画面と記録はその形を読む）
-// 作ったセッションだけを受け持つ（メインは Claude）。機器の上ではまだ動かせない。
+// 作ったセッションだけを受け持つ（メインは Claude）。
 
 import { spawn, type ChildProcess } from 'node:child_process';
 import { randomUUID } from 'node:crypto';

@@ -7,7 +7,7 @@
 import dns from 'node:dns/promises';
 import fs from 'node:fs';
 import path from 'node:path';
-import { IRIS_DEVICE_ID, RESULT_LABEL, type EffortLevel, type HeadEvent, type InputSource, type ResultKind, type SessionMeta, type SessionResult, type SessionStatus, type TurnInput } from '../shared/types.ts';
+import { RESULT_LABEL, type EffortLevel, type HeadEvent, type InputSource, type ResultKind, type SessionMeta, type SessionResult, type SessionStatus, type TurnInput } from '../shared/types.ts';
 import type { App } from './app.ts';
 import { checkTeamName, isUploadFile, leadDir, resolveInside } from './folder.ts';
 import { mainToolReason, stopReason } from './hooks.ts';
@@ -31,8 +31,9 @@ export interface CreateSessionOptions {
   parentId?: string;
   source?: InputSource;
   modelId?: string;
-  /** 動かす機器（無ければ iris 自身） */
+  /** 作業するデバイス（無ければデバイスには入らない） */
   deviceId?: string;
+  /** 作業フォルダ（デバイスを指したときは、そのデバイスの上のフォルダ） */
   cwd?: string;
   title?: string;
   /** Claude のモデルのときだけ効く */
@@ -178,6 +179,9 @@ export class Runner {
       }
       // 前の形では、止めたターンもエラー（「停止しました」）にしていた
       if (s.status === 'error' && s.lastError === OLD_STOPPED) store.updateSession(s.id, { status: 'stopped', lastError: undefined }, false);
+      // 前の形では、デバイスを指したセッションはデバイスの上で動き、作業フォルダもデバイスの上のパスだった。
+      // いまはいつも iris の側で動くので、そのパスはデバイスの作業フォルダに移す。頭の側の会話はデバイスの上にあって続けられないので、次は新しく始める
+      if (s.deviceId && s.deviceCwd === undefined) store.updateSession(s.id, { cwd: config.defaultCwd, deviceCwd: s.cwd, headSessionId: undefined }, false);
       // サーバーが止まったときに動いていたターンは、そこで途切れている
       const interrupted = s.status === 'running';
       if (interrupted) {
@@ -339,20 +343,22 @@ export class Runner {
     const { config, store } = this.app;
     const modelId = this.pickModel(opts.modelId);
     const { head, effort } = this.headOf(modelId);
-    // iris 自身（既定）は、機器を指さないのと同じ
-    const wanted = opts.deviceId && opts.deviceId !== IRIS_DEVICE_ID ? opts.deviceId : undefined;
-    const device = wanted ? store.device(wanted) : undefined;
-    if (wanted && !device) throw new Error(`デバイスが見つかりません: ${opts.deviceId}（使えるデバイス: ${[IRIS_DEVICE_ID, ...store.devices.map((d) => d.id)].join('、')}）`);
-    // 機器の上のフォルダは、ここからは確かめられない（無ければ機器の上で起こすときに分かる）
-    const cwd = device ? opts.cwd?.trim() || device.defaultCwd || '' : opts.cwd?.trim() ? path.resolve(opts.cwd.trim()) : config.defaultCwd;
-    if (!device && !fs.existsSync(cwd)) throw new Error(`作業ディレクトリが存在しません: ${cwd}`);
-    if (device && !this.app.plugins.get(head)?.device) throw new Error(`プロバイダー「${head}」はまだデバイス上で実行できません（デバイスを指定しないでください）`);
+    const device = opts.deviceId ? store.device(opts.deviceId) : undefined;
+    if (opts.deviceId && !device) {
+      const ids = store.devices.map((d) => d.id).join('、') || 'なし';
+      throw new Error(`デバイスが見つかりません: ${opts.deviceId}（登録されたデバイス: ${ids}。デバイスに入らないなら指定しない）`);
+    }
+    // デバイスを指したときの作業フォルダは、デバイスの上のもの（ここからは確かめられない。セッションに伝えるだけ）。
+    // セッションそのものは iris の側の既定のフォルダで動く
+    const cwd = device ? config.defaultCwd : opts.cwd?.trim() ? path.resolve(opts.cwd.trim()) : config.defaultCwd;
+    if (!fs.existsSync(cwd)) throw new Error(`作業ディレクトリが存在しません: ${cwd}`);
     return {
       title: opts.title?.trim() || firstLine(opts.message, 40) || '無題',
       modelId,
       head,
       cwd,
       deviceId: device?.id,
+      deviceCwd: device ? opts.cwd?.trim() || device.defaultCwd || '' : undefined,
       // 考える量は、選べるモデルのときだけ持たせる（Ollama には無い）
       effort: effort ? opts.effort : undefined,
     };
@@ -504,7 +510,7 @@ export class Runner {
       const plugin = this.app.plugins.forModel(model);
       const host = this.app.plugins.host(plugin.id);
       const device = cur.deviceId ? store.device(cur.deviceId) : undefined;
-      if (cur.deviceId && !device) throw new Error(`デバイス「${cur.deviceId}」の登録が見つかりません`);
+      if (cur.deviceId && !device) throw new Error(`作業するデバイス「${cur.deviceId}」の登録が見つかりません`);
       const isMain = cur.role === 'main';
       const hasResult = () => !!this.freshResult(meta.id);
       const inside = (p: string) => {
@@ -533,10 +539,10 @@ export class Runner {
       if (isMain) fs.mkdirSync(cur.cwd, { recursive: true });
       const events = plugin.run(
         {
-          session: { id: cur.id, role: cur.role, cwd: cur.cwd, effort: cur.effort, device },
+          session: { id: cur.id, role: cur.role, cwd: cur.cwd, effort: cur.effort },
           model: { id: model.id, kind: model.kind, name: model.name },
           prompt: input.text,
-          instructions: isMain ? mainAppend(this.app, cur) : workAppend(this.app, device, store.creator(cur)),
+          instructions: isMain ? mainAppend(this.app, cur) : workAppend(this.app, cur, device, store.creator(cur)),
           mediaDir: mediaDir(config.dataDir, cur.id),
           ...(isMain ? { compactInstructions: mainCompactInstructions(this.app) } : {}),
           tools: { url: ends.mcpUrl },

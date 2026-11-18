@@ -30,7 +30,7 @@ services:
       - .:/app
       - ${HOME}/.iris:/home/node/.iris
     extra_hosts:
-      # このマシン自身を機器として登録するときは、ホストに host.docker.internal を使える
+      # このマシン自身をデバイスとして登録するときは、ホストに host.docker.internal を使える
       - 'host.docker.internal:host-gateway'
     depends_on:
       - ollama
@@ -45,7 +45,7 @@ services:
     image: ollama/ollama:0.35.1
     container_name: iris-ollama
     restart: unless-stopped
-    # 外には出さない（iris からだけ使う。機器の上のセッションには、iris が SSH 越しに転送する）
+    # 外には出さない（iris からだけ使う）
     volumes:
       - ollama:/root/.ollama
     # 入れ物の記録（docker logs）が際限なく溜まらないように

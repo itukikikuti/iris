@@ -3,7 +3,7 @@
 # （入れ物が終わる → compose が起こし直す → 入口で画面を組み直して起きる）。Dockerfile と docker-compose.yml の変更だけは作り直しが要る。
 #
 # 入っているもの:
-#   node（本体）・git（セッションの作業とコミット）・gh（GitHub への push や PR）・openssh-client（機器の上でセッションを動かす）・tini（子の後始末）
+#   node（本体）・git（セッションの作業とコミット）・gh（GitHub への push や PR）・openssh-client（セッションがデバイスに SSH で入って作業する）・tini（子の後始末）
 #   procps（Claude Code が、止めるときに自分の起こしたシェルを ps で探して片づける）
 #   Claude Code は本体の依存（@anthropic-ai/claude-code）に同梱されている
 

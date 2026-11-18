@@ -6,8 +6,7 @@
 import fs from 'node:fs';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
-import { APPROVAL_REQUEST_MAX, IRIS_DEVICE_ID, RESULT_LABEL, type Approval, type SessionMeta, type SessionResult, type Todo } from '../shared/types.ts';
-import { irisDevice } from './devices.ts';
+import { APPROVAL_REQUEST_MAX, RESULT_LABEL, type Approval, type SessionMeta, type SessionResult, type Todo } from '../shared/types.ts';
 import type { App } from './app.ts';
 import { leadDir, relInside, resolveInside } from './folder.ts';
 import { leadLines, leadName } from './prompts.ts';
@@ -79,10 +78,11 @@ export function createMainTools(app: App, sessionId: string) {
   const root = leadDir(config, self);
   const at = (p: string) => resolveInside(root, p);
   const models = config.models.map((m) => `${m.id}（${m.label}）`).join('、');
-  // 使える機器。最初にあるのが iris 自身（既定）
-  const devices = [irisDevice(config), ...store.devices]
-    .map((d) => `- ${d.id}: ${d.label}（${d.os === 'windows' ? 'Windows' : 'Linux'}、作業フォルダの既定 ${d.defaultCwd || 'ホーム'}）${d.note ? ` … ${d.note}` : ''}`)
-    .join('\n');
+  // 登録されたデバイス（セッションが SSH で入って作業する先）
+  const devices =
+    store.devices
+      .map((d) => `- ${d.id}: ${d.label}（${d.os === 'windows' ? 'Windows' : 'Linux'}、作業フォルダの既定 ${d.defaultCwd || 'ホーム'}）${d.note ? ` … ${d.note}` : ''}`)
+      .join('\n') || '（登録されたデバイスは無い）';
 
   /** 許可待ちを作って、道具の答えを返す。許可を求める文が長すぎる・空なら自動で拒否する（どちらもカードに出すために残す） */
   const askApproval = (a: Pick<Approval, 'kind' | 'prompt' | 'title'> & Partial<Approval> & { request: string }, okText: string): ToolResult => {
@@ -117,20 +117,20 @@ export function createMainTools(app: App, sessionId: string) {
         'start_session',
         `新しいセッションを作って、指示を渡して動かす。セッションは専用フォルダの外でも、標準の道具（シェル・ファイル・Web など）で何でもできる。セッションがターンを終えるたびに、その結果（完了・質問・途中のどれか）がこの会話に届く。使えるモデル: ${models}\n\n` +
           `すぐには作られず、人の許可を待つ。「許可待ち」が返ったら、結果が届くまで待ってターンを終える（同じ依頼で呼び直さない）。\n\n` +
-          `セッションは device で指した機器の上で動き、その機器を操作する。使える機器:\n${devices}`,
+          `セッションはいつも iris と同じ環境で動く。device を指すと、セッションはそのデバイスに SSH で入って作業する（入り方はセッションに伝わる）。登録されたデバイス:\n${devices}`,
         {
           prompt: z.string().describe('そのセッションに渡す指示'),
           request: z.string().describe(`人へ許可を求める文（何を、なぜ頼むか。${APPROVAL_REQUEST_MAX}字以内）`),
           title: z.string().optional().describe('題名'),
-          device: z.string().optional().describe(`動かす機器の名前（省略すると ${IRIS_DEVICE_ID}）`),
-          cwd: z.string().optional().describe(`作業フォルダ（絶対パス。機器を指したときはその機器の上のパス。省略時は機器の既定、iris 自身なら ${config.defaultCwd}）`),
+          device: z.string().optional().describe('作業するデバイスの名前（省略するとデバイスには入らず、iris の側だけで作業する）'),
+          cwd: z.string().optional().describe(`作業フォルダ（絶対パス）。device を指したときはそのデバイスの上のフォルダ（省略時はデバイスの既定）、指さないときは iris の側のフォルダ（省略時は ${config.defaultCwd}）`),
           model_id: z.string().optional().describe(`モデルID（省略時は ${config.workDefault?.modelId ?? config.defaultModelId}）`),
         },
         guard(async (a) => {
-          // 機器や作業フォルダの誤りは、許可待ちにする前に返す
-          const { head: _, ...checked } = runner.checkSession({ message: a.prompt, title: a.title, cwd: a.cwd, modelId: a.model_id ?? config.workDefault?.modelId, effort: config.workDefault?.effort, deviceId: a.device });
+          // デバイスや作業フォルダの誤りは、許可待ちにする前に返す。許可待ちの作業フォルダは、デバイスを指したときはデバイスの上のもの
+          const { head: _, deviceCwd, ...checked } = runner.checkSession({ message: a.prompt, title: a.title, cwd: a.cwd, modelId: a.model_id ?? config.workDefault?.modelId, effort: config.workDefault?.effort, deviceId: a.device });
           return askApproval(
-            { kind: 'start', prompt: a.prompt, request: a.request, ...checked },
+            { kind: 'start', prompt: a.prompt, request: a.request, ...checked, cwd: checked.deviceId ? deviceCwd : checked.cwd },
             `題名「${checked.title}」）。許可されたら作られ、結果はこの会話に届く。拒否されたらその知らせが届く。このままターンを終える。`,
           );
         }),

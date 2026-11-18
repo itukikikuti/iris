@@ -6,7 +6,6 @@
 //   - アカウントは複数持てる（Orca と同じ形。accounts.ts）。使うアカウントの CODEX_HOME に向けて起こす
 //   - 出来事は Claude Code の stream-json の形に直して返す（iris の画面と記録はその形を読む）
 // 作ったセッションだけを受け持つ（メインは Claude）。制限なし（サンドボックスなし・確認なし）。Stop hook で結果を必ず1件出させる。
-// 機器の上ではまだ動かせない
 
 import { execFile } from 'node:child_process';
 import fs from 'node:fs';

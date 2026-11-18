@@ -86,8 +86,6 @@ export const api = {
   updateDevice: (id: string, d: Partial<Device>) => req<Device>('PUT', `/api/devices/${id}`, d),
   removeDevice: (id: string) => req<{ ok: boolean }>('DELETE', `/api/devices/${id}`),
   checkDevice: (id: string) => req<Device>('POST', `/api/devices/${id}/check`),
-  installHead: (id: string, plugin: string) => req<{ device: Device; log: string }>('POST', `/api/devices/${id}/install/${plugin}`),
-  prepareHead: (id: string, plugin: string) => req<Device>('POST', `/api/devices/${id}/prepare/${plugin}`),
   plugins: () => req<PluginInfo[]>('GET', '/api/plugins'),
   setPlugin: (id: string, on: boolean) => req<PluginInfo[]>('POST', `/api/plugins/${id}/${on ? 'enable' : 'disable'}`),
   loginState: (plugin: string) => req<LoginState>('GET', `/api/plugins/${plugin}/login`),
@@ -99,7 +97,6 @@ export const api = {
   loginCode: (plugin: string, code: string) => req<LoginState>('POST', `/api/plugins/${plugin}/login/code`, { code }),
   loginCancel: (plugin: string) => req<LoginState>('POST', `/api/plugins/${plugin}/login/cancel`),
   setSecret: (plugin: string, value: string) => req<PluginInfo[]>('PUT', `/api/plugins/${plugin}/secret`, { value }),
-  prepareDevices: (plugin: string) => req<Record<string, string>>('POST', `/api/plugins/${plugin}/prepare-devices`),
   savePluginSettings: (plugin: string, values: Record<string, string>) => req<PluginInfo[]>('PUT', `/api/plugins/${plugin}/settings`, values),
   settings: () => req<Settings>('GET', '/api/settings'),
   // workDefault はここでは変えない（saveWorkDefault で変える）

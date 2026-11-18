@@ -21,23 +21,20 @@
 - **作ったセッション**：実際の作業をする。制限はかけない（標準の道具も利用者の設定も使える）。頭（プラグイン）を選べる。
   - 1ターンの終わりに必ず「結果」を1件だけ出す。種類は 完了／質問／途中 のどれかで、中身は1つの欄
   - 結果はタスク画面に載り、メインにもメッセージとして届く
-  - 登録した**機器**（Ubuntu サーバーや Windows PC）の上で動かせる。メインが `start_session` で機器を指すと、そのセッションは SSH 越しにその機器の上で動き、その機器を操作する
+  - 登録した**デバイス**（Ubuntu サーバーや Windows PC）で作業させられる。メインが `start_session` でデバイスを指すと、そのセッションは iris の側で動いたまま、SSH でそのデバイスに入って作業する
 
-### 機器の上で動かすしくみ（[server/devices.ts](server/devices.ts)）
+### デバイスで作業するしくみ（[server/devices.ts](server/devices.ts)・[server/prompts.ts](server/prompts.ts)）
 
 ```
-[iris] ─ start_session(device="winpc") ─▶ ssh winpc ─▶ Claude Code（Windows の上：PowerShell・ファイル・アプリ）
-   ▲                                                         │
-   └──── 結果（submit_result）・Stop hook・ToDo は標準入出力のやり取りで戻る ───┘
+[iris] ─ start_session(device="winpc") ─▶ セッション（iris の側で動く）─ ssh ─▶ winpc（PowerShell・ファイル）
 ```
 
-- ターンごとに、機器の上で `claude -p` を ssh 越しに起こす。iris の道具（MCP）と hook（HTTP）は、ssh の逆向きの転送で iris に届く。この仕組みの約束は、機器の上に置いたファイルで渡す
-- 毎ターン、起こすための小さなスクリプト（Linux は sh、Windows は cmd）を機器に置いて実行する。Windows で PowerShell を通さないのは、標準出力を書き換えて流れを壊すため
-- 機器の上で動かせるのは、今は Claude の頭だけ
-- 機器に要るもの：SSH サーバー・iris の公開鍵・Claude Code（iris と同じ版）・トークン。後ろの2つは、つながれば「機器」の画面のボタンで iris から入れられる
-- **トークン**はプラグインの画面で、トークンのアカウント（`claude setup-token` で作ったもの）として預かり、「ログインを配る」で機器の本人だけが読める所（`~/.config/iris/token`）に置く。トークンは毎回のスクリプトやコマンドラインには載せない（そのほかの環境変数はスクリプトに書かれる。Linux はスクリプトが読み込まれたらすぐ消え、Windows は次に置くときに6時間より古いものを消す）
-- 機器の上のセッションからは、iris の記録や画面から預かったファイルは見えない（別の機械なので）
-- 画面を見てクリックする操作（GUI）はまだできない。SSH の中には画面が無いので、コマンド・ファイル・スクリプトでの操作になる
+- セッション（どの頭でも）はいつも iris の側で動く。デバイスを指すと、システムプロンプトにデバイスの名前・OS・作業フォルダと、入るための ssh のコマンド（iris の鍵の場所。中身は書かない）を足す。入るのはセッション自身
+- デバイスに要るのは SSH サーバーと iris の公開鍵だけ（CLI やログインは要らない）。画面の「接続テスト」は、SSH で入って簡単なコマンドが動くかだけを確かめる
+- SSH が時間切れなどでつながらないときは、デバイスがスリープ・電源オフ・オフラインの可能性が高いので、試し続けずに結果で知らせるよう伝えている
+- デバイスの上の画像やファイルを画面に見せるときは、scp などで `~/.iris` の中に持ってこさせる
+- 画面を見てクリックする操作（GUI）はまだできない。コマンド・ファイル・スクリプトでの操作になる
+- 以前は、デバイスを指したセッションは CLI ごとデバイスの上で動いていた。その頃のセッションに続きを送ると、頭の側の会話はデバイスの上にあって続けられないので、新しい会話として始め、これまでの記録（`transcript.md`）の場所を伝える
 
 ### 頭（プラグイン、[plugins/](plugins/)）
 
@@ -71,7 +68,7 @@
   - **プラグイン**：頭（Claude・Codex・GitHub Copilot・Gemini CLI・Ollama）を入れる・外す・ログインする（アカウントの切り替え、トークンやキーを貼る）。プラグインごとの設定（Ollama の場所など）と、使うモデルを足すのもここ（名前はプラグインが出す一覧から選べる）。
   - **作業セッションの既定**：メインがセッションを作るときの頭・モデル・考える量。
   - **音声通話**：OpenAI の API キー（`~/.iris/secrets.json` にだけ保存。画面には戻さない）、Realtime のモデルと声。キーを入れると通話画面で Realtime を選べる。
-  - **機器**：iris 自身（最初からあって既定。docker ならその入れ物）と、登録した機器。登録・確かめる・Claude Code を入れる・トークンを配る。iris の公開鍵と、Ubuntu／Windows のつなぎ方もここに出る。
+  - **デバイス**：セッションが SSH で入って作業する機器の登録と接続テスト。iris の公開鍵と、Ubuntu／Windows のつなぎ方もここに出る。
   - **再起動**：確かめてから、動いているセッションが区切りに来たところで iris を起こし直す。
 - **考える量**：選べるモデル（Claude・Codex）では、セッションごとに考える量（エフォート）を選べる。
 - **利用枠**：頭ごとに、契約の使った割合（5時間・週）が分かると、ヘッダーに出る（Claude・Codex・Ollama）。
@@ -90,7 +87,7 @@
 
 - セッションは頭（プラグイン）で動かす。1ターンごとに呼び、頭の側の会話の ID で続きを再開する。
 - システムプロンプトは Claude Code の標準に、この仕組みの約束を数行だけ足す（[server/prompts.ts](server/prompts.ts)）。ソースには人格や振る舞い、何を覚えるかの指示は含めない（人ごとに決めたいメインの要約の指示は `~/.iris/prompts/main-compact.md`）。
-- 道具は [server/tools.ts](server/tools.ts)。メイン：`delete_file`・`start_session`（機器を指せる。既定は iris 自身）・`send_to_session`・`list_todos`・`finish_todo`・`update_todo`・`delete_todo`・`list_results`（読む・書く・探すは標準の道具）。作ったセッション：`submit_result`・`add_user_todo`。iris 自身の再起動は道具ではなく、設定画面の「再起動」ボタンで人が行う。
+- 道具は [server/tools.ts](server/tools.ts)。メイン：`delete_file`・`start_session`（作業するデバイスを指せる。既定はデバイスなし）・`send_to_session`・`list_todos`・`finish_todo`・`update_todo`・`delete_todo`・`list_results`（読む・書く・探すは標準の道具）。作ったセッション：`submit_result`・`add_user_todo`。iris 自身の再起動は道具ではなく、設定画面の「再起動」ボタンで人が行う。
 - 全セッションの記録は `~/.iris/sessions/<ID>/` に残る（`transcript.md` が読みやすい形）。Claude Code 自身の自動メモリ（Markdown のメモ）は使わない。
 
 ## 入れ方（docker）
@@ -106,7 +103,7 @@ docker compose exec ollama ollama signin    # Ollama のクラウドモデルを
 docker compose exec -it iris gh auth login   # iris 自身が GitHub へ push できるように、初回だけ
 ```
 
-`http://<マシンのIP>:3170` を開き、設定の「プラグイン」で Claude にログインする。機器は設定の「機器」で登録する（このマシン自身は、ホストを `host.docker.internal` にすれば登録できる）。
+`http://<マシンのIP>:3170` を開き、設定の「プラグイン」で Claude にログインする。デバイスは設定の「デバイス」で登録する（このマシン自身は、ホストを `host.docker.internal` にすれば登録できる）。
 
 - データ（設定・記録・メインの専用フォルダ・SSH 鍵・Claude Code の記録）はホストの `~/.iris` に置く。入れ物を作り直しても残る
 - ログ：`docker compose logs -f iris`

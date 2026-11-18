@@ -179,7 +179,6 @@ function PluginCard({ plugin: p }: { plugin: PluginInfo }) {
         </div>
       )}
       <Models plugin={p} />
-      {p.device && p.loggedIn && <DeviceSync plugin={p} />}
       {hasDetails && (
         <Disclosure summary="詳細設定" className="provider-details">
           <div className="stack">
@@ -687,63 +686,6 @@ function Models({ plugin: p }: { plugin: PluginInfo }) {
   );
 }
 
-/* ---------------------------------------------------------------- デバイスへの同期 */
-
-function DeviceSync({ plugin: p }: { plugin: PluginInfo }) {
-  const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState('');
-  const [results, setResults] = useState<[string, string][] | null>(null);
-  const sync = async () => {
-    setBusy(true);
-    setErr('');
-    setResults(null);
-    try {
-      setResults(Object.entries(await api.prepareDevices(p.id)));
-    } catch (e) {
-      setErr((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  };
-  return (
-    <div className="provider-block">
-      <div className="provider-row">
-        <div className="provider-row-main">
-          <h4 className="provider-block-title">デバイス</h4>
-          <p className="provider-row-desc">追加したデバイスに、使用中のアカウントのログイン情報を同期します。</p>
-        </div>
-        <button type="button" className="btn btn-secondary btn-sm" disabled={busy} onClick={() => void sync()}>
-          {busy ? <Loader2 className="spin" size={14} /> : <RefreshCw size={14} />}
-          {busy ? '同期中…' : 'ログイン情報を同期'}
-        </button>
-      </div>
-      {results &&
-        (results.length ? (
-          <ul className="result-list">
-            {results.map(([d, m]) => {
-              const ok = m === '同期しました';
-              return (
-                <li key={d} className={ok ? 'ok' : 'err'}>
-                  {ok ? <CircleCheck size={14} /> : <CircleAlert size={14} />}
-                  <span>
-                    <strong>{d}</strong>: {m}
-                  </span>
-                </li>
-              );
-            })}
-          </ul>
-        ) : (
-          <p className="hint">同期するデバイスがありません。</p>
-        ))}
-      {err && (
-        <p className="form-error">
-          <CircleAlert size={14} />
-          同期できませんでした: {err}
-        </p>
-      )}
-    </div>
-  );
-}
 
 /* ---------------------------------------------------------------- アカウント */
 

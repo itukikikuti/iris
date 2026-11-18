@@ -1,19 +1,17 @@
 import { useId, useState, type FormEvent } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Box, CircleAlert, Download, KeyRound, Loader2, Monitor, Pencil, Plus, Server, Trash2 } from 'lucide-react';
-import type { AppState, Device, DeviceOs, PluginInfo } from '../../../shared/types.ts';
+import { CircleAlert, Loader2, Monitor, Pencil, Plus, Server, Trash2 } from 'lucide-react';
+import type { AppState, Device, DeviceOs } from '../../../shared/types.ts';
 import { api } from '../api.ts';
 import { confirmDialog } from '../components/Dialog.tsx';
 import { ago, cx } from '../util.ts';
 import { MoreMenu, type MenuItem } from '../components/Menu.tsx';
 import { CodeBlock, Disclosure, ErrorCallout } from './settings/common.tsx';
 
-/** 追加したデバイス。メインが作るセッションを、そのデバイスの上で動かせる */
+/** 追加したデバイス。メインが作るセッションは iris の中で動き、指されたデバイスに SSH で接続して作業する */
 export function DevicesSection({ state }: { state: AppState }) {
-  const plugins = useQuery({ queryKey: ['plugins'], queryFn: api.plugins });
   const [editing, setEditing] = useState<string | 'new' | null>(null);
-  const builtin = state.devices.filter((d) => d.builtin);
-  const added = state.devices.filter((d) => !d.builtin);
+  const added = state.devices;
 
   return (
     <section className="section" aria-labelledby="settings-devices">
@@ -22,7 +20,7 @@ export function DevicesSection({ state }: { state: AppState }) {
           <h2 id="settings-devices" className="section-title">
             デバイス
           </h2>
-          <p className="section-desc">セッションを実行するマシンです。追加したデバイスには SSH で接続します。</p>
+          <p className="section-desc">セッションが SSH で接続して作業するマシンです。セッション自体は iris の中で実行されます。</p>
         </div>
         {editing !== 'new' && (
           <button type="button" className="btn btn-secondary" onClick={() => setEditing('new')}>
@@ -35,22 +33,19 @@ export function DevicesSection({ state }: { state: AppState }) {
       {editing === 'new' && <DeviceForm onDone={() => setEditing(null)} />}
 
       <div className="card card-flush device-list">
-        {builtin.map((d) => (
-          <BuiltinRow key={d.id} device={d} />
-        ))}
         {added.map((d) =>
           editing === d.id ? (
             <div key={d.id} className="device device-editing">
               <DeviceForm device={d} embedded onDone={() => setEditing(null)} />
             </div>
           ) : (
-            <DeviceRow key={d.id} device={d} plugins={plugins.data ?? []} onEdit={() => setEditing(d.id)} />
+            <DeviceRow key={d.id} device={d} onEdit={() => setEditing(d.id)} />
           ),
         )}
         {!added.length && (
           <div className="device device-empty">
             <p className="empty-state-title">追加したデバイスはまだありません</p>
-            <p className="empty-state-desc">SSH で接続できるマシンを追加すると、そのマシンでセッションを実行できます。</p>
+            <p className="empty-state-desc">SSH で接続できるマシンを追加すると、セッションがそのマシンで作業できます。</p>
           </div>
         )}
       </div>
@@ -61,37 +56,6 @@ export function DevicesSection({ state }: { state: AppState }) {
 }
 
 /* ---------------------------------------------------------------- 一覧の行 */
-
-/** 最初からあるデバイス（iris 自身）。SSH を通さないので、接続テストも編集も無い */
-function BuiltinRow({ device: d }: { device: Device }) {
-  return (
-    <div className="device">
-      <div className="device-top">
-        <span className="device-icon">
-          <Box size={18} />
-        </span>
-        <div className="device-main">
-          <div className="device-title">
-            <span className="device-name">{d.label}</span>
-            <code className="device-id">{d.id}</code>
-          </div>
-          {d.note && <p className="device-sub">{d.note}</p>}
-        </div>
-        <div className="device-side">
-          <span className="badge badge-accent">デフォルト</span>
-        </div>
-      </div>
-      {d.defaultCwd && (
-        <dl className="device-props">
-          <div>
-            <dt>作業ディレクトリ</dt>
-            <dd className="mono">{d.defaultCwd}</dd>
-          </div>
-        </dl>
-      )}
-    </div>
-  );
-}
 
 function ConnBadge({ device: d, checking }: { device: Device; checking: boolean }) {
   if (checking)
@@ -114,10 +78,9 @@ function ConnBadge({ device: d, checking }: { device: Device; checking: boolean 
   );
 }
 
-function DeviceRow({ device: d, plugins, onEdit }: { device: Device; plugins: PluginInfo[]; onEdit: () => void }) {
+function DeviceRow({ device: d, onEdit }: { device: Device; onEdit: () => void }) {
   const [busy, setBusy] = useState<string | null>(null);
   const [err, setErr] = useState('');
-  const [log, setLog] = useState('');
   const act = async (key: string, what: string, fn: () => Promise<unknown>) => {
     setBusy(key);
     setErr('');
@@ -131,20 +94,6 @@ function DeviceRow({ device: d, plugins, onEdit }: { device: Device; plugins: Pl
   };
   const Icon = d.os === 'windows' ? Monitor : Server;
   const c = d.check;
-  // デバイスの上で動かせるプロバイダー
-  const usable = plugins.filter((p) => p.enabled && p.device);
-  const nameOf = (id: string) => plugins.find((p) => p.id === id)?.label ?? id;
-
-  const install = async (p: PluginInfo) => {
-    if (
-      await confirmDialog({
-        title: `${d.label} に ${p.label} をインストールしますか？`,
-        body: '完了まで数分かかります。',
-        confirmLabel: 'インストール',
-      })
-    )
-      void act(`install-${p.id}`, 'インストール', async () => setLog((await api.installHead(d.id, p.id)).log));
-  };
   const remove = async () => {
     if (
       await confirmDialog({
@@ -158,27 +107,11 @@ function DeviceRow({ device: d, plugins, onEdit }: { device: Device; plugins: Pl
   };
 
   const items: MenuItem[] = [
-    ...usable.flatMap((p): MenuItem[] => [
-      { label: `${p.label} をインストール`, icon: <Download size={16} />, onSelect: () => void install(p) },
-      {
-        label: `${p.label} のログイン情報を同期`,
-        icon: <KeyRound size={16} />,
-        onSelect: () => void act(`prepare-${p.id}`, 'ログイン情報を同期', () => api.prepareHead(d.id, p.id)),
-      },
-    ]),
-    ...(usable.length ? (['separator'] as MenuItem[]) : []),
     { label: '編集', icon: <Pencil size={16} />, onSelect: onEdit },
     { label: '削除', icon: <Trash2 size={16} />, onSelect: () => void remove(), danger: true },
   ];
 
-  const progress = busy?.startsWith('install-')
-    ? `${nameOf(busy.slice(8))} をインストール中…（数分かかります）`
-    : busy?.startsWith('prepare-')
-      ? `${nameOf(busy.slice(8))} のログイン情報を同期中…`
-      : busy === 'remove'
-        ? '削除中…'
-        : '';
-  const heads = Object.entries(c?.heads ?? {});
+  const progress = busy === 'remove' ? '削除中…' : '';
 
   return (
     <div className="device">
@@ -209,7 +142,7 @@ function DeviceRow({ device: d, plugins, onEdit }: { device: Device; plugins: Pl
         </div>
       </div>
 
-      {(d.note || (c && !c.ok) || heads.length > 0 || d.defaultCwd) && (
+      {(d.note || (c && !c.ok) || d.defaultCwd) && (
         <div className="device-detail">
           {d.note && <p className="device-note">{d.note}</p>}
           {c && !c.ok && (
@@ -218,29 +151,18 @@ function DeviceRow({ device: d, plugins, onEdit }: { device: Device; plugins: Pl
               <span>{c.message}</span>
             </p>
           )}
-          {(heads.length > 0 || d.defaultCwd) && (
+          {d.defaultCwd && (
             <dl className="device-props">
-              {heads.map(([id, h]) => (
-                <div key={id}>
-                  <dt>{nameOf(id)}</dt>
-                  <dd>
-                    <span className={cx('badge', h.ready ? 'badge-ok' : 'badge-warn')}>{h.ready ? '利用可能' : '要設定'}</span>
-                    <span className="device-prop-msg">{h.message}</span>
-                  </dd>
-                </div>
-              ))}
-              {d.defaultCwd && (
-                <div>
-                  <dt>作業ディレクトリ</dt>
-                  <dd className="mono">{d.defaultCwd}</dd>
-                </div>
-              )}
+              <div>
+                <dt>作業ディレクトリ</dt>
+                <dd className="mono">{d.defaultCwd}</dd>
+              </div>
             </dl>
           )}
         </div>
       )}
 
-      {(progress || err || log) && (
+      {(progress || err) && (
         <div className="device-detail">
           {progress && (
             <p className="device-progress" role="status">
@@ -249,11 +171,6 @@ function DeviceRow({ device: d, plugins, onEdit }: { device: Device; plugins: Pl
             </p>
           )}
           {err && <ErrorCallout>{err}</ErrorCallout>}
-          {log && (
-            <Disclosure summary="インストールログ">
-              <pre className="log-block">{log}</pre>
-            </Disclosure>
-          )}
         </div>
       )}
     </div>
@@ -272,7 +189,6 @@ function DeviceForm({ device, embedded, onDone }: { device?: Device; embedded?: 
     host: device?.host ?? '',
     port: device?.port ? String(device.port) : '',
     user: device?.user ?? '',
-    claudePath: device?.claudePath ?? '',
     defaultCwd: device?.defaultCwd ?? '',
     note: device?.note ?? '',
   });
@@ -354,24 +270,19 @@ function DeviceForm({ device, embedded, onDone }: { device?: Device; embedded?: 
             </label>
           </div>
         </div>
-        <Disclosure summary="詳細設定" defaultOpen={!!(device?.defaultCwd || device?.claudePath)}>
+        <Disclosure summary="詳細設定" defaultOpen={!!device?.defaultCwd}>
           <div className="form-grid">
             <label className="field">
               作業ディレクトリ
               <input className="input mono" value={f.defaultCwd} onChange={set('defaultCwd')} placeholder={f.os === 'windows' ? '例: C:\\work' : '例: ~/work'} />
               <span className="hint">空欄の場合はホームディレクトリです。</span>
             </label>
-            <label className="field">
-              claude のパス
-              <input className="input mono" value={f.claudePath} onChange={set('claudePath')} placeholder="自動で検出" />
-              <span className="hint">空欄の場合は自動で検出します。</span>
-            </label>
           </div>
         </Disclosure>
         <label className="field">
           メモ
           <textarea className="textarea" rows={2} value={f.note} onChange={set('note')} placeholder="例: 自宅のサーバー。Docker で各種サービスが稼働中" />
-          <span className="hint">用途などを書きます。メインにも表示されます。</span>
+          <span className="hint">用途などを書きます。メインとセッションにも表示されます。</span>
         </label>
         {err && (
           <p className="form-error" role="alert">
@@ -415,7 +326,7 @@ icacls $env:ProgramData\\ssh\\administrators_authorized_keys /inheritance:r /gra
     <div className="card card-flush setup-guide">
       <Disclosure summary="セットアップ手順">
         <div className="stack">
-          <p className="setup-text">デバイスに SSH サーバーを用意し、iris の公開鍵を登録します。Claude Code などは、接続できたあとに「…」メニューからインストールできます。</p>
+          <p className="setup-text">デバイスに SSH サーバーを用意し、iris の公開鍵を登録します。デバイスに Claude Code などをインストールする必要はありません。</p>
           <div className="field">
             <span className="field-label">iris の公開鍵</span>
             {key.isPending ? (

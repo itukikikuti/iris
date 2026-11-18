@@ -32,7 +32,6 @@ import {
   Trash2,
 } from "lucide-react";
 import {
-  IRIS_DEVICE_ID,
   type AppState,
   type SessionMeta,
   type ServerEvent,
@@ -391,9 +390,11 @@ export function SessionView({
     latest && latest.kind === "question" && !latest.seen && !running
       ? latest
       : undefined;
-  const deviceId = meta.deviceId ?? IRIS_DEVICE_ID;
-  const device =
-    state.devices.find((d) => d.id === deviceId)?.label ?? meta.deviceId;
+  // 作業するデバイス（セッションは iris の中で動き、そこへ SSH で接続する）。作業ディレクトリもデバイスの上のもの
+  const device = meta.deviceId
+    ? (state.devices.find((d) => d.id === meta.deviceId)?.label ?? meta.deviceId)
+    : undefined;
+  const cwd = meta.deviceId ? meta.deviceCwd : meta.cwd;
   const lookup: SessionLookup = (sid) => {
     const l = leadOf(state, sid);
     return l
@@ -403,10 +404,10 @@ export function SessionView({
   const approvals: ApprovalLookup = (aid) => {
     const approval = state.approvals.find((a) => a.id === aid);
     if (!approval) return undefined;
-    const d = approval.deviceId ?? IRIS_DEVICE_ID;
+    const d = approval.deviceId;
     return {
       approval,
-      device: state.devices.find((x) => x.id === d)?.label ?? d,
+      device: d ? (state.devices.find((x) => x.id === d)?.label ?? d) : "デバイスなし",
       model: state.models.find((m) => m.id === approval.modelId)?.label ?? approval.modelId ?? "",
     };
   };
@@ -493,18 +494,18 @@ export function SessionView({
             <span className="truncate">{model}</span>
           </span>
           {device && (
-            <span className="sh-meta-item" title="デバイス">
+            <span className="sh-meta-item" title="作業するデバイス">
               <Monitor size={13} aria-hidden="true" />
               <span className="truncate">{device}</span>
             </span>
           )}
           <span
             className="sh-meta-item"
-            title={`作業ディレクトリ: ${meta.cwd || "ホーム"}`}
+            title={`作業ディレクトリ: ${cwd || "ホーム"}`}
           >
             <Folder size={13} aria-hidden="true" />
             <span className="truncate mono">
-              {meta.cwd ? shortPath(meta.cwd, 2) : "ホーム"}
+              {cwd ? shortPath(cwd, 2) : "ホーム"}
             </span>
           </span>
           {!lead && (

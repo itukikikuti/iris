@@ -216,7 +216,7 @@ function ApprovalCard({ approval: a, device, model, prompt }: { approval: Omit<A
       <div className="approval-title">{send ? <a href={`#/sessions/${a.targetId}`}>{a.title}</a> : a.title}</div>
       {!send && (
         <div className="approval-meta">
-          <span title="デバイス">
+          <span title="作業するデバイス">
             <Monitor size={13} aria-hidden="true" />
             {device}
           </span>

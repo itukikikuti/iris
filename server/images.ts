@@ -30,8 +30,8 @@ export function imageHeaders(type: string, name?: string): Record<string, string
 /** プロバイダーが作った画像などを写して、画面に出す場所（セッションの記録の隣。データの置き場所の中なので、そのまま出せる） */
 export const mediaDir = (dataDir: string, id: string): string => path.join(sessionDir(dataDir, id), 'media');
 
-/** そのセッションの作業ディレクトリ（iris 自身の上で動くときだけ。デバイスの上のパスは、ここからは読めない） */
-const localCwd = (app: App, s: SessionMeta): string | undefined => (s.role === 'main' ? leadDir(app.config, s) : s.deviceId || !s.cwd ? undefined : s.cwd);
+/** そのセッションの作業ディレクトリ（相対パスを数える場所） */
+const localCwd = (app: App, s: SessionMeta): string => (s.role === 'main' ? leadDir(app.config, s) : s.cwd);
 
 /** 画面から来たパスを、画像の実体のパスに直す。出せないものは FileError を投げる */
 export function resolveImage(app: App, s: SessionMeta, raw: string): { file: string; type: string } {
@@ -47,9 +47,7 @@ export function resolveImage(app: App, s: SessionMeta, raw: string): { file: str
   if (p.includes('\0')) throw new FileError(403, 'パスが正しくありません');
   if (p === '~' || p.startsWith('~/')) p = path.join(os.homedir(), p.slice(1));
   // 相対パスは、そのセッションの作業ディレクトリ（メインとエージェントはワークスペース）から数える
-  const base = localCwd(app, s);
-  if (!path.isAbsolute(p) && !base) throw new FileError(403, 'デバイスの上のファイルは表示できません');
-  const target = path.resolve(base ?? '/', p);
+  const target = path.resolve(localCwd(app, s), p);
   if (!imageType(target)) throw new FileError(403, '画像のファイルではありません');
   // 範囲・秘密の判定、実体の拡張子・大きさは、ファイル画面と同じ関数で確かめる
   return rawImage(app.config, target);

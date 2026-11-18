@@ -6,7 +6,7 @@
 //   - ログインは GitHub のトークン（Copilot Requests の権限を付けた fine-grained PAT など）を貼る。
 //     トークンと Copilot の記録は、このプラグインの置き場所に持つ
 //   - 出来事は Claude Code の stream-json の形に直して返す（iris の画面と記録はその形を読む）
-// 作ったセッションだけを受け持つ（メインは Claude）。機器の上ではまだ動かせない。
+// 作ったセッションだけを受け持つ（メインは Claude）。
 
 import fs from 'node:fs';
 import os from 'node:os';

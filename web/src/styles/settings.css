@@ -906,38 +906,6 @@
 }
 
 
-/* ---- 同期の結果 ---- */
-
-.result-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  font-size: var(--fs-sm);
-}
-
-.result-list li {
-  display: flex;
-  align-items: flex-start;
-  gap: 6px;
-  overflow-wrap: anywhere;
-}
-
-.result-list li > svg {
-  flex-shrink: 0;
-  margin-top: 3px;
-}
-
-.result-list li.ok > svg {
-  color: var(--ok);
-}
-
-.result-list li.err {
-  color: var(--err);
-}
-
 /* ================================================================
  * 新規セッションのデフォルト（ラベル左・入力右のフォーム行）
  * ================================================================ */
@@ -1131,16 +1099,6 @@
 .device-props dd.mono {
   display: block;
   font-size: 12.5px;
-}
-
-.device-props .badge {
-  align-self: center;
-}
-
-.device-prop-msg {
-  font-size: var(--fs-xs);
-  color: var(--muted);
-  line-height: 1.5;
 }
 
 .device-progress {

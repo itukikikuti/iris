@@ -8,7 +8,7 @@ import { bodyLimit } from 'hono/body-limit';
 import { streamSSE } from 'hono/streaming';
 import { serve } from '@hono/node-server';
 import { serveStatic } from '@hono/node-server/serve-static';
-import { EFFORT_LEVELS, IRIS_DEVICE_ID, type Device, type DeviceCheck, type EffortLevel, type TurnInput } from '../shared/types.ts';
+import { EFFORT_LEVELS, type Device, type EffortLevel, type TurnInput } from '../shared/types.ts';
 import type { App } from './app.ts';
 import { APP_DIR, getSettings, saveCallConfig, saveSettings, saveWorkDefault } from './config.ts';
 import fs from 'node:fs';
@@ -36,12 +36,11 @@ const RASTER_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/web
 
 const WEB_DIST = path.relative(process.cwd(), path.join(APP_DIR, 'web', 'dist')) || '.';
 
-/** 画面から来た機器の登録を確かめて、保存する形にする */
+/** 画面から来たデバイスの登録を確かめて、保存する形にする */
 function toDevice(b: Record<string, unknown>): Omit<Device, 'createdAt'> {
   const str = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
   const id = str(b.id).toLowerCase();
   if (!DEVICE_ID.test(id)) throw new Error('名前は英小文字・数字・- で入力してください（先頭は英数字、32 文字まで）');
-  if (id === IRIS_DEVICE_ID) throw new Error(`「${IRIS_DEVICE_ID}」は iris 自身の名前のため使えません`);
   const os = b.os === 'windows' ? 'windows' : b.os === 'linux' ? 'linux' : null;
   if (!os) throw new Error('OS は linux か windows を指定してください');
   const host = str(b.host);
@@ -58,7 +57,6 @@ function toDevice(b: Record<string, unknown>): Omit<Device, 'createdAt'> {
     host,
     port,
     user,
-    claudePath: str(b.claudePath) || undefined,
     defaultCwd: str(b.defaultCwd) || undefined,
     note: str(b.note) || undefined,
   };
@@ -71,17 +69,6 @@ const asEffort = (v: unknown): EffortLevel | undefined =>
 export function startHttp(app: App): void {
   const api = new Hono();
 
-  /** 機器を確かめる：SSH でつながるか、入れている頭（プラグイン）ごとに、その機器の上で動かせるか */
-  const checkDevice = async (d: Device): Promise<DeviceCheck> => {
-    const check = await checkConnection(app.config.dataDir, d);
-    if (!check.ok) return check;
-    const heads: DeviceCheck['heads'] = {};
-    for (const p of app.plugins.enabled()) {
-      if (!p.device) continue;
-      heads[p.id] = await p.device.status(d, app.plugins.host(p.id)).catch((e: Error) => ({ ready: false, message: e.message }));
-    }
-    return { ...check, heads };
-  };
   const deviceOf = (id: string) => {
     const d = app.store.device(id);
     if (!d) throw new Error('デバイスが見つかりません');
@@ -427,7 +414,7 @@ export function startHttp(app: App): void {
   api.post('/approvals/:id/approve', (c) => c.json(settleApproval(app, c.req.param('id'), true)));
   api.post('/approvals/:id/reject', (c) => c.json(settleApproval(app, c.req.param('id'), false)));
 
-  // ---- 機器 ----
+  // ---- デバイス ----
   api.get('/devices/key', async (c) => c.json({ publicKey: await ensureKey(app.config.dataDir) }));
   api.post('/devices', async (c) => {
     const d = toDevice(await c.req.json());
@@ -443,23 +430,7 @@ export function startHttp(app: App): void {
   api.delete('/devices/:id', (c) => c.json({ ok: app.store.removeDevice(c.req.param('id')) }));
   api.post('/devices/:id/check', async (c) => {
     const d = deviceOf(c.req.param('id'));
-    return c.json(app.store.updateDevice(d.id, { check: await checkDevice(d) }));
-  });
-  // その頭（プラグイン）を機器に入れる（Claude なら Claude Code を iris と同じ版で）
-  api.post('/devices/:id/install/:plugin', async (c) => {
-    const d = deviceOf(c.req.param('id'));
-    const p = pluginOf(c.req.param('plugin'));
-    if (!p.device?.install) throw new Error(`${p.label} はデバイスにインストールできません`);
-    const log = await p.device.install(d, app.plugins.host(p.id));
-    return c.json({ device: app.store.updateDevice(d.id, { check: await checkDevice(d) }), log });
-  });
-  // その頭のログインを機器に配る（Claude ならトークン）
-  api.post('/devices/:id/prepare/:plugin', async (c) => {
-    const d = deviceOf(c.req.param('id'));
-    const p = pluginOf(c.req.param('plugin'));
-    if (!p.device?.prepare) throw new Error(`${p.label} には同期するログイン情報がありません`);
-    await p.device.prepare(d, app.plugins.host(p.id));
-    return c.json(app.store.updateDevice(d.id, { check: await checkDevice(d) }));
+    return c.json(app.store.updateDevice(d.id, { check: await checkConnection(app.config.dataDir, d) }));
   });
 
   // ---- プラグイン（頭）：入れる・外す・ログイン ----
@@ -485,7 +456,7 @@ export function startHttp(app: App): void {
     const b = await c.req.json().catch(() => ({}));
     return c.json(await login.start(host, typeof b?.account === 'string' ? b.account : undefined));
   });
-  // 画面から貼ってもらったコード（Claude）。トークンを預かったら、登録してある機器にも配る
+  // 画面から貼ってもらったコード（Claude）
   api.post('/plugins/:id/login/code', async (c) => {
     const { p, login } = loginOf(c.req.param('id'));
     if (!login.submit) throw new Error(`${p.label} ではコードの入力は不要です`);
@@ -538,23 +509,6 @@ export function startHttp(app: App): void {
     app.plugins.setValues(pluginOf(c.req.param('id')).id, await c.req.json());
     return c.json(await app.plugins.info());
   });
-  // 登録してある機器に、その頭のログインを配り直す（ログインし直したあとに）
-  api.post('/plugins/:id/prepare-devices', async (c) => {
-    const p = pluginOf(c.req.param('id'));
-    if (!p.device?.prepare) throw new Error(`${p.label} には同期するログイン情報がありません`);
-    const results: Record<string, string> = {};
-    for (const d of app.store.devices) {
-      try {
-        await p.device.prepare(d, app.plugins.host(p.id));
-        results[d.id] = '同期しました';
-      } catch (e) {
-        results[d.id] = (e as Error).message;
-      }
-      app.store.updateDevice(d.id, { check: await checkDevice(d) });
-    }
-    return c.json(results);
-  });
-
   // 設定
   api.get('/settings', (c) => c.json(getSettings(app.config)));
   api.put('/settings', async (c) => {

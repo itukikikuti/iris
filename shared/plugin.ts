@@ -1,6 +1,6 @@
 // iris のプラグイン（頭）の約束。
 //
-// iris の本体は、メイン・セッション・結果・ToDo・機器・画面を持ち、
+// iris の本体は、メイン・セッション・結果・ToDo・デバイス・画面を持ち、
 // 実際に考えて動く部分（頭）はプラグインが受け持つ。本体はどの頭かを知らない。
 //
 // プラグインは1つのパッケージ（plugins/<名前>/ か、あとで外から入れたもの）で、package.json に
@@ -8,8 +8,7 @@
 // と書き、その入口が IrisPlugin を default export する。
 // プラグインは本体の中身には触らず、本体が渡すもの（IrisHost・PluginTurn）だけを使う。
 
-import type { Readable, Writable } from 'node:stream';
-import type { AccountInfo, CheckResult, Device, EffortLevel, HeadEvent, LoginState, ModelChoice, ModelKind, PluginSettingField, UsageSnapshot } from './types.ts';
+import type { AccountInfo, CheckResult, EffortLevel, HeadEvent, LoginState, ModelChoice, ModelKind, PluginSettingField, UsageSnapshot } from './types.ts';
 
 // ログインの様子・モデルの種類・出来事は画面でも使うので、types.ts に置いている
 export type { HeadEvent, LoginState, ModelChoice, ModelKind, PluginSettingField };
@@ -26,50 +25,6 @@ export interface IrisHost {
   peer(id: string): { settings: Record<string, string>; loggedIn(): Promise<boolean> } | undefined;
   /** 本体へ「様子が変わった」と知らせる（画面の更新） */
   changed(): void;
-  /** 機器（SSH）の道具 */
-  ssh: SshTools;
-}
-
-/** 本体が持つ、機器の上でものを動かす道具 */
-export interface SshTools {
-  /** 機器の上で1つのコマンドを動かし、終わるのを待つ */
-  run(device: Device, command: string, input?: string | Uint8Array, timeoutMs?: number): Promise<{ code: number; stdout: string; stderr: string }>;
-  /** Windows では PowerShell の処理を、そのまま渡せる形にする */
-  ps(script: string): string;
-  /**
-   * 機器の上でプログラムを起こし、標準入出力でつなぐ（戻り値は ChildProcess と同じ形）。
-   * 起こす前にスクリプトを置き、作業フォルダへ移り、環境変数を置いてから起こす
-   */
-  spawn(o: RemoteProgram): SpawnedProgram;
-}
-
-/** 機器の上で起こしたプログラム（ChildProcess もこの形を満たす） */
-export interface SpawnedProgram {
-  stdin: Writable;
-  stdout: Readable;
-  kill(signal: NodeJS.Signals): boolean;
-  on(event: 'exit', listener: (code: number | null, signal: NodeJS.Signals | null) => void): void;
-  on(event: 'error', listener: (error: Error) => void): void;
-}
-
-export interface RemoteProgram {
-  device: Device;
-  /** プログラムの名前（PATH から探す）か、機器の上のパス */
-  program: string;
-  /** PATH に無いときに探す、ホームからの場所（例: .local/bin/claude） */
-  fallbacks: string[];
-  args: string[];
-  env: Record<string, string>;
-  /** 中身をそのまま環境変数にするファイル（ホームからの場所）。トークンなど、コマンドラインに載せたくないもの */
-  envFiles?: Record<string, string>;
-  cwd?: string;
-  /**
-   * 機器から iris 側へ届かせたい場所（ssh の逆向きの転送）。env に、機器から見た URL が入る。
-   * port は機器の側で待つポート（引数に URL を書きたいときに、頭の側で先に決める。無ければ選ぶ）
-   */
-  forward?: { env: string; url: string; port?: number };
-  signal?: AbortSignal;
-  onStderr?: (text: string) => void;
 }
 
 /** 1ターン分の頼み */
@@ -78,16 +33,14 @@ export interface PluginTurn {
     id: string;
     /** main=メインかエージェント（同じ制限で動かす） */
     role: 'main' | 'work';
-    /** 作業フォルダ（機器の上ならその機器の上のパス。メインとエージェントなら専用フォルダ） */
+    /** 作業フォルダ（メインとエージェントなら専用フォルダ） */
     cwd: string;
     effort?: EffortLevel;
-    /** 動かす機器（無ければ iris 自身） */
-    device?: Device;
   };
   model: { id: string; kind: string; name: string };
   /** 頭に渡す文（頭を替えた直後は、これまでの会話の写しが前に付く） */
   prompt: string;
-  /** この仕組みの約束（システムプロンプトに足す文） */
+  /** この仕組みの約束（システムプロンプトに足す文。デバイスで作業するセッションなら、そのデバイスへの入り方も入っている） */
   instructions: string;
   /**
    * 画面に出す画像などを置いてよい場所（iris の上のフォルダ。まだ無いこともある）。
@@ -116,12 +69,6 @@ export interface PluginTurn {
   newSessionId: string;
   /** 頭が会話の ID を決めた・分かったら知らせる */
   onSessionId(id: string): void;
-}
-
-/** 機器ごとの、このプラグインの様子（機器の画面に出す） */
-export interface DeviceStatus {
-  ready: boolean;
-  message: string;
 }
 
 export interface IrisPlugin {
@@ -176,13 +123,4 @@ export interface IrisPlugin {
   checkUsage?(host: IrisHost): Promise<UsageSnapshot | undefined | null>;
   /** 自分のセッションを持たないプラグインが、利用枠をこの間隔（ミリ秒）で本体に覗かせる */
   usagePollMs?: number;
-
-  /** 機器の上で動かすための準備（できるプラグインだけ） */
-  device?: {
-    status(device: Device, host: IrisHost): Promise<DeviceStatus>;
-    /** 機器にこの頭を入れる */
-    install?(device: Device, host: IrisHost): Promise<string>;
-    /** 機器にログインを配る */
-    prepare?(device: Device, host: IrisHost): Promise<void>;
-  };
 }

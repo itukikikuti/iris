@@ -12,7 +12,6 @@ import type { ModelConfig } from './config.ts';
 import type { ModelOption, PluginInfo } from '../shared/types.ts';
 import type { App } from './app.ts';
 import { APP_DIR, savePluginSettings, savePlugins } from './config.ts';
-import { sshTools } from './devices.ts';
 
 interface Loaded {
   plugin: IrisPlugin;
@@ -83,7 +82,6 @@ export class Plugins {
         return { settings: this.values(other), loggedIn: () => (o.login ? o.login.loggedIn(this.host(other)).catch(() => false) : Promise.resolve(true)) };
       },
       changed: () => this.app.touch(),
-      ssh: sshTools(config.dataDir),
     };
   }
 
@@ -235,7 +233,6 @@ export class Plugins {
             }
           : undefined,
         kinds: p.kinds,
-        device: !!p.device,
         settings: p.settings ?? [],
         values: this.values(p.id),
         listModels: !!p.listModels,

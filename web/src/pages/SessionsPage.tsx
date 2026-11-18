@@ -130,7 +130,7 @@ function SessionRow({ s, result, model, device, creator }: { s: SessionMeta; res
           {device && (
             <>
               <span className="dot">·</span>
-              <span className="truncate">{device}</span>
+              <span className="truncate" title="作業するデバイス">{device}</span>
             </>
           )}
           <span className="dot">·</span>

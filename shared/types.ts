@@ -29,10 +29,15 @@ export interface SessionMeta {
   role: SessionRole;
   title: string;
   modelId: string;
-  /** 作業フォルダ（機器の上で動くときは、その機器の上のパス。空なら機器のホーム） */
+  /** 作業フォルダ（iris の側のパス。セッションはいつも iris の側で動く。デバイスで作業するセッションは既定のフォルダ） */
   cwd: string;
-  /** 動かす機器。無ければ iris 自身（コンテナの中） */
+  /** 作業するデバイス（セッションは SSH で入って作業する）。無ければデバイスには入らない */
   deviceId?: string;
+  /**
+   * デバイスの上の作業フォルダ（空ならデバイスのホーム）。デバイスで作業するセッションはいつも持つ。
+   * deviceId があってこれが無いのは、デバイスの上でセッションを動かしていた前の形の分（起動時に直す）
+   */
+  deviceCwd?: string;
   /** このセッションを作ったセッション（メインかエージェント） */
   parentId?: string;
   /** エージェントの名前（＝ <データ>/teams/ の下のフォルダ名）。エージェントだけが持つ（メインには無い） */
@@ -119,8 +124,9 @@ export interface Approval {
   /** send の送り先 */
   targetId?: string;
   modelId?: string;
-  /** 無ければ iris 自身 */
+  /** 作業するデバイス（無ければデバイスには入らない） */
   deviceId?: string;
+  /** 作業フォルダ（デバイスを指したときは、そのデバイスの上のフォルダ） */
   cwd?: string;
   effort?: EffortLevel;
   status: ApprovalStatus;
@@ -205,8 +211,6 @@ export interface PluginInfo {
    */
   login?: { start: boolean; needsCode: boolean; optional: boolean; secret?: { label: string; placeholder: string; help?: string } };
   kinds: ModelKind[];
-  /** 機器の上で動かせるか */
-  device: boolean;
   /** プラグインの設定の項目と、今の値 */
   settings: PluginSettingField[];
   values: Record<string, string>;
@@ -294,10 +298,7 @@ export interface UsageSnapshot {
 
 export type DeviceOs = 'linux' | 'windows';
 
-/** iris 自身（docker ならその入れ物）を表す、最初からある機器の名前 */
-export const IRIS_DEVICE_ID = 'iris';
-
-/** 登録した機器。作ったセッションを、SSH 越しにこの機器の上で動かす */
+/** 登録したデバイス。作ったセッションは iris の側で動き、指されたデバイスに SSH で入って作業する */
 export interface Device {
   /** 英数字と - だけ（メインが start_session で指す名前） */
   id: string;
@@ -306,8 +307,6 @@ export interface Device {
   host: string;
   port?: number;
   user: string;
-  /** 機器の上の claude（空なら PATH、無ければ標準の入れ場所） */
-  claudePath?: string;
   /** 作業フォルダの既定（空なら機器のホーム） */
   defaultCwd?: string;
   /** メモ（何に使う機器か）。メインにもそのまま見せる */
@@ -315,8 +314,6 @@ export interface Device {
   createdAt: string;
   /** 最後に確かめた結果 */
   check?: DeviceCheck;
-  /** 最初からある機器（iris 自身）。消したり直したりできない */
-  builtin?: boolean;
 }
 
 export interface DeviceCheck {
@@ -324,8 +321,6 @@ export interface DeviceCheck {
   /** SSH でつながったか */
   ok: boolean;
   message: string;
-  /** 頭（プラグイン）ごとの様子（その機器の上で動かせるか） */
-  heads?: Record<string, { ready: boolean; message: string }>;
 }
 
 export interface AppState {

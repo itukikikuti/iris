@@ -1,38 +1,26 @@
 // iris のプラグイン：Claude（Claude Code）。
 // Claude のモデルを動かす。メインはいつもこのプラグインが受け持つ。
 //   メイン … 標準の道具は Web とファイル（専用フォルダの中だけ。iris の hook が見る）。利用者の設定は読ませない
-//   作ったセッション … 制限なし。Stop hook で結果を必ず1件出させる。機器の上でも動かせる（SSH 越しに Claude Code を起こす）
+//   作ったセッション … 制限なし。Stop hook で結果を必ず1件出させる
 // 1ターンごとに `claude -p` を1つ起こし、頼みを標準入力で渡す。出来事（stream-json）を1行ずつ読んでそのまま返す。
 // 区切り（result）が来たらその区切りは終わり、Claude Code が終わったらターンを終える。iris が止めるのは、人が止めたときだけ
 // （Claude Code に SIGTERM を送り、しばらくしても終わらなければ SIGKILL）。
 //   - iris の道具は MCP の設定（HTTP の URL）で渡す
 //   - hook（メインの PreToolUse・作ったセッションの Stop）は HTTP の hook で、iris の hook の入り口に聞かせる。
 //     圧縮の指示（PreCompact）は、指示を書いたファイルをそのまま出すコマンドの hook
-//   - 機器の上では、iris の入り口へ SSH の逆向きの転送で届かせる（機器の側のポートは先に決めて、URL を引数に書く）
 // Ollama のモデル（種類 ollama）は、そのターンだけ、Claude Code を Ollama の Anthropic 互換の口へ向けて起こす
 //   （ANTHROPIC_BASE_URL と ANTHROPIC_AUTH_TOKEN=ollama）
 // アカウントは複数持てる（Orca と同じ形。accounts.ts）。使うアカウントのフォルダに CLAUDE_CONFIG_DIR を向けて起こす。
-//   ログインは画面から `claude auth login`（login.ts）か、`claude setup-token` で作ったトークンを貼る（機器に配れるのはトークンだけ）
+//   ログインは画面から `claude auth login`（login.ts）か、`claude setup-token` で作ったトークンを貼る
 
-import { spawn } from 'node:child_process';
+import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
-import { createRequire } from 'node:module';
-import type { HeadEvent, IrisHost, IrisPlugin, PluginTurn, SpawnedProgram } from '../../shared/plugin.ts';
-import type { Device } from '../../shared/types.ts';
+import type { HeadEvent, IrisHost, IrisPlugin, PluginTurn } from '../../shared/plugin.ts';
 import { accountEnv, addTokenAccount, configDir, migrateLegacyToken, prepareProfile, readToken, refreshAccountUsage, store } from './accounts.ts';
 import { ClaudeLogin, bundledClaude } from './login.ts';
-
-/** 同梱の Claude Code の版。機器の上もこれに揃える（やり取りの形が版で変わることがあるため） */
-const BUNDLED_VERSION: string = (() => {
-  try {
-    return createRequire(import.meta.url)('@anthropic-ai/claude-code/package.json').version ?? '';
-  } catch {
-    return '';
-  }
-})();
 
 /** メインに渡す標準の道具（ファイルの道具は、iris の hook で専用フォルダの中だけに絞られる） */
 const MAIN_TOOLS = ['WebSearch', 'WebFetch', 'Read', 'Write', 'Edit', 'Grep', 'Glob'];
@@ -64,9 +52,6 @@ async function ollamaModels(host: IrisHost): Promise<string[]> {
     return [];
   }
 }
-
-/** 機器の上に置くトークンの場所（ホームから） */
-const DEVICE_TOKEN = '.config/iris/token';
 
 /** 使うアカウントで Claude Code を起こすときの環境変数 */
 const activeEnv = (host: IrisHost) => accountEnv(host, handEnv(process.env), store(host).active());
@@ -101,19 +86,6 @@ function handEnv(base: NodeJS.ProcessEnv): Record<string, string> {
   return env;
 }
 
-/** 機器へ送る環境変数。iris が足したもの（CLAUDE_・ANTHROPIC_ など）だけを送り、この機械に固有のものは送らない */
-function forwardEnv(env: Record<string, string | undefined>): Record<string, string> {
-  const out: Record<string, string> = {};
-  const skip = new Set(['CLAUDE_CONFIG_DIR', 'CLAUDE_CODE_GIT_BASH_PATH', 'CLAUDE_CODE_EXECPATH', 'CLAUDE_CODE_OAUTH_TOKEN']);
-  for (const [k, v] of Object.entries(env)) {
-    if (v === undefined || skip.has(k) || /[\r\n]/.test(v)) continue;
-    if (/^(CLAUDE_|ANTHROPIC_|MCP_|DISABLE_)/.test(k) || k === 'MAX_THINKING_TOKENS') out[k] = v;
-  }
-  return out;
-}
-
-const fallbacks = (d: Device) => [d.os === 'windows' ? '.local/bin/claude.exe' : '.local/bin/claude'];
-
 /** 同梱の Claude Code（無ければ投げる） */
 function claudeBin(host: IrisHost): string {
   const claude = bundledClaude(host.appDir);
@@ -144,25 +116,22 @@ function compactFile(host: IrisHost, text: string): string {
 const catCommand = (file: string) => `'${process.execPath}' -e "process.stdout.write(require('fs').readFileSync(process.argv[1], 'utf8'))" '${file}'`;
 
 /**
- * 1ターン分の Claude Code の引数（-p で1回だけ動いて終わる。頼みは標準入力で渡す）。
- * base は、Claude Code から見た iris の道具と hook の入り口（機器の上なら、逆向きの転送の先）。
- * instructions は、この仕組みの約束を渡す引数（この機械なら文そのもの、機器の上なら置いたファイル）
+ * 1ターン分の Claude Code の引数（-p で1回だけ動いて終わる。頼みは標準入力で渡す）
  */
-function turnArgs(t: PluginTurn, host: IrisHost, base: string, instructions: string[]): string[] {
+function turnArgs(t: PluginTurn, host: IrisHost): string[] {
   const { session, model } = t;
   const ollama = model.kind === 'ollama';
   const main = session.role === 'main';
-  const at = (url: string) => `${base}${new URL(url).pathname}`;
   const hooks = main
     ? {
         // 専用フォルダの外を指すファイルの道具などは、iris が断る
-        PreToolUse: [{ hooks: [{ type: 'http', url: at(t.hooks.url('toolUse')), timeout: 30 }] }],
+        PreToolUse: [{ hooks: [{ type: 'http', url: t.hooks.url('toolUse'), timeout: 30 }] }],
         // 圧縮（自動・手動）のとき、要約に残すこと・忘れることを伝える
         ...(t.compactInstructions ? { PreCompact: [{ hooks: [{ type: 'command', command: catCommand(compactFile(host, t.compactInstructions)), timeout: 30 }] }] } : {}),
       }
     : {
         // 1ターンに必ず1件、結果を出させる（出したかは iris が知っている）
-        Stop: [{ hooks: [{ type: 'http', url: at(t.hooks.url('stop')), timeout: 30 }] }],
+        Stop: [{ hooks: [{ type: 'http', url: t.hooks.url('stop'), timeout: 30 }] }],
       };
   const args = [
     '-p',
@@ -178,8 +147,8 @@ function turnArgs(t: PluginTurn, host: IrisHost, base: string, instructions: str
     '--allow-dangerously-skip-permissions',
     // Claude Code 自身の自動メモリ（Markdown のメモ）とその整理は使わない。hook は利用者の設定のものに足される
     '--settings', JSON.stringify({ autoMemoryEnabled: false, autoDreamEnabled: false, hooks }),
-    '--mcp-config', JSON.stringify({ mcpServers: { iris: { type: 'http', url: at(t.tools.url) } } }),
-    ...instructions,
+    '--mcp-config', JSON.stringify({ mcpServers: { iris: { type: 'http', url: t.tools.url } } }),
+    '--append-system-prompt', t.instructions,
   ];
   // 利用者の設定（CLAUDE.md・プラグイン・hook・MCP）は、メインには何も読ませない
   if (main) args.push('--tools', MAIN_TOOLS.join(','), '--allowedTools', MAIN_TOOLS.join(','), '--strict-mcp-config', '--setting-sources', '');
@@ -188,40 +157,10 @@ function turnArgs(t: PluginTurn, host: IrisHost, base: string, instructions: str
 }
 
 /**
- * 機器の上に、この仕組みの約束を書いたファイルを置き、その場所を返す。
- * 約束は複数行で、Windows の起こすためのスクリプト（バッチファイル）は改行を含む引数を渡せないので、ファイルで渡す
- */
-async function placeInstructions(host: IrisHost, d: Device, text: string): Promise<string> {
-  const name = `${crypto.randomBytes(8).toString('hex')}.md`;
-  const b64 = Buffer.from(text, 'utf8').toString('base64');
-  const r =
-    d.os === 'windows'
-      ? await host.ssh.run(
-          d,
-          host.ssh.ps(
-            `$d=Join-Path $env:USERPROFILE '.iris-run'; New-Item -ItemType Directory -Force $d | Out-Null; $f=Join-Path $d '${name}'; ` +
-              `[IO.File]::WriteAllBytes($f, [Convert]::FromBase64String([Console]::In.ReadToEnd().Trim())); "path=$f"`,
-          ),
-          b64,
-          30_000,
-        )
-      : await host.ssh.run(d, `umask 077 && mkdir -p "$HOME/.iris-run" && f="$HOME/.iris-run/${name}" && base64 -d > "$f" && echo "path=$f"`, b64, 30_000);
-  const file = r.stdout.match(/^path=(.*)$/m)?.[1]?.trim();
-  if (r.code !== 0 || !file) throw new Error(`デバイス「${d.label}」に約束のファイルを配置できませんでした: ${(r.stderr || r.stdout).trim().slice(0, 300)}`);
-  return file;
-}
-
-/** 置いた約束のファイルを片づける（できなくてもよい。Linux では古いものが起こすときに消える） */
-function removeInstructions(host: IrisHost, d: Device, file: string): void {
-  const command = d.os === 'windows' ? host.ssh.ps(`Remove-Item -LiteralPath '${file.replace(/'/g, "''")}' -ErrorAction SilentlyContinue`) : `rm -f -- '${file.replace(/'/g, `'\\''`)}'`;
-  void host.ssh.run(d, command, undefined, 30_000).catch(() => {});
-}
-
-/**
  * 起こした Claude Code に頼みを渡し、出来事を1つずつ返す。最後はいつも区切り（result）で終わる。
  * Claude Code が終わり、出力が閉じるまで読む。止めた（abort）ときは、Claude Code に止めるよう伝え、投げる
  */
-async function* stream(proc: SpawnedProgram, prompt: string, abort: AbortSignal, stderrTail: () => string): AsyncGenerator<HeadEvent> {
+async function* stream(proc: ChildProcessWithoutNullStreams, prompt: string, abort: AbortSignal, stderrTail: () => string): AsyncGenerator<HeadEvent> {
   const lines: string[] = [];
   /** JSON でなかった行（Claude Code が出したエラーなど。エラーの結果に添える） */
   let noise = '';
@@ -418,9 +357,9 @@ const plugin: IrisPlugin = {
     },
     // `claude setup-token` で作ったトークンを貼ると、トークンのアカウントが1つ増える
     secret: {
-      label: 'トークンでアカウントを追加（デバイスで使う場合）',
+      label: 'トークンでアカウントを追加',
       placeholder: 'sk-ant-oat…',
-      help: 'ほかの端末で claude setup-token を実行して作成したトークンです。デバイスに同期できるのはトークンのアカウントのみです（画面からのログインは自動更新されるため、複数の環境では使えません）。',
+      help: 'ほかの端末で claude setup-token を実行して作成したトークンです。',
     },
     setSecret: async (host, value) => {
       const token = value.trim();
@@ -468,34 +407,10 @@ const plugin: IrisPlugin = {
     const err = stderrSink((d) => t.log(d));
     // 新しく始めたときは、渡した ID がそのまま会話の ID になる
     if (!t.resumeId) t.onSessionId(t.newSessionId);
-    const device = session.device;
-    if (!device) {
-      if (session.role === 'main') fs.mkdirSync(session.cwd, { recursive: true });
-      const args = turnArgs(t, host, new URL(t.tools.url).origin, ['--append-system-prompt', t.instructions]);
-      const child = spawnLocal(claudeBin(host), args, env, session.cwd);
-      child.stderr.on('data', (b: Buffer) => err.write(b.toString()));
-      yield* stream(child, t.prompt, t.abort.signal, err.tail);
-      return;
-    }
-    // 機器の上で動かす。iris の道具と hook の入り口へは、機器の側のポートから逆向きに転送する
-    const port = 20000 + crypto.randomInt(20000);
-    const file = await placeInstructions(host, device, t.instructions);
-    try {
-      const proc = host.ssh.spawn({
-        device,
-        program: device.claudePath || 'claude',
-        fallbacks: fallbacks(device),
-        args: turnArgs(t, host, `http://127.0.0.1:${port}`, ['--append-system-prompt-file', file]),
-        env: forwardEnv(env),
-        envFiles: { CLAUDE_CODE_OAUTH_TOKEN: DEVICE_TOKEN },
-        cwd: session.cwd || device.defaultCwd || undefined,
-        forward: { env: 'IRIS_URL', url: new URL(t.tools.url).origin, port },
-        onStderr: (d) => err.write(d),
-      });
-      yield* stream(proc, t.prompt, t.abort.signal, err.tail);
-    } finally {
-      removeInstructions(host, device, file);
-    }
+    if (session.role === 'main') fs.mkdirSync(session.cwd, { recursive: true });
+    const child = spawnLocal(claudeBin(host), turnArgs(t, host), env, session.cwd);
+    child.stderr.on('data', (b: Buffer) => err.write(b.toString()));
+    yield* stream(child, t.prompt, t.abort.signal, err.tail);
   },
 
   async checkModel(model, host) {
@@ -510,61 +425,6 @@ const plugin: IrisPlugin = {
     return acc ? refreshAccountUsage(host, acc.id) : null;
   },
 
-  device: {
-    async status(d, host) {
-      const command =
-        d.os === 'windows'
-          ? host.ssh.ps(
-              `$c = ${d.claudePath ? `'${d.claudePath.replace(/'/g, "''")}'` : `if (Get-Command claude -ErrorAction SilentlyContinue) { 'claude' } else { Join-Path $env:USERPROFILE '.local\\bin\\claude.exe' }`}; ` +
-                `$v = try { (& $c --version 2>$null) -join ' ' } catch { '' }; ` +
-                `"claude=$v"; "token=" + (Test-Path (Join-Path $env:USERPROFILE '.config\\iris\\token'))`,
-            )
-          : [
-              d.claudePath ? `c='${d.claudePath.replace(/'/g, `'\\''`)}'` : 'c=claude; if ! command -v claude >/dev/null 2>&1 && [ -x "$HOME/.local/bin/claude" ]; then c="$HOME/.local/bin/claude"; fi',
-              'echo "claude=$("$c" --version 2>/dev/null)"',
-              `if [ -s "$HOME/${DEVICE_TOKEN}" ]; then echo token=True; else echo token=False; fi`,
-            ].join('; ');
-      const r = await host.ssh.run(d, command, undefined, 30_000);
-      const get = (k: string) => r.stdout.match(new RegExp(`^${k}=(.*)$`, 'm'))?.[1]?.trim() ?? '';
-      const version = get('claude').match(/\d+\.\d+\.\d+/)?.[0];
-      const tokenReady = /true/i.test(get('token'));
-      const notes: string[] = [];
-      if (!version) notes.push('Claude Code がインストールされていません（「インストール」で追加できます）');
-      else if (BUNDLED_VERSION && version !== BUNDLED_VERSION) notes.push(`Claude Code ${version}（iris は ${BUNDLED_VERSION}。「インストール」で揃えられます）`);
-      else notes.push(`Claude Code ${version}`);
-      notes.push(tokenReady ? 'トークンは設定済み' : 'トークンが未設定（「ログイン情報を同期」で設定できます）');
-      return { ready: !!version && tokenReady, message: notes.join('・') };
-    },
-    // 機器に Claude Code を入れる（iris と同じ版）。公式の入れ方を使う
-    async install(d, host) {
-      const v = BUNDLED_VERSION;
-      const r =
-        d.os === 'windows'
-          ? await host.ssh.run(d, host.ssh.ps(`& ([scriptblock]::Create((Invoke-RestMethod https://claude.ai/install.ps1))) ${v}`), undefined, 15 * 60_000)
-          : await host.ssh.run(d, `curl -fsSL https://claude.ai/install.sh | bash -s ${v}`, undefined, 15 * 60_000);
-      const out = `${r.stdout}\n${r.stderr}`.trim();
-      if (r.code !== 0) throw new Error(`インストールできませんでした: ${out.slice(-800)}`);
-      return out.slice(-800);
-    },
-    // 使うアカウントのトークンを機器に置く（本人だけが読める所に）。配れるのはトークンのアカウントだけ
-    async prepare(d, host) {
-      const acc = store(host).active();
-      const token = acc?.kind === 'token' ? readToken(host, acc.id) : undefined;
-      if (!token) throw new Error('デバイスに同期できるのはトークンのアカウントのみです（プラグイン画面でトークンのアカウントを追加し、使用するアカウントに設定してください）');
-      const r =
-        d.os === 'windows'
-          ? await host.ssh.run(
-              d,
-              host.ssh.ps(
-                `$d=Join-Path $env:USERPROFILE '.config\\iris'; New-Item -ItemType Directory -Force $d | Out-Null; ` +
-                  `[IO.File]::WriteAllText((Join-Path $d 'token'), [Console]::In.ReadToEnd().Trim())`,
-              ),
-              token,
-            )
-          : await host.ssh.run(d, `umask 077 && mkdir -p "$HOME/.config/iris" && cat > "$HOME/${DEVICE_TOKEN}"`, token);
-      if (r.code !== 0) throw new Error(`トークンを配置できませんでした: ${(r.stderr || r.stdout).trim().slice(0, 300)}`);
-    },
-  },
 };
 
 export default plugin;

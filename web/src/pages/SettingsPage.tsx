@@ -47,7 +47,7 @@ export function SettingsPage({ state, online }: { state: AppState; online: boole
 
   // ナビに出す「要対応」の印
   const providerIssue = (plugins.data ?? []).some((p) => p.enabled && p.login && !p.login.optional && !p.loggedIn);
-  const deviceIssue = state.devices.some((d) => !d.builtin && d.check && !d.check.ok);
+  const deviceIssue = state.devices.some((d) => d.check && !d.check.ok);
   const marks: Record<SectionId, { cls: string; label: string } | null> = {
     providers: providerIssue ? { cls: 'warn', label: '未ログインのプロバイダーがあります' } : null,
     defaults: null,
