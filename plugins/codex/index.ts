@@ -1,8 +1,9 @@
-// iris のプラグイン：Codex（Codex SDK。中で `codex exec` を動かす）。
+// iris のプラグイン：Codex（ターンは `codex app-server` を1つ起こして動かす。appserver.ts。モデルの確かめは Codex SDK）。
+//   - ターンの途中に届いたメッセージは turn/steer で差し込む（Codex は作業を止めずに、次のモデルの呼び出しで読む）
 //   - iris の道具は MCP の設定（HTTP の URL）で渡す
-//   - この仕組みの約束は developer_instructions で渡す
+//   - この仕組みの約束は developerInstructions で渡す
 //   - hook（Stop）は「外のコマンド」なので、hook.mjs を挟んで iris に問い合わせる。
-//     iris が書いた hook を信頼させるため、codex に --dangerously-bypass-hook-trust を付けて起こす（入口のスクリプト）
+//     iris が書いた hook を信頼させるため、スレッドの設定に bypass_hook_trust を付ける（--dangerously-bypass-hook-trust と同じ）
 //   - アカウントは複数持てる（Orca と同じ形。accounts.ts）。使うアカウントの CODEX_HOME に向けて起こす
 //   - 出来事は Claude Code の stream-json の形に直して返す（iris の画面と記録はその形を読む）
 // 作ったセッションだけを受け持つ（メインは Claude）。制限なし（サンドボックスなし・確認なし）。Stop hook で結果を必ず1件出させる。
@@ -13,8 +14,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { checkUsage as checkUsageProbe } from './usage.ts';
-import { Codex, type ThreadEvent, type ThreadItem, type ThreadOptions } from '@openai/codex-sdk';
-import type { HeadEvent, IrisHost, IrisPlugin } from '../../shared/plugin.ts';
+import { Codex, type ThreadEvent, type ThreadItem } from '@openai/codex-sdk';
+import type { HeadEvent, IrisHost, IrisPlugin, PluginTurn } from '../../shared/plugin.ts';
+import { appServer, fromV2 } from './appserver.ts';
 import { activeHome, describeLogin, homeOf, migrateLegacyHome, prepareHome, repairLegacyLink, store } from './accounts.ts';
 import { CodexLogin, codexLoggedIn } from './login.ts';
 
@@ -31,18 +33,6 @@ function cleanEnv(base: NodeJS.ProcessEnv): Record<string, string> {
   const env: Record<string, string> = {};
   for (const [k, v] of Object.entries(base)) if (v !== undefined && k !== 'CLAUDECODE' && !k.startsWith('CLAUDE_CODE_')) env[k] = v;
   return env;
-}
-
-/** codex を起こす入口。hook を信頼させる指定を足す（Windows では入口が作れないので hook なしで動かす） */
-function launcher(host: IrisHost): string | undefined {
-  if (process.platform === 'win32') return undefined;
-  const file = path.join(host.home, 'bin', 'codex-iris');
-  const body = `#!/bin/sh\n# iris が codex を起こす入口（iris が書いた hook を信頼させる）\nsub="$1"; shift\nexec '${process.execPath}' '${codexJs(host)}' "$sub" --dangerously-bypass-hook-trust "$@"\n`;
-  if (!fs.existsSync(file) || fs.readFileSync(file, 'utf8') !== body) {
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(file, body, { mode: 0o755 });
-  }
-  return file;
 }
 
 /** hook として Codex に渡すコマンド（hook.mjs が iris に問い合わせ、Codex の形で答える） */
@@ -90,10 +80,6 @@ function* toEvents(item: ThreadItem, phase: 'started' | 'completed'): Generator<
     case 'todo_list':
       if (phase === 'completed')
         yield use('TodoWrite', { todos: item.items.map((i) => ({ content: i.text, status: i.completed ? 'completed' : 'pending' })) });
-      return;
-    case 'error':
-      // hook の信頼を飛ばしたことの知らせは、iris が自分で付けた指定なので出さない
-      if (phase === 'completed' && !item.message.includes('--dangerously-bypass-hook-trust')) yield { type: 'system', subtype: 'notice', uuid: item.id, text: item.message };
       return;
   }
 }
@@ -190,6 +176,9 @@ async function refreshAccountUsage(host: IrisHost, id: string) {
     return undefined;
   }
 }
+
+/** 動いているターンごとの、メッセージを差し込む口 */
+const inboxes = new WeakMap<PluginTurn, (text: string) => boolean>();
 
 const plugin: IrisPlugin = {
   id: 'codex',
@@ -310,8 +299,8 @@ const plugin: IrisPlugin = {
   },
 
   async *run(t, host) {
-    const launch = launcher(host);
-    const hooksOn = !!launch;
+    // Windows では hook のコマンド（sh の書き方）が動かないので、hook なしで動かす
+    const hooksOn = process.platform !== 'win32';
     const started = Date.now();
     let lastText = '';
     let usage: Extract<ThreadEvent, { type: 'turn.completed' }>['usage'] | undefined;
@@ -319,57 +308,98 @@ const plugin: IrisPlugin = {
     const images = new GeneratedImages(home, t.mediaDir);
     images.skipExisting(t.resumeId);
     let thread = t.resumeId;
+    const cwd = t.session.cwd || os.homedir();
+    const env = { ...cleanEnv(process.env), CODEX_HOME: home };
+    const srv = appServer(process.execPath, [codexJs(host), 'app-server'], env, cwd, t.log);
+    const onAbort = () => srv.proc.kill('SIGTERM');
+    t.abort.signal.addEventListener('abort', onAbort);
+    /** いま動いている Codex のターン（turn/steer はこれを指して差し込む） */
+    let turnId: string | undefined;
+    /** 差し込んだが、まだ読まれていない（userMessage の項目が来ていない）メッセージ */
+    const unread: string[] = [];
     try {
       const hooks = hooksOn ? { Stop: [{ hooks: [{ type: 'command', command: hookCommand('Stop', t.hooks.url('stop')), timeout: 30 }] }] } : undefined;
-      const codex = new Codex({
-        codexPathOverride: launch,
-        env: { ...cleanEnv(process.env), CODEX_HOME: home },
+      await srv.request('initialize', { clientInfo: { name: 'iris', version: '1' } });
+      srv.notify('initialized');
+      const threadOpts = {
+        model: t.model.name || undefined,
+        cwd,
+        approvalPolicy: 'never',
+        sandbox: 'danger-full-access',
+        developerInstructions: `${t.instructions}- image_gen で作った画像は、iris が ${t.mediaDir}/ に写して会話に自動で表示する（base64 を書き出したり、自分で写したりしなくてよい）。あとで見せ直すときは、写した先のパス（${t.mediaDir}/<ファイル名>）を書く。\n`,
         config: {
-          developer_instructions: `${t.instructions}- image_gen で作った画像は、iris が ${t.mediaDir}/ に写して会話に自動で表示する（base64 を書き出したり、自分で写したりしなくてよい）。あとで見せ直すときは、写した先のパス（${t.mediaDir}/<ファイル名>）を書く。\n`,
+          web_search: 'live',
           // iris の道具は確認なしで使わせる（確認なし（approval never）のままだと、MCP の道具は呼ぶたびに断られる）
           mcp_servers: { iris: { url: t.tools.url, default_tools_approval_mode: process.env.IRIS_CODEX_MCP_APPROVAL ?? 'approve' } },
-          ...(hooks ? { hooks } : {}),
+          ...(hooks ? { hooks, bypass_hook_trust: true } : {}),
         },
-      });
-      const opts: ThreadOptions = {
-        model: t.model.name || undefined,
-        workingDirectory: t.session.cwd || os.homedir(),
-        skipGitRepoCheck: true,
-        approvalPolicy: 'never',
-        sandboxMode: 'danger-full-access',
-        networkAccessEnabled: true,
-        webSearchMode: 'live',
-        ...(t.session.effort ? { modelReasoningEffort: t.session.effort } : {}),
       };
-      const conv = t.resumeId ? codex.resumeThread(t.resumeId, opts) : codex.startThread(opts);
+      const opened = t.resumeId ? await srv.request('thread/resume', { threadId: t.resumeId, ...threadOpts }) : await srv.request('thread/start', threadOpts);
+      thread = String(opened.thread.id);
+      t.onSessionId(thread);
+      yield { type: 'system', subtype: 'init', session_id: thread, model: t.model.name || 'codex', tools: [] };
 
       const runOnce = async function* (prompt: string): AsyncGenerator<HeadEvent> {
-        const { events } = await conv.runStreamed(prompt, { signal: t.abort.signal });
-        for await (const ev of events as AsyncGenerator<ThreadEvent>) {
-          yield* images.scan(thread, false);
-          if (ev.type === 'thread.started') {
-            thread = ev.thread_id;
-            t.onSessionId(ev.thread_id);
-            yield { type: 'system', subtype: 'init', session_id: ev.thread_id, model: t.model.name || 'codex', tools: [] };
-          } else if (ev.type === 'item.started') {
-            yield* toEvents(ev.item, 'started');
-          } else if (ev.type === 'item.completed') {
-            if (ev.item.type === 'agent_message') lastText = ev.item.text;
-            yield* images.saved(ev.item);
-            yield* toEvents(ev.item, 'completed');
-          } else if (ev.type === 'turn.completed') {
-            usage = ev.usage;
-          } else if (ev.type === 'turn.failed') {
-            // 理由が空のこともあるので、そのときは出来事を丸ごと出す
-            throw new Error(ev.error?.message || `ターンが失敗しました: ${JSON.stringify(ev)}`);
-          } else if (ev.type === 'error') {
-            // 「つなぎ直している」などの途中の知らせ。これだけでは失敗ではない（失敗なら turn.failed か、codex が終わる）
-            t.log(`${ev.message}\n`);
-            yield { type: 'system', subtype: 'notice', text: ev.message };
+        const res = await srv.request('turn/start', {
+          threadId: thread,
+          input: [{ type: 'text', text: prompt, text_elements: [] }],
+          ...(t.session.effort ? { effort: t.session.effort } : {}),
+        });
+        turnId = res.turn.id;
+        try {
+          for (;;) {
+            const { method, params: p } = await srv.next();
+            yield* images.scan(thread, false);
+            if (method === 'item/started' || method === 'item/completed') {
+              if (p.item?.type === 'userMessage') {
+                // 差し込んだメッセージを Codex が読んだ。Claude Code の replay と同じ形で知らせる
+                const text = (p.item.content ?? []).map((c: { text?: string }) => c.text ?? '').join('');
+                const i = unread.indexOf(text);
+                if (i >= 0) {
+                  unread.splice(i, 1);
+                  yield { type: 'user', isReplay: true, message: { role: 'user', content: text } };
+                }
+                continue;
+              }
+              if (method === 'item/completed') yield* images.saved(p.item);
+              const item = fromV2(p.item);
+              if (!item) continue;
+              if (method === 'item/completed' && item.type === 'agent_message') lastText = item.text;
+              yield* toEvents(item, method === 'item/started' ? 'started' : 'completed');
+            } else if (method === 'turn/plan/updated') {
+              const items = (p.plan ?? []).map((s: { step: string; status: string }) => ({ text: s.step, completed: s.status === 'completed' }));
+              yield* toEvents({ id: `plan-${p.turnId}`, type: 'todo_list', items }, 'completed');
+            } else if (method === 'thread/tokenUsage/updated') {
+              const u = p.tokenUsage?.last;
+              if (u) usage = { input_tokens: u.inputTokens, cached_input_tokens: u.cachedInputTokens, cache_write_input_tokens: u.cacheWriteInputTokens, output_tokens: u.outputTokens, reasoning_output_tokens: u.reasoningOutputTokens };
+            } else if (method === 'turn/completed' && p.turn?.id === turnId) {
+              // 理由が空のこともあるので、そのときは出来事を丸ごと出す
+              if (p.turn.status === 'failed') throw new Error(p.turn.error?.message || `ターンが失敗しました: ${JSON.stringify(p.turn)}`);
+              return;
+            } else if (method === 'error' || method === 'warning') {
+              // 「つなぎ直している」などの途中の知らせ。これだけでは失敗ではない（失敗なら turn/completed が failed か、codex が終わる）。
+              // hook の信頼を飛ばしたことの知らせは、iris が自分で付けた指定なので出さない
+              const msg: string = p.error?.message ?? p.message ?? '';
+              if (!msg || msg.includes('--dangerously-bypass-hook-trust')) continue;
+              t.log(`${msg}\n`);
+              yield { type: 'system', subtype: 'notice', text: msg };
+            }
           }
+        } finally {
+          turnId = undefined;
         }
       };
 
+      // 途中のメッセージは turn/steer で差し込む。「/」で始まる文は Claude と同じく差し込まない（待ち行列に回す）
+      inboxes.set(t, (text) => {
+        if (!turnId || t.abort.signal.aborted || text.trimStart().startsWith('/')) return false;
+        unread.push(text);
+        // 断られたら（ちょうどターンが終わったなど）読まれないまま残り、本体が待ち行列に戻す
+        srv
+          .request('turn/steer', { threadId: thread, expectedTurnId: turnId, input: [{ type: 'text', text, text_elements: [] }] })
+          .catch((e) => t.log(`turn/steer: ${(e as Error).message}\n`));
+        return true;
+      });
       yield* runOnce(t.prompt);
       // hook が使えないとき（Windows など）は、結果が出ていなければ一度だけ頼み直す
       if (!hooksOn && t.hooks.stop(false)) yield* runOnce(RESULT_NUDGE);
@@ -381,8 +411,14 @@ const plugin: IrisPlugin = {
       t.log(`${(e as Error).stack ?? msg}\n`);
       yield* images.scan(thread, true);
       yield { type: 'result', subtype: 'error', is_error: true, result: msg, duration_ms: Date.now() - started };
+    } finally {
+      inboxes.delete(t);
+      t.abort.signal.removeEventListener('abort', onAbort);
+      srv.proc.kill('SIGTERM');
     }
   },
+
+  inject: (t, text) => inboxes.get(t)?.(text) ?? false,
 
   /** Codex のモデルに短い質問をして、答えが返るか見る */
   async checkModel(model, host) {
