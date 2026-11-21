@@ -212,13 +212,15 @@ async function* stream(proc: ChildProcessWithoutNullStreams, t: PluginTurn, stde
   proc.stdin.on('error', () => {});
   /** 書いたがまだ読まれていない（replay が返っていない）メッセージ */
   const unread: string[] = [];
-  const write = (text: string) => {
-    if (stopping || exit || !proc.stdin.writable) return false;
-    unread.push(text);
+  const write = (text: string, first = false) => {
+    // 「/」で始まる文は Claude Code がコマンドとして受けて replay を返さないので、最初の頼みなら読まれた数に入れず、途中には差し込まない
+    const command = text.trimStart().startsWith('/');
+    if ((command && !first) || stopping || exit || !proc.stdin.writable) return false;
+    if (!command) unread.push(text);
     proc.stdin.write(`${JSON.stringify({ type: 'user', message: { role: 'user', content: text } })}\n`);
     return true;
   };
-  write(t.prompt);
+  write(t.prompt, true);
   inboxes.set(t, write);
 
   /** 区切り（result）が来たか・いまの区切りが開いているか（init から result まで。差し込んだものを読むと、同じプロセスで次の区切りが始まる） */
