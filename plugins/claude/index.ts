@@ -2,8 +2,9 @@
 // Claude のモデルを動かす。メインはいつもこのプラグインが受け持つ。
 //   メイン … 標準の道具は Web とファイル（専用フォルダの中だけ。iris の hook が見る）。利用者の設定は読ませない
 //   作ったセッション … 制限なし。Stop hook で結果を必ず1件出させる
-// 1ターンごとに `claude -p` を1つ起こし、頼みを標準入力で渡す。出来事（stream-json）を1行ずつ読んでそのまま返す。
-// 区切り（result）が来たらその区切りは終わり、Claude Code が終わったらターンを終える。iris が止めるのは、人が止めたときだけ
+// 1ターンごとに `claude -p` を1つ起こし、頼みを標準入力に stream-json で書く。出来事（stream-json）を1行ずつ読んでそのまま返す。
+// ターンの途中に届いたメッセージも標準入力に書き足す（Claude Code は作業を止めずに、道具の結果のあとで読む）。
+// 区切り（result）が来て、書いたものが全部読まれていれば標準入力を閉じ、Claude Code が終わったらターンを終える。iris が止めるのは、人が止めたときだけ
 // （Claude Code に SIGTERM を送り、しばらくしても終わらなければ SIGKILL）。
 //   - iris の道具は MCP の設定（HTTP の URL）で渡す
 //   - hook（メインの PreToolUse・作ったセッションの Stop）は HTTP の hook で、iris の hook の入り口に聞かせる。
@@ -116,7 +117,7 @@ function compactFile(host: IrisHost, text: string): string {
 const catCommand = (file: string) => `'${process.execPath}' -e "process.stdout.write(require('fs').readFileSync(process.argv[1], 'utf8'))" '${file}'`;
 
 /**
- * 1ターン分の Claude Code の引数（-p で1回だけ動いて終わる。頼みは標準入力で渡す）
+ * 1ターン分の Claude Code の引数（-p で動き、標準入力を閉じたら終わる。頼みは標準入力に stream-json で書く）
  */
 function turnArgs(t: PluginTurn, host: IrisHost): string[] {
   const { session, model } = t;
@@ -135,8 +136,11 @@ function turnArgs(t: PluginTurn, host: IrisHost): string[] {
       };
   const args = [
     '-p',
+    '--input-format', 'stream-json',
     '--output-format', 'stream-json',
     '--verbose',
+    // 書いたメッセージを読んだ時点で出させる（まだ読まれていないものがあるうちは、標準入力を閉じない）
+    '--replay-user-messages',
     // サブエージェントの中の返答も出来事として出させる（画面に出す）
     '--forward-subagent-text',
     ...(model.name ? ['--model', model.name] : []),
@@ -156,11 +160,15 @@ function turnArgs(t: PluginTurn, host: IrisHost): string[] {
   return args;
 }
 
+/** 動いているターンごとの、メッセージを差し込む口 */
+const inboxes = new WeakMap<PluginTurn, (text: string) => boolean>();
+
 /**
  * 起こした Claude Code に頼みを渡し、出来事を1つずつ返す。最後はいつも区切り（result）で終わる。
  * Claude Code が終わり、出力が閉じるまで読む。止めた（abort）ときは、Claude Code に止めるよう伝え、投げる
  */
-async function* stream(proc: ChildProcessWithoutNullStreams, prompt: string, abort: AbortSignal, stderrTail: () => string): AsyncGenerator<HeadEvent> {
+async function* stream(proc: ChildProcessWithoutNullStreams, t: PluginTurn, stderrTail: () => string): AsyncGenerator<HeadEvent> {
+  const abort = t.abort.signal;
   const lines: string[] = [];
   /** JSON でなかった行（Claude Code が出したエラーなど。エラーの結果に添える） */
   let noise = '';
@@ -202,9 +210,18 @@ async function* stream(proc: ChildProcessWithoutNullStreams, prompt: string, abo
 
   // 書き終える前に Claude Code が終わっても落ちないように（終わりは exit で分かる）
   proc.stdin.on('error', () => {});
-  proc.stdin.end(prompt);
+  /** 書いたがまだ読まれていない（replay が返っていない）メッセージ */
+  const unread: string[] = [];
+  const write = (text: string) => {
+    if (stopping || exit || !proc.stdin.writable) return false;
+    unread.push(text);
+    proc.stdin.write(`${JSON.stringify({ type: 'user', message: { role: 'user', content: text } })}\n`);
+    return true;
+  };
+  write(t.prompt);
+  inboxes.set(t, write);
 
-  /** 区切り（result）が来たか・いまの区切りが開いているか（init から result まで） */
+  /** 区切り（result）が来たか・いまの区切りが開いているか（init から result まで。差し込んだものを読むと、同じプロセスで次の区切りが始まる） */
   let settled = false;
   let open = false;
   let sessionId: unknown;
@@ -233,6 +250,9 @@ async function* stream(proc: ChildProcessWithoutNullStreams, prompt: string, abo
       if (ev.type === 'system' && ev.subtype === 'init') {
         // 区切りの始まり
         open = true;
+      } else if (ev.type === 'user' && ev.isReplay) {
+        const i = unread.indexOf((ev.message as { content?: string } | undefined)?.content as string);
+        if (i >= 0) unread.splice(i, 1);
       } else if (ev.type === 'result') {
         // エラーの区切りに文が無い（起きる前の失敗など）ときは、理由（errors）と stderr を文にする（画面と記録に理由が残るように）
         if (ev.is_error && ev.result === undefined) {
@@ -241,10 +261,14 @@ async function* stream(proc: ChildProcessWithoutNullStreams, prompt: string, abo
         }
         open = false;
         settled = true;
+        // 書いたものが全部読まれていれば、標準入力を閉じる（残りの作業を終えたら Claude Code は自分で終わる）。
+        // エラーの区切りでは、読まれていなくても閉じる（読まれないまま待ち続けないように。残りは本体が待ち行列に戻す）
+        if (!unread.length || ev.is_error) proc.stdin.end();
       }
       yield ev;
     }
   } finally {
+    inboxes.delete(t);
     abort.removeEventListener('abort', onAbort);
     rl.close();
     proc.stdout.destroy();
@@ -410,8 +434,10 @@ const plugin: IrisPlugin = {
     if (session.role === 'main') fs.mkdirSync(session.cwd, { recursive: true });
     const child = spawnLocal(claudeBin(host), turnArgs(t, host), env, session.cwd);
     child.stderr.on('data', (b: Buffer) => err.write(b.toString()));
-    yield* stream(child, t.prompt, t.abort.signal, err.tail);
+    yield* stream(child, t, err.tail);
   },
+
+  inject: (t, text) => inboxes.get(t)?.(text) ?? false,
 
   async checkModel(model, host) {
     const claude = bundledClaude(host.appDir);

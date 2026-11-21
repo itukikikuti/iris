@@ -116,6 +116,12 @@ export interface IrisPlugin {
   /** 1ターン動かし、出来事（Claude Code の stream-json の形）を順に返す。最後に type: 'result' を1つ出す */
   run(turn: PluginTurn, host: IrisHost): AsyncGenerator<HeadEvent>;
 
+  /**
+   * 動いているターン（run に渡した turn）に、作業を止めずにメッセージを差し込む（できるプラグインだけ）。
+   * 差し込めたら true。頭が読んだら、書いた文のまま user の出来事を isReplay 付きで出す。差し込めない状態なら false（本体は待ち行列に積む）
+   */
+  inject?(turn: PluginTurn, text: string): boolean;
+
   /** 設定画面の「確かめる」 */
   checkModel?(model: { kind: string; name: string }, host: IrisHost): Promise<CheckResult>;
 

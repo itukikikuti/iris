@@ -94,7 +94,7 @@ export function MainPage({ state }: { state: AppState }) {
         </div>
       </header>
       <ConversationEmpty lead="メイン" />
-      <ReplyBar sessionId={null} running={false} />
+      <ReplyBar sessionId={null} queued={false} />
     </div>
   );
 }
@@ -624,7 +624,7 @@ export function SessionView({
       <ReplyBar
         sessionId={isMain ? null : meta.id}
         placeholder={meta.team ? `${meta.title}へのメッセージ` : undefined}
-        running={running}
+        queued={running && !modelInfo?.interject}
         status={
           running ? (
             <RunStatus
@@ -754,16 +754,17 @@ function ReplyTools({
   );
 }
 
-/** セッションへの返信（sessionId が null ならメインへ）。実行中なら、現在の処理が終わったら届く */
+/** セッションへの返信（sessionId が null ならメインへ）。実行中なら処理の途中に届く（届けられないモデルなら、現在の処理が終わったら届く） */
 function ReplyBar({
   sessionId,
-  running,
+  queued,
   tools,
   status,
   placeholder,
 }: {
   sessionId: string | null;
-  running: boolean;
+  /** 送ると待機中になるか（実行中で、処理の途中に届けられないとき） */
+  queued: boolean;
   tools?: ReactNode;
   status?: ReactNode;
   /** 止まっているときの入力欄の案内（無ければ「メッセージを入力」、メインは「メインへのメッセージ」） */
@@ -824,7 +825,7 @@ function ReplyBar({
           rows={1}
           aria-label="メッセージ"
           placeholder={
-            running
+            queued
               ? "メッセージを入力（処理の完了後に送信）"
               : placeholder ??
                 (sessionId ? "メッセージを入力" : "メインへのメッセージ")

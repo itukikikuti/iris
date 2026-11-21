@@ -76,6 +76,7 @@ function ItemView({ item, prev, live, lookup }: { item: Item; prev?: Item; live:
   const approvals = useContext(Approvals);
   switch (item.kind) {
     case 'input':
+    case 'interjected':
       return <InputView input={item.input} lookup={lookup} />;
     case 'text':
       return <Markdown className="assistant-text" text={item.text} />;

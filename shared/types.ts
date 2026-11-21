@@ -193,6 +193,8 @@ export interface ModelOption {
   head: HeadId;
   /** 考える量（エフォート）を選べるか */
   effort: boolean;
+  /** 動いているターンにメッセージを差し込めるか（できなければ、ターンが終わるまで待たせる） */
+  interject: boolean;
   /** 今使えるか（プラグインが入っていて、ログインしてある） */
   ready: boolean;
 }

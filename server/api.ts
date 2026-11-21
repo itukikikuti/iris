@@ -156,7 +156,7 @@ export function startHttp(app: App): void {
   });
 
   // ---- メイン ----
-  // メインへのメッセージ。メインがまだ無ければ作る。作業中なら区切りがついたときに届く
+  // メインへのメッセージ。メインがまだ無ければ作る。作業中なら動いているターンに差し込む（差し込めなければ区切りがついたときに届く）
   api.post('/main/message', async (c) => {
     const input = userInput(await c.req.json());
     const main = app.runner.ensureMain();
@@ -233,9 +233,9 @@ export function startHttp(app: App): void {
     }
     const s = app.store.session(String(b.sessionId));
     if (!s) throw new Error('セッションが見つかりません');
-    // 動いている最中に届いたものは、待っている分とまとめて次の1ターンになる。どちらでも返事は次のターンから
+    // 動いている最中に届いたものは、待っている分とまとめて次の1ターンになる。どちらでも返事は次のターンから（返事をターンで数えるので、差し込まない）
     const from = s.turns + 1;
-    app.runner.send(s.id, { text, source: 'user', at });
+    app.runner.send(s.id, { text, source: 'user', at }, false);
     return c.json({ id: s.id, from });
   });
 
@@ -384,7 +384,7 @@ export function startHttp(app: App): void {
     return c.body(new Uint8Array(img.data), 200, { ...imageHeaders(img.type), 'Cache-Control': 'private, max-age=604800' });
   });
 
-  // セッション画面からの返信。作業中なら区切りがついたときに届く
+  // セッション画面からの返信。作業中なら動いているターンに差し込む（差し込めなければ区切りがついたときに届く）
   api.post('/sessions/:id/message', async (c) => {
     const input = userInput(await c.req.json());
     return c.json({ result: app.runner.send(c.req.param('id'), input) });

@@ -252,6 +252,7 @@ export class Plugins {
         name: m.name,
         head: found?.plugin.id ?? '',
         effort: !!found?.kind.effort,
+        interject: !!found?.plugin.inject,
         ready: !!found,
       };
     });

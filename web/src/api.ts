@@ -65,7 +65,7 @@ export const api = {
     return req<{ session: SessionMeta; turns: TurnData[] }>('GET', `/api/sessions/${id}/transcript${qs ? `?${qs}` : ''}`);
   },
   sendMain: (text: string, files?: string[]) =>
-    req<{ result: 'started' | 'queued' }>('POST', '/api/main/message', { text, files }),
+    req<{ result: 'started' | 'queued' | 'interjected' }>('POST', '/api/main/message', { text, files }),
   setMainClaudeModel: (m: { kind: string; name: string; label: string }) => req<SessionMeta>('POST', '/api/main/claude-model', m),
   setSessionClaudeModel: (id: string, m: { kind: string; name: string; label: string }) => req<SessionMeta>('POST', `/api/sessions/${id}/claude-model`, m),
   createTeam: (t: { name: string; description: string; model?: { kind: string; name: string; label: string }; effort?: EffortLevel }) =>
@@ -75,7 +75,7 @@ export const api = {
   setEffort: (id: string, effort: EffortLevel | null) => req<SessionMeta>('POST', `/api/sessions/${id}/effort`, { effort }),
   stop: (id: string) => req<{ ok: boolean }>('POST', `/api/sessions/${id}/stop`),
   sendMessage: (id: string, text: string, files?: string[]) =>
-    req<{ result: 'started' | 'queued' }>('POST', `/api/sessions/${id}/message`, { text, files }),
+    req<{ result: 'started' | 'queued' | 'interjected' }>('POST', `/api/sessions/${id}/message`, { text, files }),
   answerResult: (sessionId: string, text: string, files?: string[]) =>
     req<SessionResult>('POST', `/api/results/${sessionId}/answer`, { text, files }),
   seenResult: (sessionId: string) => req<{ ok: boolean }>('POST', `/api/results/${sessionId}/seen`),

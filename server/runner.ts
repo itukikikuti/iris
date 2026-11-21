@@ -9,12 +9,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { RESULT_LABEL, type EffortLevel, type HeadEvent, type InputSource, type ResultKind, type SessionMeta, type SessionResult, type SessionStatus, type TurnInput } from '../shared/types.ts';
 import type { App } from './app.ts';
+import type { PluginTurn } from '../shared/plugin.ts';
 import { checkTeamName, isUploadFile, leadDir, resolveInside } from './folder.ts';
 import { mainToolReason, stopReason } from './hooks.ts';
 import { mainAppend, mainCompactInstructions, workAppend } from './prompts.ts';
 import { mediaDir } from './images.ts';
 import { createMainTools, createWorkTools, resultMessage } from './tools.ts';
-import { readTurn, readTurns, sessionDir, turnFile, turnPieces, turnsToText, type TurnFileKind } from './transcript.ts';
+import { contentOf, readTurn, readTurns, sessionDir, turnFile, turnPieces, turnsToText, type TurnFileKind } from './transcript.ts';
 import { firstLine, newId, nowIso, truncate } from './util.ts';
 
 /** メインとエージェントを受け持つ頭（プラグイン） */
@@ -136,11 +137,13 @@ export class Runner {
   /** このターンに submit_result で出された結果（最後の1件。出したときに届けてある）と、それを出した区切り */
   private submitted = new Map<string, { kind: ResultKind; round: number }>();
   /**
-   * 動いているターンの、いまの区切りの番号（頭が system/init を出すたびに進む）。
+   * 動いているターンの、いまの区切りの番号（頭が system/init を出すたびと、差し込んだメッセージを頭が読むたびに進む）。
    * 頭は1ターンの中で何度も区切りを出すことがある。最後の区切りで結果を出していなければ、ターンの終わりに仕組みが作って届ける
    * （区切りの result はまとめて後から届くことがあるので、result ではなく区切りの始まりで数える）
    */
   private rounds = new Map<string, number>();
+  /** 動いているターンにメッセージを差し込む口（差し込める頭のときだけ） */
+  private inboxes = new Map<string, (input: TurnInput) => boolean>();
   private restartReason: string | null = null;
 
   constructor(app: App) {
@@ -386,12 +389,15 @@ export class Runner {
 
   /**
    * セッションにメッセージを届ける。作業中なら、ターンが終わってから渡す。
-   * 待たせているもの（止めたあとや、メイン・エージェントの頭が起きられなかったときに残ったもの）があれば、一緒に1ターンで渡す
+   * 待たせているもの（止めたあとや、メイン・エージェントの頭が起きられなかったときに残ったもの）があれば、一緒に1ターンで渡す。
+   * interject なら、作業中でも動いているターンに差し込む（頭が差し込めないとき・再起動が決まっているときは待たせる）。
+   * 差し込むのは人が画面から送るものだけ。ほかのセッションからのもの・結果・許可待ちの決着は、待ち行列で確かに届ける
    */
-  send(sessionId: string, input: TurnInput): 'started' | 'queued' {
+  send(sessionId: string, input: TurnInput, interject = input.source === 'user' || input.source === 'answer'): 'started' | 'queued' | 'interjected' {
     const { store } = this.app;
     const s = store.session(sessionId);
     if (!s) throw new Error(`セッションが見つかりません: ${sessionId}`);
+    if (interject && this.restartReason === null && this.inboxes.get(s.id)?.(input)) return 'interjected';
     store.updateSession(s.id, { queue: [...s.queue, input] });
     this.flushQueue(s.id);
     return s.queue.length ? 'queued' : 'started';
@@ -502,6 +508,13 @@ export class Runner {
     let out: number | undefined;
     // そのターンの iris の道具と hook の入り口（URL で受け取る頭のため。ターンが終わったら捨てる）
     let close = () => {};
+    /** 差し込んだが、まだ頭が読んでいないメッセージ */
+    const unread: TurnInput[] = [];
+    const record = (ev: HeadEvent) => {
+      // 「考え中のトークン数」は大量に出るので、画面に流すだけで残さない
+      if (!(ev.type === 'system' && ev.subtype === 'thinking_tokens')) fs.writeSync(out!, `${JSON.stringify(ev)}\n`);
+      this.app.emit({ type: 'session-event', sessionId: meta.id, turn, event: ev });
+    };
     try {
       if (early) throw early;
       out = fs.openSync(f('out.jsonl'), 'a');
@@ -537,38 +550,57 @@ export class Runner {
       });
       close = ends.close;
       if (isMain) fs.mkdirSync(cur.cwd, { recursive: true });
-      const events = plugin.run(
-        {
-          session: { id: cur.id, role: cur.role, cwd: cur.cwd, effort: cur.effort },
-          model: { id: model.id, kind: model.kind, name: model.name },
-          prompt: input.text,
-          instructions: isMain ? mainAppend(this.app, cur) : workAppend(this.app, cur, device, store.creator(cur)),
-          mediaDir: mediaDir(config.dataDir, cur.id),
-          ...(isMain ? { compactInstructions: mainCompactInstructions(this.app) } : {}),
-          tools: { url: ends.mcpUrl },
-          hooks: { ...hooks, url: (name) => ends.hookUrl(name) },
-          abort,
-          log: (text) => fs.appendFileSync(f('err.txt'), text),
-          resumeId: cur.headSessionId,
-          newSessionId: turn === 1 ? cur.id : newId(),
-          onSessionId: (id) => store.updateSession(meta.id, { head: plugin.id, headSessionId: id }, false),
-        },
-        host,
-      );
+      const pt: PluginTurn = {
+        session: { id: cur.id, role: cur.role, cwd: cur.cwd, effort: cur.effort },
+        model: { id: model.id, kind: model.kind, name: model.name },
+        prompt: input.text,
+        instructions: isMain ? mainAppend(this.app, cur) : workAppend(this.app, cur, device, store.creator(cur)),
+        mediaDir: mediaDir(config.dataDir, cur.id),
+        ...(isMain ? { compactInstructions: mainCompactInstructions(this.app) } : {}),
+        tools: { url: ends.mcpUrl },
+        hooks: { ...hooks, url: (name) => ends.hookUrl(name) },
+        abort,
+        log: (text) => fs.appendFileSync(f('err.txt'), text),
+        resumeId: cur.headSessionId,
+        newSessionId: turn === 1 ? cur.id : newId(),
+        onSessionId: (id) => store.updateSession(meta.id, { head: plugin.id, headSessionId: id }, false),
+      };
+      const events = plugin.run(pt, host);
+      // 差し込んだメッセージは、送った位置に記録する（読まれた位置は頭の replay で分かる）
+      if (plugin.inject) {
+        this.inboxes.set(meta.id, (input) => {
+          if (!plugin.inject?.(pt, input.text)) return false;
+          unread.push(input);
+          record({ type: 'iris_input', input });
+          return true;
+        });
+      }
+      const nextRound = () => this.rounds.set(meta.id, (this.rounds.get(meta.id) ?? 0) + 1);
       for await (const ev of untilStopped(events, abort.signal)) {
-        // 「考え中のトークン数」は大量に出るので、画面に流すだけで残さない
-        if (!(ev.type === 'system' && ev.subtype === 'thinking_tokens')) fs.writeSync(out!, `${JSON.stringify(ev)}\n`);
-        if (isInit(ev)) this.rounds.set(meta.id, (this.rounds.get(meta.id) ?? 0) + 1);
+        record(ev);
+        if (isInit(ev)) {
+          nextRound();
+          // 前の区切りの result は、ターンの終わりではなくなった
+          result = undefined;
+        }
+        if (ev.type === 'user' && ev.isReplay) {
+          // 差し込んだメッセージを頭が読んだ。そのあとの作業は次の区切りとして数える（作ったセッションは、読んだあとの結果を出し直す）
+          const i = unread.findIndex((u) => u.text === contentOf(ev));
+          if (i >= 0) {
+            unread.splice(i, 1);
+            nextRound();
+          }
+        }
         if (ev.type === 'result') result = ev;
         if (ev.type === 'system' && ev.subtype === 'api_retry') lastRetry = ev;
         if (ev.type === 'system' && ev.subtype === 'post_turn_summary' && ev.status_detail) {
           store.updateSession(meta.id, { summary: String(ev.status_detail) }, false);
         }
-        this.app.emit({ type: 'session-event', sessionId: meta.id, turn, event: ev });
       }
     } catch (e) {
       error = abort.signal.aborted ? '停止しました' : (e as Error).message;
     } finally {
+      this.inboxes.delete(meta.id);
       try {
         close();
         if (out !== undefined) fs.closeSync(out);
@@ -591,6 +623,8 @@ export class Runner {
     }
     // 費用が分からないまま終わったターン（止めた・エラー）では、前の値を消さない
     store.updateSession(meta.id, { status, lastError, ...(result?.total_cost_usd !== undefined ? { lastCostUsd: result.total_cost_usd } : {}) });
+    // 差し込んだが頭が読まないまま終わったメッセージは、止めたときは捨て（待たせていた人のメッセージと同じ）、それ以外は待ち行列の先頭に戻す
+    if (unread.length && !abort.signal.aborted) store.updateSession(meta.id, { queue: [...unread, ...store.session(meta.id)!.queue] }, false);
 
     const s = store.session(meta.id)!;
     try {

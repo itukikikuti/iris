@@ -59,6 +59,8 @@ export interface ToolCall {
 
 export type Item =
   | { kind: 'input'; turn: number; input: TurnInput }
+  /** ターンの途中に差し込んだメッセージ（送った位置に出す） */
+  | { kind: 'interjected'; input: TurnInput }
   | { kind: 'text'; text: string }
   | { kind: 'thinking'; text: string }
   | { kind: 'tool'; call: ToolCall }
@@ -89,6 +91,11 @@ export function buildItems(turns: TurnData[]): Item[] {
       const ev: StreamEvent = raw;
       const parent: string | null | undefined = ev.parent_tool_use_id;
       const target = parent ? agents.get(parent)?.children ?? items : items;
+
+      if (ev.type === 'iris_input') {
+        items.push({ kind: 'interjected', input: ev.input as TurnInput });
+        continue;
+      }
 
       if (ev.type === 'system') {
         if (ev.subtype === 'init') model = ev.model;

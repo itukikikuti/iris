@@ -194,15 +194,20 @@ export function turnPieces(turn: TurnData): Piece[] {
     session: '別のセッションから',
     system: 'システム',
   };
-  if (turn.input.text) pieces.push({ role: src[turn.input.source] ?? 'ユーザー', text: turn.input.text, depth: 0 });
+  const input = (i: TurnInput) => {
+    if (i.text) pieces.push({ role: src[i.source] ?? 'ユーザー', text: i.text, depth: 0 });
+  };
+  input(turn.input);
   for (const ev of turn.events) {
     const depth = ev.parent_tool_use_id ? 1 : 0;
-    if (ev.type === 'assistant') {
+    // ターンの途中に差し込んだメッセージ（送った位置に本体が書いたもの）
+    if (ev.type === 'iris_input') input(ev.input as TurnInput);
+    else if (ev.type === 'assistant') {
       for (const b of (contentOf(ev) ?? []) as ContentBlock[]) {
         if (b.type === 'text' && b.text?.trim()) pieces.push({ role: 'あなた', text: b.text, depth });
         else if (b.type === 'tool_use') pieces.push({ role: `ツール ${b.name}`, text: toolText(b.name, b.input, RESULT_CHARS), depth });
       }
-    } else if (ev.type === 'user') {
+    } else if (ev.type === 'user' && !ev.isReplay) {
       const content = contentOf(ev);
       if (typeof content === 'string') {
         pieces.push({ role: 'システム', text: content, depth });
