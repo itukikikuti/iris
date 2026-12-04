@@ -7,9 +7,6 @@ import type { UploadedFile } from '../shared/types.ts';
 import type { Config } from './config.ts';
 import { localDate, shortId } from './util.ts';
 
-/** これより大きいファイルは断る */
-export const MAX_UPLOAD_BYTES = 32 * 1024 * 1024;
-
 export function uploadsDir(config: Config): string {
   return path.join(config.dataDir, 'uploads');
 }
@@ -41,17 +38,85 @@ function safeName(name: string): string {
   return out || 'file';
 }
 
-/** 預かって、置いた場所を返す */
-export async function saveUpload(config: Config, file: File): Promise<UploadedFile> {
-  if (file.size > MAX_UPLOAD_BYTES) {
-    throw new Error(`ファイルが大きすぎます（${Math.round(file.size / 1024 / 1024)}MB）。${MAX_UPLOAD_BYTES / 1024 / 1024}MB まで添付できます`);
+// 大きさの上限は設けず、画面は小分けにして送る（Cloudflare Tunnel の1回の本文の上限を越えないため）。
+// 途中のファイルは uploads-partial に追記していき、最後のかけらが届いたら uploads/<日付>/ へ移す。
+
+interface Pending {
+  name: string;
+  size: number;
+  file: string;
+  received: number;
+  busy: boolean;
+}
+
+const pending = new Map<string, Pending>();
+/** これより長く放っておかれた途中のファイルは捨てる */
+const PENDING_TTL_MS = 24 * 60 * 60 * 1000;
+
+const pendingDir = (config: Config) => path.join(config.dataDir, 'uploads-partial');
+
+/** 放っておかれた途中のファイル（再起動で持ち主が消えたものも）を片づける */
+function sweepPending(config: Config): void {
+  const dir = pendingDir(config);
+  for (const f of fs.existsSync(dir) ? fs.readdirSync(dir) : []) {
+    const p = path.join(dir, f);
+    if (Date.now() - fs.statSync(p).mtimeMs < PENDING_TTL_MS) continue;
+    fs.rmSync(p, { force: true });
+    pending.delete(f);
   }
-  const name = safeName(file.name);
-  const dir = path.join(uploadsDir(config), localDate(new Date(), config.timezone));
-  fs.mkdirSync(dir, { recursive: true });
-  const target = path.join(dir, `${shortId()}-${name}`);
-  fs.writeFileSync(target, Buffer.from(await file.arrayBuffer()));
-  return { path: target, name, size: file.size };
+}
+
+/** 受け取りを始める。かけらを送るときの id を返す */
+export function startUpload(config: Config, input: { name?: unknown; size?: unknown }): { id: string } {
+  const size = Number(input.size);
+  if (!Number.isSafeInteger(size) || size < 0) throw new Error('ファイルの大きさが正しくありません');
+  sweepPending(config);
+  fs.mkdirSync(pendingDir(config), { recursive: true });
+  const id = `${shortId()}${shortId()}`;
+  const file = path.join(pendingDir(config), id);
+  fs.writeFileSync(file, '');
+  pending.set(id, { name: safeName(String(input.name ?? '')), size, file, received: 0, busy: false });
+  return { id };
+}
+
+/**
+ * offset の位置からかけらを書く。受け取り済みより前の offset なら、そこから書き直す（送り直し）。
+ * 全部届いたら置き場へ移し、添付の情報を返す
+ */
+export function appendUpload(config: Config, id: string, offset: number, chunk: ArrayBuffer): { received: number; file?: UploadedFile } {
+  const up = pending.get(id);
+  if (!up) throw new Error('アップロードが見つかりません。もう一度添付してください');
+  if (up.busy) throw new Error('前のデータを受信中です');
+  if (!Number.isSafeInteger(offset) || offset < 0 || offset > up.received) throw new Error('送信位置が正しくありません');
+  if (offset + chunk.byteLength > up.size) throw new Error('ファイルの大きさが最初の指定と違います');
+  up.busy = true;
+  try {
+    const fd = fs.openSync(up.file, 'r+');
+    try {
+      fs.writeSync(fd, new Uint8Array(chunk), 0, chunk.byteLength, offset);
+      fs.ftruncateSync(fd, offset + chunk.byteLength);
+    } finally {
+      fs.closeSync(fd);
+    }
+    up.received = offset + chunk.byteLength;
+    if (up.received < up.size) return { received: up.received };
+    const dir = path.join(uploadsDir(config), localDate(new Date(), config.timezone));
+    fs.mkdirSync(dir, { recursive: true });
+    const target = path.join(dir, `${shortId()}-${up.name}`);
+    fs.renameSync(up.file, target);
+    pending.delete(id);
+    return { received: up.received, file: { path: target, name: up.name, size: up.size } };
+  } finally {
+    up.busy = false;
+  }
+}
+
+/** 途中でやめたものを捨てる */
+export function cancelUpload(id: string): void {
+  const up = pending.get(id);
+  if (!up || up.busy) return;
+  fs.rmSync(up.file, { force: true });
+  pending.delete(id);
 }
 
 /** 画面から来たパスが、本当に預かり所の中にあるかを確かめる */

@@ -4,7 +4,6 @@ import crypto from 'node:crypto';
 import path from 'node:path';
 import { readFile } from 'node:fs/promises';
 import { Hono } from 'hono';
-import { bodyLimit } from 'hono/body-limit';
 import { streamSSE } from 'hono/streaming';
 import { serve } from '@hono/node-server';
 import { serveStatic } from '@hono/node-server/serve-static';
@@ -17,7 +16,7 @@ import { contentOf, readTurnPage, readTurns, slimTurn, turnImage, type ContentBl
 import { callSettings, createRealtimeSession, loadAsr, setOpenAiKey, speakable, synthesize, transcribe } from './call.ts';
 import { answerResult, finishTodo, settleApproval } from './tools.ts';
 import { checkBody } from './self.ts';
-import { MAX_UPLOAD_BYTES, checkFiles, saveUpload, withAttachments } from './uploads.ts';
+import { appendUpload, cancelUpload, checkFiles, startUpload, withAttachments } from './uploads.ts';
 import { imageHeaders, resolveImage } from './images.ts';
 import { FileError, IMAGE_TYPES, listDir, rawImage, readFileContent } from './files.ts';
 
@@ -149,10 +148,14 @@ export function startHttp(app: App): void {
   );
 
   // 画面から預かったファイルを置く。置いたパスを、そのままセッションへのメッセージに添える
-  api.post('/uploads', bodyLimit({ maxSize: MAX_UPLOAD_BYTES + 1024 * 1024, onError: (c) => c.json({ error: 'ファイルが大きすぎます。32MB まで添付できます' }, 413) }), async (c) => {
-    const file = (await c.req.parseBody()).file;
-    if (!(file instanceof File)) throw new Error('ファイルが見つかりません');
-    return c.json(await saveUpload(app.config, file));
+  // 大きなファイルも通るよう、始める → 小分けにして順に送る（最後のかけらで置き場に移る）→ やめたら捨てる
+  api.post('/uploads', async (c) => c.json(startUpload(app.config, await c.req.json())));
+  api.put('/uploads/:id', async (c) =>
+    c.json(appendUpload(app.config, c.req.param('id'), Number(c.req.query('offset')), await c.req.arrayBuffer())),
+  );
+  api.delete('/uploads/:id', (c) => {
+    cancelUpload(c.req.param('id'));
+    return c.json({ ok: true });
   });
 
   // ---- メイン ----

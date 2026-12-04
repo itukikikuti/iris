@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { CircleAlert, FileText, Loader2, Paperclip, X } from 'lucide-react';
 import type { UploadedFile } from '../../../shared/types.ts';
-import { UnauthorizedError, uploadFile } from '../api.ts';
+import { UPLOAD_CHUNK, UnauthorizedError, uploadFile } from '../api.ts';
 import { openLightbox } from './Images.tsx';
 
 /** 添付したファイル。画像なら、手元のファイルから作ったサムネイルの URL を持つ */
@@ -14,10 +14,18 @@ interface Attached extends UploadedFile {
 /** ブラウザで表示できる画像か（サムネイルを作る） */
 const previewable = (f: File) => /^image\/(png|jpeg|gif|webp|avif|bmp|svg\+xml)$/.test(f.type);
 
+/** 送っている途中の大きなファイル（小さいものは出さない） */
+interface Sending {
+  name: string;
+  percent: number;
+}
+
 export interface Attachments {
   files: Attached[];
   busy: boolean;
   error: string;
+  sending: Sending | null;
+  cancel: () => void;
   pick: (list: File[]) => Promise<void>;
   remove: (path: string) => void;
   clear: () => void;
@@ -42,14 +50,23 @@ export function useAttachments(): Attachments {
     });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [sending, setSending] = useState<Sending | null>(null);
+  const abort = useRef<AbortController | null>(null);
 
   const pick = async (list: File[]) => {
     if (!list.length) return;
     setBusy(true);
     setError('');
+    const ctl = (abort.current = new AbortController());
     try {
       for (const file of list) {
-        const up: Attached = await uploadFile(file);
+        const big = file.size > UPLOAD_CHUNK;
+        if (big) setSending({ name: file.name, percent: 0 });
+        const up: Attached = await uploadFile(file, {
+          signal: ctl.signal,
+          onProgress: big ? (sent) => setSending({ name: file.name, percent: Math.floor((sent / file.size) * 100) }) : undefined,
+        });
+        setSending(null);
         if (previewable(file)) {
           up.preview = URL.createObjectURL(file);
           urls.current.add(up.preview);
@@ -57,8 +74,13 @@ export function useAttachments(): Attachments {
         setFiles((cur) => [...cur, up]);
       }
     } catch (e) {
-      setError(e instanceof UnauthorizedError ? 'アップロードできませんでした: もう一度ログインしてください' : `アップロードできませんでした: ${(e as Error).message}`);
+      if (ctl.signal.aborted) return;
+      // 通信が切れたとき fetch は TypeError（Failed to fetch など）で落ちる
+      const why = e instanceof UnauthorizedError ? 'もう一度ログインしてください' : e instanceof TypeError ? 'サーバーに接続できません' : (e as Error).message;
+      setError(`アップロードできませんでした: ${why}`);
     } finally {
+      abort.current = null;
+      setSending(null);
       setBusy(false);
     }
   };
@@ -67,6 +89,8 @@ export function useAttachments(): Attachments {
     files,
     busy,
     error,
+    sending,
+    cancel: () => abort.current?.abort(),
     pick,
     remove: (p) => {
       drop(files.filter((f) => f.path === p));
@@ -129,7 +153,7 @@ export function AttachChips({ up }: { up: Attachments }) {
           ))}
         </div>
       )}
-      {others.length > 0 && (
+      {(others.length > 0 || up.sending) && (
         <div className="chips">
           {others.map((f) => (
             <span key={f.path} className="chip" title={f.path}>
@@ -140,6 +164,16 @@ export function AttachChips({ up }: { up: Attachments }) {
               </button>
             </span>
           ))}
+          {up.sending && (
+            <span className="chip" title={up.sending.name}>
+              <Loader2 className="spin" size={13} />
+              {up.sending.name}
+              <span className="chip-progress">{up.sending.percent}%</span>
+              <button type="button" aria-label={`${up.sending.name} のアップロードをキャンセル`} title="キャンセル" onClick={up.cancel}>
+                <X size={13} />
+              </button>
+            </span>
+          )}
         </div>
       )}
       {up.error && (

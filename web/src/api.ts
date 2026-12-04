@@ -48,11 +48,42 @@ async function req<T>(method: string, url: string, body?: unknown): Promise<T> {
   return parse<T>(res);
 }
 
-/** ファイルは JSON ではなく、そのままの形で送る */
-export async function uploadFile(file: File): Promise<UploadedFile> {
-  const body = new FormData();
-  body.append('file', file, file.name);
-  return parse<UploadedFile>(await fetch('/api/uploads', { method: 'POST', headers: authHeaders(), body }));
+/** 1回に送る大きさ（Cloudflare Tunnel の1回の本文の上限 100MB より十分小さく） */
+export const UPLOAD_CHUNK = 8 * 1024 * 1024;
+/** かけらごとの送り直しの回数 */
+const UPLOAD_RETRIES = 3;
+
+/**
+ * ファイルは小分けにして、そのままの形で送る。失敗したかけらは少し待って送り直す。
+ * 中止（signal）や失敗で終わったら、サーバーの途中のファイルを捨てさせる
+ */
+export async function uploadFile(file: File, opts: { signal?: AbortSignal; onProgress?: (sent: number) => void } = {}): Promise<UploadedFile> {
+  const { signal, onProgress } = opts;
+  const { id } = await parse<{ id: string }>(
+    await fetch('/api/uploads', { method: 'POST', headers: { 'content-type': 'application/json', ...authHeaders() }, body: JSON.stringify({ name: file.name, size: file.size }), signal }),
+  );
+  try {
+    let offset = 0;
+    for (;;) {
+      const chunk = file.slice(offset, offset + UPLOAD_CHUNK);
+      let res: { received: number; file?: UploadedFile };
+      for (let attempt = 1; ; attempt++) {
+        try {
+          res = await parse(await fetch(`/api/uploads/${id}?offset=${offset}`, { method: 'PUT', headers: authHeaders(), body: chunk, signal }));
+          break;
+        } catch (e) {
+          if (signal?.aborted || e instanceof UnauthorizedError || attempt > UPLOAD_RETRIES) throw e;
+          await new Promise((r) => setTimeout(r, attempt * 1000));
+        }
+      }
+      if (res.file) return res.file;
+      offset = res.received;
+      onProgress?.(offset);
+    }
+  } catch (e) {
+    void fetch(`/api/uploads/${id}`, { method: 'DELETE', headers: authHeaders() }).catch(() => {});
+    throw e;
+  }
 }
 
 export const api = {
