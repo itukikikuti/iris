@@ -573,7 +573,7 @@ export function startHttp(app: App): void {
   const root = new Hono();
   root.route('/api', api);
   root.use('/*', serveStatic({ root: WEB_DIST }));
-  root.get('*', serveStatic({ root: WEB_DIST, path: 'index.html' })); // 画面の中の移動（#/...）はすべて index.html
+  root.get('*', serveStatic({ root: WEB_DIST, path: 'index.html' })); // 画面の中の経路（/tasks・/files/… など）はすべて index.html
 
   serve({ fetch: root.fetch, port: app.config.port, hostname: app.config.host });
 }

@@ -111,7 +111,7 @@ function SessionRow({ s, result, model, device, creator }: { s: SessionMeta; res
         : s.summary ?? (result ? `${RESULT_LABEL[result.kind]}: ${plainFirstLine(result.body)}` : undefined);
   const state = sessionState(s, waiting);
   return (
-    <a className={cx('list-row session-row', `is-${state}`)} href={`#/sessions/${s.id}`}>
+    <a className={cx('list-row session-row', `is-${state}`)} href={`/sessions/${s.id}`}>
       <span className="session-dot" aria-hidden="true" />
       <span className="list-row-main">
         <span className="session-row-head">

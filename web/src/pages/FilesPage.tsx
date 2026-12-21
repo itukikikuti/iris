@@ -1,5 +1,5 @@
 // ファイル画面（見るだけ）。iris のデータの置き場所（~/.iris）の中のフォルダとファイルを見る。
-// URL は #/files/<データの置き場所からの相対パス>。.md は会話と同じ Markdown、画像はそのまま（押すと拡大）、テキストは等幅で色付け。
+// URL は /files/<データの置き場所からの相対パス>。.md は会話と同じ Markdown、画像はそのまま（押すと拡大）、テキストは等幅で色付け。
 
 import { useEffect, useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';

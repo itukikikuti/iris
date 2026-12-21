@@ -1,8 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Link, Route, Router, Switch, useLocation } from 'wouter';
-import { useHashLocation } from 'wouter/use-hash-location';
+import { Link, Route, Switch, useLocation } from 'wouter';
 import { Eye, EyeOff, FolderOpen, Inbox, Layers, Loader2, MessageSquare, Phone, RefreshCw, Settings as SettingsIcon, CircleAlert } from 'lucide-react';
 import type { UsageSnapshot, UsageWindow } from '../../shared/types.ts';
 import { UnauthorizedError, api, connectEvents, getToken, onServerEvent, reconnectEvents, setToken } from './api.ts';
@@ -51,13 +50,35 @@ function useShowOffline(online: boolean): boolean {
   return show;
 }
 
+// 前のハッシュの URL（#/tasks など。リンクやブックマークに残っている）は、パスに移す
+if (location.hash.startsWith('#/')) history.replaceState(null, '', location.hash.slice(1));
+
+/** 画面の中へのリンク（<a href="/…">。Markdown の中のものも）は、読み込み直さずに移る。/api・/assets と、直下のファイル（/icon.svg など）は除く */
+function useInAppLinks() {
+  const [, navigate] = useLocation();
+  useEffect(() => {
+    const onClick = (e: MouseEvent) => {
+      if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+      const a = (e.target as Element | null)?.closest?.('a[href]');
+      if (!(a instanceof HTMLAnchorElement) || a.target || a.hasAttribute('download') || a.origin !== location.origin) return;
+      if (/^\/(api|assets)\//.test(a.pathname) || /^\/[^/]*\./.test(a.pathname)) return;
+      if (a.pathname === location.pathname && a.hash) return; // 同じ画面の中の #… はブラウザに任せる
+      e.preventDefault();
+      navigate(a.pathname + a.search + a.hash);
+    };
+    document.addEventListener('click', onClick);
+    return () => document.removeEventListener('click', onClick);
+  }, [navigate]);
+}
+
 export function App() {
+  useInAppLinks();
   return (
-    <Router hook={useHashLocation}>
+    <>
       <Shell />
       <DialogHost />
       <LightboxHost />
-    </Router>
+    </>
   );
 }
 

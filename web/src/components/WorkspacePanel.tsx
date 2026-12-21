@@ -388,7 +388,7 @@ export function WorkspacePanel({
           <RotateCw size={15} className={cx(fetching && 'spin')} />
         </button>
         {rel !== undefined && (
-          <a className="btn btn-ghost btn-icon btn-sm" href={`#${filesRoute(rel)}`} aria-label="ファイル画面で開く" title="ファイル画面で開く">
+          <a className="btn btn-ghost btn-icon btn-sm" href={filesRoute(rel)} aria-label="ファイル画面で開く" title="ファイル画面で開く">
             <ExternalLink size={15} />
           </a>
         )}

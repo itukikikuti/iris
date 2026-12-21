@@ -9,7 +9,7 @@ import { Markdown } from '../components/Markdown.tsx';
 import { ImageScope, ZoomImage, isImagePath, markdownImages, scopedImageSrc, withoutMarkdownImages, sessionImageUrl, useImageScope } from '../components/Images.tsx';
 import { cx, dateTime, duration } from '../util.ts';
 
-/** セッション ID からタイトルを引く（入力の出どころを見せるため）。main はメインかエージェント（href はその会話。メインは #/） */
+/** セッション ID からタイトルを引く（入力の出どころを見せるため）。main はメインかエージェント（href はその会話。メインは /） */
 export type SessionLookup = (id: string) => { title: string; main?: boolean; href?: string } | undefined;
 
 /** start_session の許可待ちを ID から引く（デバイスとモデルは画面に出す名前にして） */
@@ -130,7 +130,7 @@ function InputView({ input, lookup }: { input: TurnInput; lookup?: SessionLookup
   const time = input.at ? <time dateTime={input.at}>{dateTime(input.at)}</time> : null;
   const from = input.fromSessionId ? lookup?.(input.fromSessionId) : undefined;
   // エージェントから（メインと違い、どのエージェントかを添える）。送り手が引けない（削除したエージェントなど）ときは、メインとは呼ばない
-  const agent = !!from?.main && !!from.href && from.href !== '#/';
+  const agent = !!from?.main && !!from.href && from.href !== '/';
   if (input.source === 'result' || input.source === 'session' || input.source === 'approval' || input.source === 'system') {
     const [Icon, label] =
       input.source === 'result'
@@ -146,7 +146,7 @@ function InputView({ input, lookup }: { input: TurnInput; lookup?: SessionLookup
           <Icon size={14} aria-hidden="true" />
           <span className="event-label-text">{label}</span>
           {from && (!from.main || agent) && input.fromSessionId && (
-            <a className="event-source" href={from.href ?? `#/sessions/${input.fromSessionId}`}>
+            <a className="event-source" href={from.href ?? `/sessions/${input.fromSessionId}`}>
               {from.title}
             </a>
           )}
@@ -214,7 +214,7 @@ function ApprovalCard({ approval: a, device, model, prompt }: { approval: Omit<A
         <span className={cx('badge', badge)}>{label}</span>
       </div>
       {a.request && <p className="approval-request">{a.request}</p>}
-      <div className="approval-title">{send ? <a href={`#/sessions/${a.targetId}`}>{a.title}</a> : a.title}</div>
+      <div className="approval-title">{send ? <a href={`/sessions/${a.targetId}`}>{a.title}</a> : a.title}</div>
       {!send && (
         <div className="approval-meta">
           <span title="作業するデバイス">
@@ -255,7 +255,7 @@ function ApprovalCard({ approval: a, device, model, prompt }: { approval: Omit<A
         </p>
       )}
       {a.createdSessionId && (
-        <a className="btn-link approval-link" href={`#/sessions/${a.createdSessionId}`}>
+        <a className="btn-link approval-link" href={`/sessions/${a.createdSessionId}`}>
           作成したセッションを開く
         </a>
       )}

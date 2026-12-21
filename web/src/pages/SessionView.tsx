@@ -361,7 +361,7 @@ export function SessionView({
   if (!meta) {
     return (
       <div className="page session-page">
-        <a className="btn btn-ghost btn-sm session-back-link" href={lead ? "#/" : "#/sessions"}>
+        <a className="btn btn-ghost btn-sm session-back-link" href={lead ? "/" : "/sessions"}>
           <ArrowLeft size={16} aria-hidden="true" />
           {lead ? "メイン" : "セッション一覧"}
         </a>
@@ -451,7 +451,7 @@ export function SessionView({
         {!lead && (
           <a
             className="btn btn-ghost btn-icon session-back"
-            href="#/sessions"
+            href="/sessions"
             aria-label="セッション一覧"
             title="セッション一覧"
           >
@@ -527,7 +527,7 @@ export function SessionView({
       )}
 
       {waiting && (
-        <a className="waiting-banner" href="#/tasks">
+        <a className="waiting-banner" href="/tasks">
           <MessageCircleQuestion size={16} aria-hidden="true" />
           <span className="waiting-main">
             <span className="waiting-title">返信待ちの質問があります</span>

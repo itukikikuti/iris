@@ -152,7 +152,7 @@ export function TasksPage({ state }: { state: AppState }) {
 
 function SessionLink({ session }: { session: SessionMeta }) {
   return (
-    <a className="task-session" href={`#/sessions/${session.id}`} title={`セッション: ${session.title}`}>
+    <a className="task-session" href={`/sessions/${session.id}`} title={`セッション: ${session.title}`}>
       <span className={cx('status-dot', session.status)} aria-hidden="true" />
       <span className="truncate">{session.title}</span>
     </a>

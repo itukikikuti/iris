@@ -125,10 +125,10 @@ export function plainFirstLine(text: string): string {
   return (text.split('\n').find((l) => l.trim()) ?? '').replace(/^\s*(#+|[-*>]|\d+\.)\s+/, '').replace(/[`*_]/g, '');
 }
 
-/** メインかエージェントの画面での名前と行き先（メインは #/、エージェントは #/agents/<ID>）。どちらでもなければ undefined */
+/** メインかエージェントの画面での名前と行き先（メインは /、エージェントは /agents/<ID>）。どちらでもなければ undefined */
 export function leadOf(state: AppState, id: string | undefined): { name: string; href: string; main: boolean } | undefined {
   if (!id) return undefined;
-  if (id === state.main?.id) return { name: 'メイン', href: '#/', main: true };
+  if (id === state.main?.id) return { name: 'メイン', href: '/', main: true };
   const t = (state.teams ?? []).find((s) => s.id === id);
-  return t && { name: t.title, href: `#/agents/${t.id}`, main: false };
+  return t && { name: t.title, href: `/agents/${t.id}`, main: false };
 }

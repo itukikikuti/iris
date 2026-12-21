@@ -1,6 +1,6 @@
 // ファイル画面のパスと URL。
 // 見られるのは iris のデータの置き場所（state.files.root）の中だけ（判定はサーバーの files.ts。ここは「ファイル画面へのリンクにするか」を決めるだけ）。
-// 画面の URL は #/files/<データの置き場所からの相対パス>（区切りごとに %xx）。
+// 画面の URL は /files/<データの置き場所からの相対パス>（区切りごとに %xx）。
 
 import type { AppState } from '../../shared/types.ts';
 import { getToken } from './api.ts';
@@ -123,12 +123,12 @@ function hrefPath(href: string, base: string | undefined): string | undefined {
   return joinPath(base ?? '/', p);
 }
 
-/** Markdown のリンクを、ファイル画面へのリンク（#/files/…）に直す。範囲の外なら undefined（そのまま） */
+/** Markdown のリンクを、ファイル画面へのリンク（/files/…）に直す。範囲の外なら undefined（そのまま） */
 export function fileLinkHref(href: string, base: string | undefined): string | undefined {
   const abs = hrefPath(href, base);
   if (!abs) return undefined;
   const rel = dataRel(abs);
-  return rel === undefined ? undefined : `#${filesRoute(rel)}`;
+  return rel === undefined ? undefined : filesRoute(rel);
 }
 
 /** ファイル画面の Markdown の画像の src（その .md のフォルダから数える）。範囲の外ならそのまま */
