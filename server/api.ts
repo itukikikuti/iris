@@ -7,7 +7,7 @@ import { Hono } from 'hono';
 import { streamSSE } from 'hono/streaming';
 import { serve } from '@hono/node-server';
 import { serveStatic } from '@hono/node-server/serve-static';
-import { EFFORT_LEVELS, type Device, type EffortLevel, type TurnInput } from '../shared/types.ts';
+import { EFFORT_LEVELS, EVENTS_PING_MS, type Device, type EffortLevel, type TurnInput } from '../shared/types.ts';
 import type { App } from './app.ts';
 import { APP_DIR, getSettings, saveCallConfig, saveSettings, saveWorkDefault } from './config.ts';
 import fs from 'node:fs';
@@ -142,8 +142,9 @@ export function startHttp(app: App): void {
       stream.onAbort(() => {
         app.clients.delete(send);
       });
-      send(JSON.stringify({ type: 'state', state: app.state() }));
-      while (!stream.aborted) await stream.sleep(25_000).then(() => stream.writeSSE({ event: 'ping', data: '' }));
+      // 切れたとき、ブラウザが自分で繋ぎ直すまでの間を1秒にする
+      void stream.writeSSE({ data: JSON.stringify({ type: 'state', state: app.state() }), retry: 1000 });
+      while (!stream.aborted) await stream.sleep(EVENTS_PING_MS).then(() => stream.writeSSE({ event: 'ping', data: '' }));
     }),
   );
 

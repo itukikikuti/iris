@@ -19,6 +19,7 @@ import type {
   TurnData,
   UploadedFile,
 } from '../../shared/types.ts';
+import { EVENTS_PING_MS } from '../../shared/types.ts';
 import { loadPref, savePref } from './util.ts';
 
 export class UnauthorizedError extends Error {}
@@ -164,7 +165,9 @@ export function reconnectEvents(): void {
 /**
  * サーバーからの知らせを受け取り続ける（切れたら繋ぎ直す）。
  * EventSource は、200 以外が返る（Cloudflare の 502、合言葉違いの 401 など）と自分では繋ぎ直さずに止まるので、
- * 止まったら間を空けながらこちらで繋ぎ直す。画面に戻ってきたとき（スマホで裏から戻る）もすぐ繋ぎ直す
+ * 止まったら間を空けながらこちらで繋ぎ直す。画面に戻ってきたとき（スマホで裏から戻る）もすぐ繋ぎ直す。
+ * スリープや回線の切り替えで接続が黙って死ぬと、エラーにならずに止まったままになるので、
+ * 開いているのに ping が来ない・繋ぎ直しが進まないときも、こちらで見切って開き直す
  */
 export function connectEvents(onStatus: (online: boolean) => void): () => void {
   let es: EventSource | null = null;
@@ -172,25 +175,34 @@ export function connectEvents(onStatus: (online: boolean) => void): () => void {
   let delay = 1000;
   let opened = false;
   let stopped = false;
+  let last = 0; // 最後に何か（ping・エラーを含む）が届いた時刻
+  const touch = () => {
+    last = Date.now();
+  };
   const open = () => {
     clearTimeout(timer);
     es?.close();
+    touch();
     const token = getToken();
     const cur = new EventSource(`/api/events${token ? `?token=${encodeURIComponent(token)}` : ''}`);
     es = cur;
+    cur.addEventListener('ping', touch);
     cur.onopen = () => {
+      touch();
       delay = 1000;
       onStatus(true);
       if (opened) for (const l of reconnectListeners) l();
       opened = true;
     };
     cur.onerror = () => {
+      touch();
       onStatus(false);
       if (cur.readyState !== EventSource.CLOSED || stopped || es !== cur) return;
       timer = setTimeout(open, delay);
       delay = Math.min(delay * 2, 30_000);
     };
     cur.onmessage = (m) => {
+      touch();
       let ev: ServerEvent;
       try {
         ev = JSON.parse(m.data);
@@ -200,19 +212,31 @@ export function connectEvents(onStatus: (online: boolean) => void): () => void {
       for (const l of listeners) l(ev);
     };
   };
-  const onVisible = () => {
-    if (document.visibilityState === 'visible' && es?.readyState === EventSource.CLOSED) {
-      delay = 1000;
-      open();
-    }
+  // 開いているのに ping が1.5回分来ない、繋ぎ直しが5秒進まないなら開き直す。
+  // 画面に戻ったとき・回線が戻ったときは、繋ぎ直しの途中でも待たずに開き直す
+  const check = (back: boolean) => {
+    const rs = es?.readyState;
+    const limit = rs === EventSource.OPEN ? EVENTS_PING_MS * 1.5 : back ? 0 : 5_000;
+    if (rs === EventSource.CLOSED ? !back : Date.now() - last < limit) return;
+    if (back) delay = 1000;
+    onStatus(false);
+    open();
   };
+  const onVisible = () => {
+    if (document.visibilityState === 'visible') check(true);
+  };
+  const onOnline = () => check(true);
+  const watch = setInterval(() => check(false), 2_500);
   document.addEventListener('visibilitychange', onVisible);
+  window.addEventListener('online', onOnline);
   reopen = open;
   open();
   return () => {
     stopped = true;
     clearTimeout(timer);
+    clearInterval(watch);
     document.removeEventListener('visibilitychange', onVisible);
+    window.removeEventListener('online', onOnline);
     if (reopen === open) reopen = null;
     es?.close();
   };

@@ -379,6 +379,9 @@ export interface FileContent {
   text?: string;
 }
 
+/** /api/events が ping を送る間隔。画面は、これの1.5倍何も来なければ接続が止まったとみて繋ぎ直す */
+export const EVENTS_PING_MS = 20_000;
+
 export type ServerEvent =
   | { type: 'state'; state: AppState }
   | { type: 'turn-start'; sessionId: string; turn: number; input: TurnInput }
