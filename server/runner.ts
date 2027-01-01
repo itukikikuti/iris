@@ -511,8 +511,8 @@ export class Runner {
     /** 差し込んだが、まだ頭が読んでいないメッセージ */
     const unread: TurnInput[] = [];
     const record = (ev: HeadEvent) => {
-      // 「考え中のトークン数」は大量に出るので、画面に流すだけで残さない
-      if (!(ev.type === 'system' && ev.subtype === 'thinking_tokens')) fs.writeSync(out!, `${JSON.stringify(ev)}\n`);
+      // 「考え中のトークン数」と書いている途中の文字（stream_event）は大量に出るので、画面に流すだけで残さない（かたまりが完成したら assistant が届く）
+      if (!(ev.type === 'stream_event' || (ev.type === 'system' && ev.subtype === 'thinking_tokens'))) fs.writeSync(out!, `${JSON.stringify(ev)}\n`);
       this.app.emit({ type: 'session-event', sessionId: meta.id, turn, event: ev });
     };
     try {

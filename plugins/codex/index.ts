@@ -366,6 +366,11 @@ const plugin: IrisPlugin = {
               if (!item) continue;
               if (method === 'item/completed' && item.type === 'agent_message') lastText = item.text;
               yield* toEvents(item, method === 'item/started' ? 'started' : 'completed');
+            } else if (method === 'item/agentMessage/delta') {
+              // 書いている途中の文字。Claude Code の途中の出来事（stream_event）と同じ形で流す
+              yield { type: 'stream_event', event: { type: 'content_block_delta', delta: { type: 'text_delta', text: p.delta } } };
+            } else if (method === 'item/reasoning/summaryTextDelta' || method === 'item/reasoning/textDelta') {
+              yield { type: 'stream_event', event: { type: 'content_block_delta', delta: { type: 'thinking_delta', thinking: p.delta } } };
             } else if (method === 'turn/plan/updated') {
               const items = (p.plan ?? []).map((s: { step: string; status: string }) => ({ text: s.step, completed: s.status === 'completed' }));
               yield* toEvents({ id: `plan-${p.turnId}`, type: 'todo_list', items }, 'completed');

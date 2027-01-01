@@ -113,7 +113,10 @@ export interface IrisPlugin {
     refreshUsage(host: IrisHost, id: string): Promise<void>;
   };
 
-  /** 1ターン動かし、出来事（Claude Code の stream-json の形）を順に返す。最後に type: 'result' を1つ出す */
+  /**
+   * 1ターン動かし、出来事（Claude Code の stream-json の形）を順に返す。最後に type: 'result' を1つ出す。
+   * 書いている途中の文字は stream_event（content_block_delta の text_delta・thinking_delta）で出してよい（画面に流すだけで残さない。かたまりが完成したら assistant を出す）
+   */
   run(turn: PluginTurn, host: IrisHost): AsyncGenerator<HeadEvent>;
 
   /**

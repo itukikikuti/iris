@@ -17,21 +17,34 @@ export type ApprovalLookup = (id: string) => { approval: Omit<Approval, 'prompt'
 
 const Approvals = createContext<ApprovalLookup | undefined>(undefined);
 
-/** sessionId はこのやり取りのセッション（Markdown の画像のパスを、このセッションの画像として読む） */
+/** 書いている途中の文字（まだ記録に無い。かたまりが完成したら記録の返答に置き換わる） */
+export interface Streaming {
+  text: string;
+  thinking: string;
+}
+
+/** sessionId はこのやり取りのセッション（Markdown の画像のパスを、このセッションの画像として読む）。streaming は最後のターンの後ろに出す */
 export function Transcript({
   turns,
   running,
   lookup,
   approvals,
   sessionId,
+  streaming,
 }: {
   turns: TurnData[];
+  streaming?: Streaming;
   running: boolean;
   lookup?: SessionLookup;
   approvals?: ApprovalLookup;
   sessionId?: string;
 }) {
-  const items = useMemo(() => buildItems(turns), [turns]);
+  const items = useMemo(() => {
+    const last = turns[turns.length - 1];
+    if (!streaming || !last) return buildItems(turns);
+    const content = [{ type: 'thinking', thinking: streaming.thinking }, { type: 'text', text: streaming.text }];
+    return buildItems([...turns.slice(0, -1), { ...last, events: [...last.events, { type: 'assistant', message: { content } }] }]);
+  }, [turns, streaming]);
   // 動いているのは最後のターンだけ。それより前の「結果待ち」は中断されたもの
   const lastInput = items.map((it) => it.kind).lastIndexOf('input');
   // key は「ターンの番号-そのターンの中の番号」。そのターンの項目は後ろに足されるだけなので変わらず、

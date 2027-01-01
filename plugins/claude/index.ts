@@ -139,6 +139,8 @@ function turnArgs(t: PluginTurn, host: IrisHost): string[] {
     '--input-format', 'stream-json',
     '--output-format', 'stream-json',
     '--verbose',
+    // 書いている途中の文字も出させる（画面に流すだけで、記録には残さない）
+    '--include-partial-messages',
     // 書いたメッセージを読んだ時点で出させる（まだ読まれていないものがあるうちは、標準入力を閉じない）
     '--replay-user-messages',
     // サブエージェントの中の返答も出来事として出させる（画面に出す）

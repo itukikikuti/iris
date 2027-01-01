@@ -33,6 +33,7 @@ import {
 } from "lucide-react";
 import {
   type AppState,
+  type HeadEvent,
   type SessionMeta,
   type ServerEvent,
   type TurnData,
@@ -47,7 +48,7 @@ import { alertDialog, confirmDialog } from "../components/Dialog.tsx";
 import { EffortPicker } from "../components/EffortPicker.tsx";
 import { useSendKey } from "../components/sendKey.ts";
 import { StatusBadge, sessionState } from "./SessionsPage.tsx";
-import { Transcript, type ApprovalLookup, type SessionLookup } from "../transcript/Transcript.tsx";
+import { Transcript, type ApprovalLookup, type SessionLookup, type Streaming } from "../transcript/Transcript.tsx";
 import { cx, dateTime, leadOf, plainFirstLine, shortPath, useScrolledPast } from "../util.ts";
 
 type LiveEvent = Extract<ServerEvent, { type: "turn-start" | "session-event" }>;
@@ -78,6 +79,15 @@ function applyEvent(list: TurnData[], ev: LiveEvent): TurnData[] {
   const copy = list.slice();
   copy[idx] = { ...t, events: [...t.events, ev.event] };
   return copy;
+}
+
+/** 書いている途中の文字（stream_event）を足す */
+function addDelta(cur: Streaming | null, ev: HeadEvent): Streaming | null {
+  const d = (ev.event as { delta?: { type?: string; text?: string; thinking?: string } } | undefined)?.delta;
+  const s = cur ?? { text: "", thinking: "" };
+  if (d?.type === "text_delta") return { ...s, text: s.text + (d.text ?? "") };
+  if (d?.type === "thinking_delta") return { ...s, thinking: s.thinking + (d.thinking ?? "") };
+  return cur;
 }
 
 /** メイン画面。メインがまだ無ければ、最初のメッセージで作る */
@@ -200,6 +210,7 @@ export function SessionView({
   const [turns, setTurns] = useState<TurnData[] | null>(null);
   const [err, setErr] = useState("");
   const [thinking, setThinking] = useState<number | null>(null);
+  const [streaming, setStreaming] = useState<Streaming | null>(null);
   const nearBottom = useRef(true);
   const firstPaint = useRef(true);
   // 古いやり取りの読み足し（読み込み中・失敗・もう無い）
@@ -237,6 +248,7 @@ export function SessionView({
     }
     loadedId.current = id;
     setErr("");
+    setStreaming(null);
     const off = onServerEvent((ev) => {
       if (
         (ev.type !== "turn-start" && ev.type !== "session-event") ||
@@ -251,8 +263,16 @@ export function SessionView({
         setThinking((ev.event.estimated_tokens as number | undefined) ?? null);
         return;
       }
+      // 書いている途中の文字は流すだけ（サブエージェントの中のものは、完成してから出す）
+      if (ev.type === "session-event" && ev.event?.type === "stream_event") {
+        if (!ev.event.parent_tool_use_id) setStreaming((s) => addDelta(s, ev.event));
+        return;
+      }
       if (ev.type === "session-event" && ev.event?.type === "assistant")
         setThinking(null);
+      // かたまりが完成した（記録の返答に置き換わる）・区切りやターンが変わった
+      if (ev.type === "turn-start" || (!ev.event?.parent_tool_use_id && (ev.event?.type === "assistant" || ev.event?.type === "result")))
+        setStreaming(null);
       if (buffer) buffer.push(ev);
       else setTurns((prev) => (prev ? applyEvent(prev, ev) : prev));
     });
@@ -351,7 +371,7 @@ export function SessionView({
       window.scrollTo(0, document.documentElement.scrollHeight);
       firstPaint.current = false;
     }
-  }, [turns, thinking]);
+  }, [turns, thinking, streaming]);
 
   // 開いた直後や読み足した後も上端の近くにいる（画面が埋まらない）なら、続けて読み足す
   useEffect(() => {
@@ -586,7 +606,7 @@ export function SessionView({
         </div>
       )}
       {turns && (
-        <Transcript turns={turns} running={running} lookup={lookup} approvals={approvals} sessionId={meta.id} />
+        <Transcript turns={turns} running={running} lookup={lookup} approvals={approvals} sessionId={meta.id} streaming={running ? streaming ?? undefined : undefined} />
       )}
 
       {meta.queue.length > 0 && (

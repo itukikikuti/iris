@@ -250,7 +250,7 @@ export function WorkspacePanel({
     if (!open) return;
     let timer: number | undefined;
     const off = onServerEvent((ev) => {
-      if ((ev.type !== 'session-event' && ev.type !== 'turn-start') || ev.sessionId !== sessionId) return;
+      if ((ev.type !== 'session-event' && ev.type !== 'turn-start') || ev.sessionId !== sessionId || (ev.type === 'session-event' && ev.event.type === 'stream_event')) return;
       window.clearTimeout(timer);
       timer = window.setTimeout(() => refreshRef.current(), 800);
     });
